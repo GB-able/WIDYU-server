@@ -1,12 +1,16 @@
 package com.widyu.fcm.dto.response;
 
 import com.widyu.fcm.FcmNotification;
+import com.widyu.fcm.NotificationIcon;
+import com.widyu.notification.NotificationCenterFilter;
 import java.time.LocalDateTime;
 
+/** category는 탭 값(/fcm/categories의 label), icon은 앱 내장 아이콘 종류다(LLD-0195). */
 public record FcmNotificationResponse(
         Long notificationId,
         String image,
         String category,
+        String icon,
         String title,
         String content,
         LocalDateTime createdAt,
@@ -14,10 +18,6 @@ public record FcmNotificationResponse(
         String path
 ) {
     public static FcmNotificationResponse from(FcmNotification n) {
-        String category = "ALL";
-        if (n.getFcmCategory() != null) {
-            category = n.getFcmCategory().name();
-        }
         String path = "";
         if (n.getDeepLink() != null) {
             path = n.getDeepLink();
@@ -25,7 +25,8 @@ public record FcmNotificationResponse(
         return new FcmNotificationResponse(
                 n.getId(),
                 n.getImage(),
-                category,
+                NotificationCenterFilter.categoryOf(n),
+                NotificationIcon.of(n).name(),
                 n.getTitle(),
                 n.getBody(),
                 n.getCreatedAt(),

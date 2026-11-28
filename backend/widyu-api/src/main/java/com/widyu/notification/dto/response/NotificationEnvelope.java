@@ -2,6 +2,7 @@ package com.widyu.notification.dto.response;
 
 import com.widyu.fcm.DeliveryMode;
 import com.widyu.fcm.FcmNotification;
+import com.widyu.fcm.NotificationIcon;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.NotificationPriority;
 import com.widyu.notification.NotificationCenterFilter;
@@ -12,6 +13,7 @@ public record NotificationEnvelope(
         String eventId,
         String type,
         String category,
+        String icon,
         String priority,
         String title,
         String body,
@@ -38,7 +40,8 @@ public record NotificationEnvelope(
                     notification.getId(),
                     "legacy:" + notification.getId(),
                     "LEGACY",
-                    NotificationCenterFilter.categoryOfLegacy(notification.getFcmCategory()),
+                    NotificationCenterFilter.categoryOf(notification),
+                    NotificationIcon.of(notification).name(),
                     NotificationPriority.INTERACTION.wireValue(),
                     notification.getTitle(),
                     notification.getBody(),
@@ -64,7 +67,8 @@ public record NotificationEnvelope(
                 notification.getId(),
                 notification.getEventId(),
                 type.name(),
-                type.centerFilter(),
+                NotificationCenterFilter.categoryOf(notification),
+                NotificationIcon.of(notification).name(),
                 type.priority().wireValue(),
                 notification.getTitle(),
                 notification.getBody(),

@@ -21,7 +21,7 @@ public interface FcmDocs {
 
     @Operation(
             summary = "알림 목록 조회",
-            description = "현재 로그인한 유저의 알림 목록을 탭별, 커서 기반으로 조회합니다. `category`는 카테고리 조회 응답의 `label`(ALL, UNREAD, MESSAGE, GOAL, ALBUM, LOCATION, ETC)입니다. `UNREAD`이면 탭과 관계없이 안 읽은 알림만 반환합니다. 만료된 알림은 빠집니다. 모르는 값이나 시니어의 `LOCATION`은 400(FCM_4002)입니다."
+            description = "현재 로그인한 유저의 알림 목록을 탭별, 커서 기반으로 조회합니다. `category`는 카테고리 조회 응답의 `label`(ALL, UNREAD, MESSAGE, GOAL, ALBUM, LOCATION, ETC)입니다. `UNREAD`이면 탭과 관계없이 안 읽은 알림만 반환합니다. 만료된 알림은 빠집니다. 모르는 값이나 시니어의 `LOCATION`은 400(FCM_4002)입니다. 응답 항목의 `category`는 그 알림이 속한 탭의 `label`이고, `icon`은 앱 내장 아이콘 종류(ALBUM, LOCATION, MEDICINE, WALK, HEALTH_SCHEDULE, HEART_DANGER, PROFILE)입니다. `PROFILE`이면 `image`(사람 사진)를 쓰고 비어 있으면 기본 사진 아이콘을 씁니다. 모르는 `icon` 값은 기본 아이콘으로 표시합니다."
     )
     @ApiResponse(
             responseCode = "200",
@@ -39,6 +39,7 @@ public interface FcmDocs {
                                             "notificationId": 1,
                                             "image": "https://cdn.widyu.store/profile/123.png",
                                             "category": "ALBUM",
+                                            "icon": "ALBUM",
                                             "title": "부모님이 올려두신 게시물을 모두 읽었어요!",
                                             "content": "새로운 게시물을 업로드해주세요",
                                             "createdAt": "2025-08-26T14:00:00",

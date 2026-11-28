@@ -1,6 +1,7 @@
 package com.widyu.notification;
 
 import com.widyu.fcm.FcmCategory;
+import com.widyu.fcm.FcmNotification;
 import com.widyu.fcm.NotificationType;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
@@ -53,7 +54,24 @@ public enum NotificationCenterFilter {
         return tabs(memberType).stream().filter(filter -> filter != ALL).toList();
     }
 
-    public static String categoryOfLegacy(FcmCategory category) {
+    /**
+     * 목록 항목의 탭 값(v1 category, v2 category가 같이 쓴다). 종류가 있으면 종류의 탭,
+     * 종류 없는 옛 행은 저장 카테고리로 정하고, 어디에도 없으면 기타다(LLD-0195).
+     */
+    public static String categoryOf(FcmNotification notification) {
+        String category;
+        if (notification.getType() != null) {
+            category = notification.getType().centerFilter();
+        } else {
+            category = categoryOfLegacy(notification.getFcmCategory());
+        }
+        if (category == null) {
+            return ETC.name();
+        }
+        return category;
+    }
+
+    private static String categoryOfLegacy(FcmCategory category) {
         if (category == null) {
             return null;
         }
