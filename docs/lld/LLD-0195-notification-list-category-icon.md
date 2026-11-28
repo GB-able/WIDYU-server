@@ -122,6 +122,7 @@
 ## 9. 미결정 사항 (Open Questions)
 
 - [ ] 잠정 배정 4개의 디자인 확인: `GOALS_ACHIEVED_GROUPED`(목표 여러 개 달성)→`PROFILE`, `FOLLOWUP_SURVEY_REQUESTED`(후속 설문)→`HEART_DANGER`, `POINT_EARNED`/`POINT_USED`→`PROFILE`. 바꾸려면 `NotificationType`의 아이콘 인자만 고친다.
+- [ ] 종류도 저장 카테고리도 없는(또는 `ALL`로 저장된) 옛 행은 항목 `category`가 `ETC`지만 기타 탭 목록과 안 읽은 수(`legacyCategories`)에는 들어가지 않고 전체, 안 읽음에서만 보인다. 이런 행이 실제로 있는지 개발 DB에서 세어 보고, 있으면 기타 탭 조회에 포함할지 정한다(Codex 검수 제안, 2026-11-29).
 
 ## 10. 참고
 - [LLD-0117](LLD-0117-notification-list-tabs.md) 탭 분류, [LLD-0069](LLD-0069-goal-achieved-and-point-center.md) 목표 달성 eventId
