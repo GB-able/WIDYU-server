@@ -15,4 +15,6 @@ public enum AdminAction {
     MEMBER_WITHDRAWAL_REQUEST_PROCESSED,
     MEMBER_WITHDRAWAL_REQUEST_CANCELLED,
     PHOTO_LOCATION_STRIP,
+    // 앱을 못 쓰는 어르신이 메일로 요청해 운영자가 본인 탈퇴와 같은 처리를 실행한 기록(LLD-0186 3.3).
+    SENIOR_WITHDRAWN_BY_ADMIN,
 }
