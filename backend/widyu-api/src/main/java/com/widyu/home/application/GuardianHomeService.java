@@ -2,6 +2,7 @@ package com.widyu.home.application;
 
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSigner;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.member.MemberType;
 import com.widyu.goal.healthschedule.dto.response.TodayHealthScheduleItem;
@@ -50,6 +51,7 @@ public class GuardianHomeService {
     private final WalkRepository walkRepository;
     private final HomeAlbumRecommendationService albumRecommendationService;
     private final LocationQueryService locationQueryService;
+    private final S3ReadUrlSigner s3ReadUrlSigner;
 
     /**
      * 위치 열람 기록은 이 읽기 트랜잭션이 끝난 뒤 {@link GuardianHomeFacade}가 남긴다. 읽기 안에서 기록하면 요청 하나가
@@ -147,6 +149,7 @@ public class GuardianHomeService {
                 .map(MedicationProof::getProofImageUrls)
                 .filter(urls -> !urls.isEmpty())
                 .map(List::getFirst)
+                .map(s3ReadUrlSigner::readableUrl)
                 .orElse(null);
 
         List<GuardianHomeCardsResponse.ScheduleStatus> scheduleStatuses = schedules.stream()

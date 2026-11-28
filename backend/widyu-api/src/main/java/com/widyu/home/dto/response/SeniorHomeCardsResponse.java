@@ -7,7 +7,6 @@ import com.widyu.healthschedule.HealthSchedule;
 import com.widyu.heart.HeartRateFreshness;
 import com.widyu.heart.HeartRateResult;
 import com.widyu.heart.HeartRateStatus;
-import com.widyu.medicine.MedicationProof;
 import com.widyu.medicine.MedicineSchedule;
 import com.widyu.walk.Walk;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -95,7 +94,7 @@ public record SeniorHomeCardsResponse(
             @Schema(description = "스케줄별 복용 상태 (동그라미 색상용, 알람 시간 오름차순)")
             List<ScheduleStatus> scheduleStatuses,
 
-            @Schema(description = "해당 스케줄의 복용 인증 이미지 (미복용 시 null)")
+            @Schema(description = "해당 스케줄의 복용 인증 이미지 (미복용 시 null), 짧게 유효한 서명 주소(기본 10분)")
             String proofImageUrl
     ) {
         public static MedicineInfo from(
@@ -103,7 +102,7 @@ public record SeniorHomeCardsResponse(
                 int todayTakenCount,
                 int todayTotalCount,
                 List<ScheduleStatus> scheduleStatuses,
-                MedicationProof proof
+                String proofImageUrl
         ) {
             return new MedicineInfo(
                     nextSchedule.getId(),
@@ -112,15 +111,8 @@ public record SeniorHomeCardsResponse(
                     nextSchedule.getTotalCount(),
                     nextSchedule.getAlarmTime().format(TIME_FORMATTER),
                     scheduleStatuses,
-                    firstProofImageUrl(proof)
+                    proofImageUrl
             );
-        }
-
-        private static String firstProofImageUrl(MedicationProof proof) {
-            if (proof == null || proof.getProofImageUrls().isEmpty()) {
-                return null;
-            }
-            return proof.getProofImageUrls().getFirst();
         }
     }
 

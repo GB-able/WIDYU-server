@@ -14,6 +14,8 @@ import static org.mockito.Mockito.times;
 import com.widyu.global.entity.Status;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSigner;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSignerFixture;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.fcm.application.FcmService;
 import com.widyu.fcm.NotificationType;
@@ -55,6 +57,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -68,6 +71,7 @@ class MedicineScheduleServiceTest {
     @Mock private MemberRepository memberRepository;
     @Mock private MemberUtil memberUtil;
     @Mock private FcmService fcmService;
+    @Spy private S3ReadUrlSigner s3ReadUrlSigner = S3ReadUrlSignerFixture.signer();
 
     @InjectMocks private MedicineScheduleService medicineScheduleService;
 
@@ -197,6 +201,36 @@ class MedicineScheduleServiceTest {
         assertThat(itemByScheduleId.get(10L).proofImageUrl()).isEqualTo("https://widyu.shop/proof/10.jpg");
         assertThat(itemByScheduleId.get(20L).status()).isEqualTo(MedicationStatus.MISSED);
         assertThat(itemByScheduleId.get(20L).proofImageUrl()).isNull();
+    }
+
+    @Test
+    @DisplayName("버킷의 복약 인증 사진이면 일자별 조회는 저장 주소 대신 서명 주소를 반환한다")
+    void 일자별_조회는_인증_사진을_서명_주소로_반환한다() {
+        // given
+        Long memberId = 1L;
+        LocalDate pastDate = LocalDate.of(2020, 1, 1);
+        Member targetMember = mock(Member.class);
+        MedicineSchedule verified = scheduleWithId(10L, LocalTime.of(8, 0));
+        String storedUrl = S3ReadUrlSignerFixture.BASE_URL + "/medication-proof/1/20200101_080000_ab12cd34.jpg";
+
+        MedicationProof proof = mock(MedicationProof.class);
+        given(proof.getMedicineSchedule()).willReturn(verified);
+        given(proof.getProofImageUrls()).willReturn(List.of(storedUrl));
+
+        given(memberRepository.findById(memberId)).willReturn(Optional.of(targetMember));
+        given(targetMember.getId()).willReturn(memberId);
+        given(medicineScheduleRepository.findEffectiveByMemberAndDateWithDetails(targetMember, Status.ACTIVE, pastDate))
+                .willReturn(List.of(verified));
+        given(medicationProofRepository.findByMemberIdAndDateRange(anyLong(), any(), any()))
+                .willReturn(List.of(proof));
+
+        // when
+        MedicineScheduleDailyResponse response = medicineScheduleService.getDailySchedules(memberId, pastDate);
+
+        // then
+        assertThat(response.medicineSchedules().getFirst().proofImageUrl())
+                .startsWith(storedUrl + "?")
+                .contains("X-Amz-Expires=600");
     }
 
     @Test

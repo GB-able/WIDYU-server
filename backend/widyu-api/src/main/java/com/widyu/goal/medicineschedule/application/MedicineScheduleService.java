@@ -3,6 +3,7 @@ package com.widyu.goal.medicineschedule.application;
 import com.widyu.global.entity.Status;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSigner;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.fcm.FcmCategory;
 import com.widyu.fcm.NotificationType;
@@ -60,6 +61,7 @@ public class MedicineScheduleService {
     private final MemberRepository memberRepository;
     private final MemberUtil memberUtil;
     private final FcmService fcmService;
+    private final S3ReadUrlSigner s3ReadUrlSigner;
     static final int MAX_ALARMS_PER_MEMBER = 6;
     // 알람이 오늘 끝났는지 판정하는 기준 시각. 테스트가 시각을 고정할 수 있게 필드로 둔다.
     private Clock clock = Clock.systemDefaultZone();
@@ -109,7 +111,7 @@ public class MedicineScheduleService {
             return null;
         }
 
-        return proof.getProofImageUrls().get(0);
+        return s3ReadUrlSigner.readableUrl(proof.getProofImageUrls().get(0));
     }
 
     public MedicineMonthlyResponse getMonthlyStats(int year, int month, Long memberId) {

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import com.widyu.album.Album;
 import com.widyu.album.application.AlbumPermissionService;
 import com.widyu.global.error.BusinessException;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSignerFixture;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
 import com.widyu.goal.medicineschedule.application.TodayMedicationQuery;
@@ -50,7 +51,8 @@ class SeniorHomeServiceTest {
     private SeniorHomeService seniorHomeService() {
         return new SeniorHomeService(memberUtil,
                 new TodayMedicationQuery(medicineScheduleRepository, medicationProofRepository), walkRepository,
-                healthScheduleRepository, heartRateResultRepository, albumRecommendationService, albumPermissionService);
+                healthScheduleRepository, heartRateResultRepository, albumRecommendationService, albumPermissionService,
+                S3ReadUrlSignerFixture.signer());
     }
 
     @Test

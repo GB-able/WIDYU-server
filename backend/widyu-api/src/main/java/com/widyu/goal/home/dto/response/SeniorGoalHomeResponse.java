@@ -2,7 +2,6 @@ package com.widyu.goal.home.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.widyu.goal.healthschedule.dto.response.TodayHealthScheduleItem;
-import com.widyu.medicine.MedicationProof;
 import com.widyu.medicine.MedicineSchedule;
 import com.widyu.healthschedule.HealthSchedule;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -50,7 +49,7 @@ public record SeniorGoalHomeResponse(
             @Schema(description = "다음 알람 시간", example = "17:00")
             String nextAlarmTime,
 
-            @Schema(description = "해당 스케줄의 복용 인증 이미지 (미복용 시 null)")
+            @Schema(description = "해당 스케줄의 복용 인증 이미지 (미복용 시 null), 짧게 유효한 서명 주소(기본 10분)")
             String proofImageUrl,
 
             @Schema(description = "오늘 유효한 일정별 복용 상태 (알람 시각 오름차순)")
@@ -60,7 +59,7 @@ public record SeniorGoalHomeResponse(
                 MedicineSchedule nextSchedule,
                 int takenCount,
                 int totalCount,
-                MedicationProof proof,
+                String proofImageUrl,
                 List<ScheduleStatus> scheduleStatuses
         ) {
             return new MedicineInfo(
@@ -69,7 +68,7 @@ public record SeniorGoalHomeResponse(
                     totalCount,
                     nextSchedule.getTotalCount(),
                     nextSchedule.getAlarmTime().format(TIME_FORMATTER),
-                    firstProofImageUrl(proof),
+                    proofImageUrl,
                     scheduleStatuses
             );
         }
@@ -89,29 +88,22 @@ public record SeniorGoalHomeResponse(
             @Schema(description = "오늘 복용 인증 여부", example = "true")
             boolean taken,
 
-            @Schema(description = "복용 인증 이미지 (미복용 시 null)")
+            @Schema(description = "복용 인증 이미지 (미복용 시 null), 짧게 유효한 서명 주소(기본 10분)")
             String proofImageUrl
     ) {
-        /** {@code proof}는 오늘 이 일정의 대표 인증이며, 없으면 null이다. */
-        public static ScheduleStatus from(MedicineSchedule schedule, MedicationProof proof) {
+        /** {@code taken}은 오늘 이 일정의 대표 인증이 있는지, {@code proofImageUrl}은 그 인증의 첫 사진 주소다. */
+        public static ScheduleStatus from(MedicineSchedule schedule, boolean taken, String proofImageUrl) {
             return new ScheduleStatus(
                     schedule.getId(),
                     schedule.getAlarmTime().format(TIME_FORMATTER),
                     schedule.getTotalCount(),
-                    proof != null,
-                    firstProofImageUrl(proof)
+                    taken,
+                    proofImageUrl
             );
         }
     }
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
-
-    private static String firstProofImageUrl(MedicationProof proof) {
-        if (proof == null || proof.getProofImageUrls().isEmpty()) {
-            return null;
-        }
-        return proof.getProofImageUrls().getFirst();
-    }
 
     @Schema(description = "걸음 수 정보")
     public record StepsInfo(
