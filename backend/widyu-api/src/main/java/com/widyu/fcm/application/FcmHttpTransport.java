@@ -103,21 +103,18 @@ public class FcmHttpTransport implements FcmTransport {
 
     @Override
     public Result send(String token, FcmSendDto dto, BooleanSupplier beforeSend) {
-        return send(token, dto, beforeSend, null, null, null);
+        return send(token, dto, beforeSend, null, null, null, false);
     }
 
     @Override
     public Result send(FcmDelivery delivery, BooleanSupplier beforeSend) {
-        // 관리자 테스트 발송(토큰 직접 호출)은 계약 대상이 아니라 outbox와 저하 경로만 검사한다.
-        FcmSendDto dto = delivery.message();
-        contractValidator.checkTransport(dto.notificationType(),
-                () -> transportData(dto, dto.notificationType(), delivery.notificationId(), delivery.id()));
+        // 관리자 테스트 발송(토큰 직접 호출)은 계약 대상이 아니라 outbox와 저하 경로만 계약을 검사한다.
         return send(delivery.token(), delivery.message(), beforeSend,
-                delivery.notificationId(), delivery.expiresAt(), delivery.id());
+                delivery.notificationId(), delivery.expiresAt(), delivery.id(), true);
     }
 
     private Result send(String token, FcmSendDto dto, BooleanSupplier beforeSend, Long notificationId, Instant expiresAt,
-            Long deliveryId) {
+            Long deliveryId, boolean checkContract) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("FCM HTTP 호출은 DB 트랜잭션 밖에서 실행해야 합니다.");
         }
@@ -125,12 +122,18 @@ public class FcmHttpTransport implements FcmTransport {
         Future<Result> task = null;
         try {
             task = executor.submit(() -> execute(token, dto, beforeSend, deadline, notificationId, expiresAt,
-                    deliveryId));
+                    deliveryId, checkContract));
             return task.get(totalTimeout.toNanos(), TimeUnit.NANOSECONDS);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             return Result.retry(Duration.ZERO);
-        } catch (ExecutionException | TimeoutException | RejectedExecutionException exception) {
+        } catch (ExecutionException exception) {
+            // strict 계약 위반은 전송 재시도로 바꾸지 않고 드러낸다(테스트 프로필만 던진다).
+            if (exception.getCause() instanceof NotificationContractValidator.ContractViolation violation) {
+                throw violation;
+            }
+            return Result.retry(Duration.ZERO);
+        } catch (TimeoutException | RejectedExecutionException exception) {
             return Result.retry(Duration.ZERO);
         } finally {
             if (task != null && !task.isDone()) {
@@ -140,7 +143,7 @@ public class FcmHttpTransport implements FcmTransport {
     }
 
     private Result execute(String token, FcmSendDto dto, BooleanSupplier beforeSend, long deadline,
-            Long notificationId, Instant expiresAt, Long deliveryId) throws Exception {
+            Long notificationId, Instant expiresAt, Long deliveryId, boolean checkContract) throws Exception {
         String accessToken = credentials.get();
         if (!beforeSend.getAsBoolean()) {
             return Result.rejected(false, Result.PREFLIGHT);
@@ -156,7 +159,12 @@ public class FcmHttpTransport implements FcmTransport {
         if (type != null && type.deliveryMode() == DeliveryMode.DATA_ONLY) {
             message.notification(null);
         }
-        message.data(transportData(dto, type, notificationId, deliveryId));
+        // 전송 자격 재확인(beforeSend)을 통과한 건만, 실제로 보낼 data 그대로 검사한다.
+        Map<String, String> data = transportData(dto, type, notificationId, deliveryId);
+        if (checkContract) {
+            contractValidator.checkTransport(type, () -> data);
+        }
+        message.data(data);
         if (expiresAt != null) {
             Instant now = clock.instant();
             if (!expiresAt.isAfter(now)) {

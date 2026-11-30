@@ -78,7 +78,14 @@ public class NotificationContractValidator {
             return;
         }
         if (strict && !unknown.isEmpty()) {
-            throw new IllegalStateException("FCM 계약 위반 " + type + " " + unknown + " stage=" + stage);
+            throw new ContractViolation("FCM 계약 위반 " + type + " " + unknown + " stage=" + stage);
+        }
+    }
+
+    /** strict 모드의 계약 위반. 전송기가 일반 실패(재시도)와 구분해 그대로 드러낸다. */
+    public static class ContractViolation extends IllegalStateException {
+        ContractViolation(String message) {
+            super(message);
         }
     }
 }
