@@ -22,6 +22,7 @@ import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
 import com.widyu.heart.repository.HeartRateResultRepository;
 import com.widyu.member.repository.MemberRepository;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Comparator;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -61,6 +63,13 @@ public class HeartRateService {
     private final MemberRepository memberRepository;
     private final DegradedEmergencyAlertService degradedEmergencyAlertService;
     private final SensorProperties sensorProperties;
+
+    /** 「지금」을 정하는 시계. 테스트가 시각을 고정할 수 있게 필드로 둔다. */
+    private Clock clock = Clock.systemDefaultZone();
+
+    /** 실시간 재생 조회가 지금에서 이만큼 앞선 샘플을 고른다. 워치 묶음이 서버에 저장되기까지의 지연을 덮는다(LLD-0198). */
+    @Value("${heart.status.live-delay}")
+    private Duration liveDelay;
 
     /**
      * 측정값 1건을 수신 즉시 판정·저장한다(LLD-0023). DB 접근이 실패하면 AI 판정만으로 응답하고 위급이면
@@ -145,10 +154,24 @@ public class HeartRateService {
     /** 최근 30초 안에 잰 값이 없으면 미착용으로 보고 UNKNOWN을 준다. 홈 카드와 같은 기준이다(#1023). */
     public HeartRateStatusResponse getHeartRateStatus(Long memberId) {
         HeartRateStatusResponse latest = findLatestStatus(memberId);
-        if (!HeartRateFreshness.isFresh(latest.measuredAt(), LocalDateTime.now())) {
+        if (!HeartRateFreshness.isFresh(latest.measuredAt(), LocalDateTime.now(clock))) {
             return HeartRateStatusResponse.unknown(memberId);
         }
         return latest;
+    }
+
+    /**
+     * 워치는 약 5초 묶음으로 보내므로 최신값은 5초마다 한 번 바뀐다. 지금에서 {@link #liveDelay}만큼 앞선 시각 이전에 잰
+     * 가장 늦은 샘플을 주면 1초마다 조회할 때 측정 시각이 1초씩 나아간다. 그런 샘플이 없거나 30초보다 오래됐으면
+     * (측정을 막 시작했거나 끊겼다 다시 시작함) 기본 조회와 같은 값을 준다(LLD-0198).
+     */
+    public HeartRateStatusResponse getLiveHeartRateStatus(Long memberId) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        return heartRateEventRepository
+                .findFirstByMemberIdAndMeasuredAtLessThanEqualOrderByMeasuredAtDesc(memberId, now.minus(liveDelay))
+                .filter(event -> HeartRateFreshness.isFresh(event.getMeasuredAt(), now))
+                .map(event -> HeartRateStatusResponse.from(memberId, event))
+                .orElseGet(() -> getHeartRateStatus(memberId));
     }
 
     /** 단건 재전송 응답은 신선도와 무관하게 저장된 최신값을 준다(LLD-0089). */
