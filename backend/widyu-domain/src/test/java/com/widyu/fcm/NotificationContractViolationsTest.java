@@ -203,6 +203,22 @@ class NotificationContractViolationsTest {
         assertThat(heartRules).containsExactly("format:entityId");
     }
 
+    @Test
+    @DisplayName("공통 키 값이 null이면 예외 없이 누락으로 보고 나머지 키도 계속 검사한다")
+    void 공통_키_값이_null이면_누락으로_보고_계속_검사한다() {
+        // given
+        Map<String, String> data = payload(NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN);
+        data.put("eventId", null);
+        data.remove("seniorId");
+
+        // when
+        List<String> rules = NotificationContracts.violations(
+                NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN, Stage.ENQUEUE, data);
+
+        // then
+        assertThat(rules).containsExactlyInAnyOrder("missing:eventId", "missing:seniorId");
+    }
+
     private static String sample(NotificationContracts.IdKind idKind) {
         if (idKind == NotificationContracts.IdKind.INCIDENT_REF) {
             return "inc-1";

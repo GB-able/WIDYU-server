@@ -42,7 +42,10 @@ public final class NotificationContracts {
     /** 봉투 키가 어느 단계에서 생기는가. ENQUEUE=FcmOutboxService 접수 시 dataForEnqueue, TRANSPORT=FcmHttpTransport 전송 직전. */
     public enum Stage { ENQUEUE, TRANSPORT }
 
-    /** only가 null이면 받는 앱 모두에 적용하고, 값이 있으면 그 앱에만 보내는 키다. */
+    /**
+     * only가 null이면 받는 앱 모두에 적용한다. 값이 있으면 그 앱 수신에만 요구하는 키이고,
+     * 다른 앱에 실려도 그 앱이 읽지 않는 추가 키라 위반으로 보지 않는다(검증기는 누락과 형식만 본다).
+     */
     public record KeyRule(Presence presence, IdKind idKind, String condition, Recipient only) {
     }
 
@@ -219,9 +222,10 @@ public final class NotificationContracts {
             if (rule.presence() != Presence.REQUIRED || rule.stage().compareTo(stage) > 0) {
                 continue;
             }
-            if (!data.containsKey(key)) {
+            String value = data.get(key);
+            if (value == null) {
                 rules.add("missing:" + key);
-            } else if (data.get(key).isBlank() && (!"deepLink".equals(key) || needsDeepLink(type, recipient))) {
+            } else if (value.isBlank() && (!"deepLink".equals(key) || needsDeepLink(type, recipient))) {
                 rules.add("blank:" + key);
             }
         }
