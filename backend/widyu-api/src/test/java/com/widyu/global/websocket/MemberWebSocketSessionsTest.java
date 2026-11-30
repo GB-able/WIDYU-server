@@ -1,5 +1,6 @@
 package com.widyu.global.websocket;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
@@ -7,10 +8,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.widyu.auth.event.MemberWithdrawnEvent;
+import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionEvent;
+import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionListener;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -82,6 +86,24 @@ class MemberWebSocketSessionsTest {
         verify(reconnected, never()).close(any(CloseStatus.class));
         sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
         verify(reconnected).close(any(CloseStatus.class));
+    }
+
+    @Test
+    @DisplayName("탈퇴 커밋 뒤 연결 닫기는 S3 삭제 리스너보다 먼저 실행된다")
+    void 연결_닫기는_S3_삭제보다_먼저_실행된다() throws Exception {
+        // given: 커밋 뒤 동기화 콜백은 리스너 order 순으로 돈다
+        TransactionalApplicationListenerMethodAdapter close = new TransactionalApplicationListenerMethodAdapter(
+                "memberWebSocketSessions", MemberWebSocketSessions.class,
+                MemberWebSocketSessions.class.getMethod("closeAfterWithdrawal", MemberWithdrawnEvent.class));
+        TransactionalApplicationListenerMethodAdapter s3 = new TransactionalApplicationListenerMethodAdapter(
+                "s3ObjectDeletionListener", S3ObjectDeletionListener.class,
+                S3ObjectDeletionListener.class.getMethod("deleteImagesAfterCommit", S3ObjectDeletionEvent.class));
+
+        // when
+        int closeOrder = close.getOrder();
+
+        // then
+        assertThat(closeOrder).isLessThan(s3.getOrder());
     }
 
     private static WebSocketSession session(Long memberId) {

@@ -6,6 +6,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -66,6 +68,8 @@ public class MemberWebSocketSessions {
         }
     }
 
+    // 커밋 뒤 다른 리스너(S3 삭제 등 외부 I/O)보다 먼저 닫아, 그동안 열린 연결로 센서가 들어오지 않게 한다.
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void closeAfterWithdrawal(MemberWithdrawnEvent event) {
         Long memberId = event.memberId();

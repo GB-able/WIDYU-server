@@ -85,7 +85,7 @@
 3. **가족에서 뺀다**: `senior_profile.family_id = null`. 커밋 뒤 이 어르신의 비상 수신자 스냅샷 키를 지운다.
 4. **위치 열람 기록과 위치 원본을 지운다.** 실증 참가자도 예외 없다(2026-11-23 기획자 답변).
 5. **계정 정리**(보호자 탈퇴와 같은 `eraseAccount`): 복약 인증 사진, 리프레시 토큰, 소셜 연동 해제 작업, 이름과 번호 가림, `INACTIVE`와 `withdrawn_at`, 프로필 사진 삭제 작업, `MemberWithdrawnEvent`.
-6. 커밋 뒤 `MemberWithdrawnEvent`로 Redis 실시간 위치를 지우고(`WithdrawnMemberLocationListener`) 열린 STOMP 연결을 닫는다(`MemberWebSocketSessions`).
+6. 커밋 뒤 `MemberWithdrawnEvent`로 Redis 실시간 위치를 지우고(`WithdrawnMemberLocationListener`) 열린 STOMP 연결을 닫는다(`MemberWebSocketSessions`). 연결 닫기는 커밋 뒤 리스너 가운데 가장 먼저 돈다(`@Order(HIGHEST_PRECEDENCE)`). 복약 인증 사진 같은 S3 삭제가 같은 스레드에서 먼저 돌면 그동안 열린 연결로 센서가 저장될 수 있어서다(2026-11-30 Codex 검수).
 
 ### 5.2 수집과 열람이 바로 멈추는 근거
 
