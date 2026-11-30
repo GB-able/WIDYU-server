@@ -17,6 +17,7 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.heart.application.HeartRatePersistenceService;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
+import com.widyu.heart.repository.HeartRateResultRepository;
 import com.widyu.incident.Incident;
 import com.widyu.incident.IncidentKind;
 import com.widyu.incident.dto.request.DevHeartEmergencyRequest;
@@ -53,6 +54,7 @@ class DevIncidentServiceTest {
     @Mock private HeartRateEventRepository heartRateEventRepository;
     @Mock private HeartRateEmergencyRepository heartRateEmergencyRepository;
     @Mock private HeartRatePersistenceService heartRatePersistenceService;
+    @Mock private HeartRateResultRepository heartRateResultRepository;
     @InjectMocks private DevIncidentService devIncidentService;
 
     @Test

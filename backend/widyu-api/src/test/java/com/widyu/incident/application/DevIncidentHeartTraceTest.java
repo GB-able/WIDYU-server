@@ -6,18 +6,21 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.never;
 
 import com.widyu.fcm.application.degraded.DegradedEmergencyAlertService;
 import com.widyu.global.config.JpaAuditingConfig;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.heart.HeartRateEvent;
+import com.widyu.heart.HeartRateResult;
 import com.widyu.heart.HeartRateStatus;
 import com.widyu.heart.application.HeartRateAnomalyDetector;
 import com.widyu.heart.application.HeartRatePersistenceService;
 import com.widyu.heart.application.HeartRateService;
 import com.widyu.heart.dto.response.HeartGraphPageResponse;
 import com.widyu.heart.dto.response.HeartRateEventResponse;
+import com.widyu.heart.dto.response.HeartRateStatusResponse;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
 import com.widyu.heart.repository.HeartRateResultRepository;
@@ -31,6 +34,8 @@ import com.widyu.member.repository.MemberRepository;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -133,10 +138,49 @@ class DevIncidentHeartTraceTest {
                 .extracting(emergency -> emergency.getMeasuredAt()).containsExactly(latestAt.getValue());
     }
 
+    @Test
+    @DisplayName("같은 밀리초의 실제 측정이 최신값에 있으면 시험 시각을 그 뒤로 미뤄 상태 조회가 위급을 반환한다")
+    void 같은_밀리초의_실제_측정이_최신값에_있으면_시험_시각을_그_뒤로_미뤄_상태_조회가_위급을_반환한다() {
+        // given
+        Member senior = memberRepository.save(Member.createMember(MemberType.SENIOR, "시니어", "01000031196"));
+        given(incidentService.openForAlert(senior.getId(), IncidentKind.HR_ANOMALY)).willReturn(incident(senior));
+        // 기기 시계가 조금 앞서 호출 시각과 같거나 늦은 밀리초로 저장된 실제 정상 측정
+        LocalDateTime realAt = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS).plusNanos(100_000_000L);
+        AtomicReference<HeartRateResult> latest = new AtomicReference<>(
+                HeartRateResult.of(senior.getId(), HeartRateStatus.NORMAL, 72, realAt));
+        given(heartRateResultRepository.findByMemberId(senior.getId()))
+                .willAnswer(invocation -> Optional.ofNullable(latest.get()));
+        // 최신값 쓰기 규칙(LLD-0090): 저장된 값보다 밀리초가 늦을 때만 덮는다.
+        willAnswer(invocation -> {
+            LocalDateTime newAt = invocation.getArgument(3);
+            LocalDateTime storedAt = latest.get().getMeasuredAt();
+            if (newAt.truncatedTo(ChronoUnit.MILLIS).isAfter(storedAt.truncatedTo(ChronoUnit.MILLIS))) {
+                latest.set(HeartRateResult.of(invocation.getArgument(0), invocation.getArgument(1),
+                        invocation.getArgument(2), newAt));
+            }
+            return null;
+        }).given(heartRatePersistenceService).updateLatestResult(anyLong(), any(), any(), any());
+
+        // when
+        devIncidentService().triggerHeartEmergency(senior.getId(), null);
+
+        // then
+        LocalDateTime testAt = latest.get().getMeasuredAt();
+        assertThat(testAt).isEqualTo(realAt.plusNanos(1_001_000L));
+        while (!LocalDateTime.now().isAfter(testAt)) {
+            Thread.onSpinWait();
+        }
+        HeartRateStatusResponse status = heartRateService.getHeartRateStatus(senior.getId());
+        assertThat(status.heartRateStatus()).isEqualTo(HeartRateStatus.EMERGENCY);
+        assertThat(status.heartRate()).isEqualTo(140);
+        assertThat(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(senior.getId()))
+                .extracting(emergency -> emergency.getMeasuredAt()).containsExactly(testAt);
+    }
+
     private DevIncidentService devIncidentService() {
         return new DevIncidentService(incidentService, incidentRepository, memberRepository, familyAccessService,
                 transactionManager, heartRateEventRepository, heartRateEmergencyRepository,
-                heartRatePersistenceService);
+                heartRatePersistenceService, heartRateResultRepository);
     }
 
     private Incident incident(Member senior) {

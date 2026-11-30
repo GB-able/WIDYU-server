@@ -65,9 +65,9 @@ POST /api/v1/dev/incidents/heart-emergency
 
 - 140bpm 빈맥은 실제 위급 판정에 해당하는 시험값이다.
 - `accuracy`·`batch_id`가 null인 것은 실제 단건 경로(`HeartRatePersistenceService.saveMeasurement`)와 같다.
-- **시험 시각 = 호출 시각을 밀리초로 자르고 1마이크로초 더한 값**(두 컬럼 모두 `datetime(6)`).
+- **시험 시각 = 기준 밀리초 + 1마이크로초**(두 컬럼 모두 `datetime(6)`). 기준 밀리초는 호출 시각을 밀리초로 자른 값이고, Redis에 저장된 최신값의 측정 시각(밀리초)이 그와 같거나 늦으면 그 1밀리초 뒤다. 샘플 3건, 위급 기록, 최신값이 모두 이 시각을 기준으로 쓴다.
   - 실제 샘플이 쓸 키를 차지하지 않는다. 배치 샘플 시각은 `ts_ms`(밀리초)에서 만들어 마이크로초 자리가 늘 0이다. 시험 샘플이 같은 밀리초에 있어도 뒤늦게 온 실제 샘플의 시각과 같지 않으므로, 실제 샘플이 `(member_id, measured_at)` 중복으로 오인돼 저장과 위급 판정을 건너뛰지 않는다.
-  - 최신값 비교가 맞는다. 최신값은 측정 시각을 밀리초로 비교해 같거나 이르면 덮지 않는다(LLD-0090). 초로 자르면 `12:00:00.800` 호출이 `12:00:00.000` 실제 측정과 같은 시각이 돼 최신값이 바뀌지 않는다.
+  - 최신값 비교가 맞는다. 최신값은 측정 시각을 밀리초로 비교해 같거나 이르면 덮지 않는다(LLD-0090). 초로 자르면 `12:00:00.800` 호출이 `12:00:00.000` 실제 측정과 같은 시각이 돼 최신값이 바뀌지 않는다. 밀리초로 잘라도 기기 시계가 앞서 호출과 같은 밀리초(`.800000`)나 그 뒤의 실제 측정이 이미 최신값에 있으면 덮지 못하므로, 쓰기 전에 최신값을 한 번 읽어 시험 시각을 그 뒤로 민다. 최신값을 못 읽으면(Redis 장애) 호출 시각을 쓴다.
 - 앞 두 샘플은 상태가 `EMERGENCY`이지만 위급 기록이 없다. 실제 경로에서도 AI가 `EMERGENCY`를 주되 `alert=false`이면 이 모양이 된다(`HeartRateAnomalyDetector`: 위급 = `alert && EMERGENCY`).
 
 ## 5. 처리 흐름
@@ -75,7 +75,7 @@ POST /api/v1/dev/incidents/heart-emergency
 ### 5.1 순서
 
 1. 호출자 확인(트랜잭션 밖, 기존과 같음)
-2. 시험 시각 `measuredAt` = `LocalDateTime.now()`를 밀리초로 자르고 1마이크로초 더한 값(4절)
+2. 최신값(`HeartRateResultRepository.findByMemberId`)을 한 번 읽어 시험 시각 `measuredAt`을 정한다(4절). 트랜잭션 밖이다
 3. `TransactionTemplate` 트랜잭션
    1. 회원 행 잠금 `findByIdForUpdate`(첫 쿼리, LLD-0103)
    2. 열린 심박 사건을 끝낸다(기존과 같음)
@@ -118,7 +118,8 @@ POST /api/v1/dev/incidents/heart-emergency
 - [x] E3. 같은 초에 실제 샘플이 있어도 예외 없이 실제 샘플을 그대로 두고, 시험 샘플 시각은 밀리초 경계에서 1마이크로초 떨어져 있다 (`DevIncidentHeartTraceTest`)
 - [x] E4. 최신값을 `EMERGENCY` 140bpm, 호출 시각 이후 시각으로 쓰고, 보호자 알림 단계(`notifyEmergency`)는 부르지 않는다 (`DevIncidentHeartTraceTest`)
 - [x] E5. 기존 개발용 API 테스트(잠금 순서, 보호자 가족 확인, 예외)가 그대로 통과한다 (`DevIncidentServiceTest`)
-- [x] `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다(api 2365개, 건너뜀 67개, domain 74개, 실패 0).
+- [x] E6. 호출과 같은 밀리초 이후의 실제 정상 측정이 최신값에 있어도 시험 시각을 그 1밀리초 뒤로 미뤄 `/status`가 `EMERGENCY` 140bpm이다 (`DevIncidentHeartTraceTest`, 최신값 쓰기 규칙은 대역)
+- [x] `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다(api 2366개, 건너뜀 67개, domain 74개, 실패 0).
 
 ## 8. 영향 범위 / 마이그레이션
 
@@ -127,7 +128,8 @@ POST /api/v1/dev/incidents/heart-emergency
 - **한계: 개발 데이터 표식이 없다.** 기존 칸 중 `accuracy`는 워치 정확도 값, `batch_id`는 S3 원문 배치(26자 ULID)를 가리켜 표식으로 쓰면 의미가 어긋난다. `heart_rate_emergency.location`은 앱에 주소로 보일 수 있다. 새 칸은 만들지 않았다. 개발 데이터를 골라내야 하면 같은 시니어의 사건 `opened_at_ms`와 140bpm 3연속 샘플로 추정할 수밖에 없다.
 - 같은 이유로 실제 측정이 진행 중인 시니어에게 호출하면 그 시니어의 그래프에 시험값이 섞인다. 실제 샘플 저장은 막지 않는다(4절).
 - **남는 위험: 단건 경로의 마이크로초 일치.** 단건 경로(웹소켓 `/app/heart-rate/send-single`)는 앱이 보낸 `measuredAt`을 그대로 쓰므로, 앱이 마이크로초까지 시험 시각과 똑같은 값을 보내면 그 실제 샘플은 재전송으로 보고 건너뛰어진다. 3초 구간의 특정 마이크로초 세 값과 같아야 하고, 단건 경로는 배치 v2로 옮겨 가는 중이며(트래픽 0 확인 대상, LLD-0126), local, dev 프로필에서만 생긴다. 개발용 API 대상을 실제 측정이 없는 시니어로 제한하는 방법은 실제 보호자 앱과 가족으로 시험하려는 이 API의 목적과 맞지 않아 택하지 않았다.
-- 기기 시계가 앞서 미래 시각으로 들어온 실제 측정이 최신값에 있으면 최신값은 바뀌지 않는다. 최신값의 기존 규칙(늦은 측정 우선)을 그대로 따른다.
+- 기기 시계가 앞서 미래 시각의 실제 측정이 최신값에 있으면 시험 시각도 그 뒤(미래)가 된다. 그 시각이 지날 때까지 `/status`는 기존 신선도 규칙(미래 시각은 신선하지 않음)대로 `UNKNOWN`이고, 최근 위급 조회와 그래프는 바로 위급이다.
+- 최신값 조회와 쓰기 사이에 더 늦은 실제 측정이 들어오면 최신값은 그 실제 측정이다. 늦은 측정 우선이라는 기존 규칙 그대로다.
 
 ## 9. 미결정 사항 (Open Questions)
 

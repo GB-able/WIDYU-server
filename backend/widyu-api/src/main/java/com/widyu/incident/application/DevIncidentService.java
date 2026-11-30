@@ -4,10 +4,12 @@ import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.heart.HeartRateEmergency;
 import com.widyu.heart.HeartRateEvent;
+import com.widyu.heart.HeartRateResult;
 import com.widyu.heart.HeartRateStatus;
 import com.widyu.heart.application.HeartRatePersistenceService;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
+import com.widyu.heart.repository.HeartRateResultRepository;
 import com.widyu.incident.Incident;
 import com.widyu.incident.IncidentKind;
 import com.widyu.incident.IncidentState;
@@ -57,6 +59,7 @@ public class DevIncidentService {
     private final HeartRateEventRepository heartRateEventRepository;
     private final HeartRateEmergencyRepository heartRateEmergencyRepository;
     private final HeartRatePersistenceService heartRatePersistenceService;
+    private final HeartRateResultRepository heartRateResultRepository;
 
     /**
      * 호출자 확인은 트랜잭션 밖에서 먼저 한다. 같은 트랜잭션에서 잠금 전에 일반 SELECT를 하면 REPEATABLE READ
@@ -64,17 +67,44 @@ public class DevIncidentService {
      */
     public IncidentResponse triggerHeartEmergency(Long callerId, DevHeartEmergencyRequest request) {
         Long seniorId = resolveSenior(callerId, request);
-        LocalDateTime measuredAt = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS)
-                .plusNanos(TEST_SAMPLE_OFFSET_NANOS);
+        LocalDateTime measuredAt = decideTestTime(seniorId);
         Incident opened = new TransactionTemplate(transactionManager)
                 .execute(status -> reopenHeartEmergency(seniorId, measuredAt));
-        // 실제 단건 경로처럼 커밋 뒤 최신값을 쓴다. 호출 시각(밀리초)으로 비교하므로 같은 초의 앞선 측정은 덮고,
-        // 더 늦은 실제 측정은 덮지 않는다. 실패해도 예외가 없다(LLD-0102).
+        // 실제 단건 경로처럼 커밋 뒤 최신값을 쓴다. 시험 시각이 저장된 최신값보다 늦으므로 덮어쓴다.
+        // 실패해도 예외가 없다(LLD-0102).
         heartRatePersistenceService.updateLatestResult(
                 seniorId, HeartRateStatus.EMERGENCY, TEST_HEART_RATE, measuredAt);
         log.info("개발용 심박 위급 발생: callerId={}, seniorId={}, incidentRef={}",
                 callerId, seniorId, opened.getIncidentRef());
         return IncidentResponse.from(opened);
+    }
+
+    /**
+     * 샘플, 위급 기록, 최신값이 함께 쓰는 시험 시각. 호출 시각을 밀리초로 자르고 1마이크로초 더한다.
+     * 최신값은 측정 시각을 밀리초로 비교해 같거나 이르면 덮지 않으므로(LLD-0090), 저장된 최신값이 같은 밀리초이거나
+     * 더 늦으면 그 1밀리초 뒤로 민다. 그러지 않으면 최근 위급은 있는데 {@code /status}가 정상으로 남는다.
+     * 최신값을 못 읽으면 호출 시각을 쓴다. 최신값 쓰기도 실패를 삼키는 조회용 사본이다(LLD-0102).
+     */
+    private LocalDateTime decideTestTime(Long seniorId) {
+        LocalDateTime testMillis = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
+        LocalDateTime latestMillis = findLatestMeasuredMillis(seniorId);
+        if (latestMillis != null && !latestMillis.isBefore(testMillis)) {
+            testMillis = latestMillis.plus(1, ChronoUnit.MILLIS);
+        }
+        return testMillis.plusNanos(TEST_SAMPLE_OFFSET_NANOS);
+    }
+
+    private LocalDateTime findLatestMeasuredMillis(Long seniorId) {
+        try {
+            return heartRateResultRepository.findByMemberId(seniorId)
+                    .map(HeartRateResult::getMeasuredAt)
+                    .map(measuredAt -> measuredAt.truncatedTo(ChronoUnit.MILLIS))
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("개발용 위급: 최신 심박 조회 실패, 호출 시각 사용: seniorId={}, type={}",
+                    seniorId, e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private Incident reopenHeartEmergency(Long seniorId, LocalDateTime measuredAt) {
