@@ -189,6 +189,9 @@ public class FcmHttpTransport implements FcmTransport {
         // 실제로 보낼 data 그대로 검사한다. 마지막 만료, 시간 제한 확인보다 앞에 둬서 검사 중에 호출자가 시간 초과로
         // 재시도를 받은 건을 보내 중복 발송하는 일이 없게 한다. 그 대신 검사 직후 만료되는 극히 드문 건은 위반 지표에 남을 수 있다.
         if (checkContract) {
+            if (expiresAt != null && !expiresAt.isAfter(clock.instant())) {
+                return Result.rejected(false, Result.EXPIRED_BEFORE_SEND);
+            }
             contractValidator.checkTransport(type, () -> data);
         }
         if (expiresAt != null && !expiresAt.isAfter(clock.instant())) {
@@ -263,9 +266,9 @@ public class FcmHttpTransport implements FcmTransport {
         return new FcmMessageDto.Android(ttl, priority, new FcmMessageDto.AndroidNotification(channelOf(type)));
     }
 
-    /** 이 타입 푸시가 쓰는 안드로이드 채널. DATA_ONLY는 표시하지 않아 null이다. 계약 내보내기(LLD-0198)도 이 값을 쓴다. */
+    /** 이 타입 푸시가 쓰는 안드로이드 채널. 표시하지 않는 DATA_ONLY와 푸시가 없는 CENTER_ONLY는 null이다. 계약 내보내기(LLD-0198)도 이 값을 쓴다. */
     static String channelOf(NotificationType type) {
-        if (type.deliveryMode() == DeliveryMode.DATA_ONLY) {
+        if (type.deliveryMode() == DeliveryMode.DATA_ONLY || type.deliveryMode() == DeliveryMode.CENTER_ONLY) {
             return null;
         }
         return switch (type.priority()) {

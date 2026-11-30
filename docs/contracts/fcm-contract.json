@@ -669,7 +669,7 @@
       "delivery" : "CENTER_ONLY",
       "priority" : "PASSIVE",
       "presentation" : "NONE",
-      "channel" : "widyu_quiet_channel",
+      "channel" : null,
       "appMustHandle" : false,
       "deepLinks" : {
         "SENIOR" : [ "/my/point" ]
@@ -681,7 +681,7 @@
       "delivery" : "CENTER_ONLY",
       "priority" : "PASSIVE",
       "presentation" : "NONE",
-      "channel" : "widyu_quiet_channel",
+      "channel" : null,
       "appMustHandle" : false,
       "deepLinks" : {
         "SENIOR" : [ "/my/point" ]

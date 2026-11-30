@@ -81,8 +81,9 @@ def check(contract, apps):
         if app is None:
             rows.append(("SKIPPED", name, "*", "app", "앱 저장소를 읽지 못함(lib, NotificationType, AppRoute)"))
             continue
-        for value in sorted(app["enum"] - set(received)):
-            rows.append(("VIOLATION", name, value, "enum", "앱 enum에 있지만 서버가 이 앱에 푸시로 보내지 않음"))
+        # 알림센터 전용이나 다른 앱 대상 타입을 앱 enum에 둔 것은 푸시 계약 위반이 아니다(AC11). 서버에 없는 이름만 본다.
+        for value in sorted(app["enum"] - set(contract["types"])):
+            rows.append(("VIOLATION", name, value, "enum", "앱 enum에 있지만 서버에 없는 알림 타입"))
         for type_name, c in sorted(received.items()):
             if c["appMustHandle"]:
                 status = "OK" if type_name in app["enum"] else "VIOLATION"

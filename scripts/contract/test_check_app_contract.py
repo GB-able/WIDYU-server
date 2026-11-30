@@ -52,7 +52,11 @@ class CheckAppContractTest(unittest.TestCase):
 
     def test_받는_앱이_아닌_알림과_알림센터_전용_알림은_비교하지_않는다(self):
         with tempfile.TemporaryDirectory() as tmp:
-            rows = self.run_check(*self.apps(tmp))
+            _, guardian = self.apps(tmp)
+            senior = cac.read_app(make_app(os.path.join(tmp, "widyu2"),
+                                           ["ALBUM_LIKED", "POINT_EARNED", "SAFE_ZONE_EXITED"], ["/album", "/album/post"]))
+            rows = self.run_check(senior, guardian)
+        self.assertNotIn("VIOLATION", {r[0] for r in rows if r[1] == "widyu" and r[3] == "enum"})
         senior_types = {r[2] for r in rows if r[1] == "widyu"}
         self.assertNotIn("POINT_EARNED", senior_types)
         self.assertNotIn("SAFE_ZONE_EXITED", senior_types)
@@ -68,11 +72,11 @@ class CheckAppContractTest(unittest.TestCase):
 
     def test_앱이_반드시_알아야_하는_타입을_모르거나_서버가_안_보내는_타입을_기다리면_위반이다(self):
         with tempfile.TemporaryDirectory() as tmp:
-            guardian = cac.read_app(make_app(os.path.join(tmp, "care"), ["GOAL_ACHIEVED"], ["/location"]))
+            guardian = cac.read_app(make_app(os.path.join(tmp, "care"), ["GOAL_ACHIEVED_OLD"], ["/location"]))
             rows = self.run_check(None, guardian)
         found = {(r[2], r[3]): r[0] for r in rows if r[1] == "care"}
         self.assertEqual(found[("HEART_RATE_EMERGENCY", "must-handle")], "VIOLATION")
-        self.assertEqual(found[("GOAL_ACHIEVED", "enum")], "VIOLATION")
+        self.assertEqual(found[("GOAL_ACHIEVED_OLD", "enum")], "VIOLATION")
 
     def test_키는_다른_알림의_키로_판단하지_않고_분석_불가로_둔다(self):
         with tempfile.TemporaryDirectory() as tmp:
