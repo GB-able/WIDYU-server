@@ -73,14 +73,16 @@ public final class NotificationContracts {
 
     /**
      * 이슈로 고칠 때까지 strict 모드에서도 예외를 내지 않는 알려진 위반. 값은 이슈 번호.
-     * 키는 "경로:타입:규칙"이고, 경로 untyped는 DTO 타입 없이 data에만 타입을 실은 푸시다.
+     * 키는 "경로:타입:규칙"이고, 경로 untyped는 DTO 타입 없이 data에만 타입을 실은 푸시, typed는 타입이 있는 푸시다.
      * 같은 타입의 정상 경로에서 같은 위반이 나면 면제하지 않는다.
      */
     public static final Map<String, String> KNOWN_VIOLATIONS = Map.of(
             "untyped:SAFETY_SELF_CHECK:missing:entityId", "#1198",
             "untyped:SAFETY_SELF_CHECK:missing:eventId", "#1198",
             "untyped:SAFETY_SELF_CHECK:missing:deepLink", "#1198",
-            "untyped:SAFETY_SELF_CHECK:unexpected:notificationId", "#1198");
+            "untyped:SAFETY_SELF_CHECK:unexpected:notificationId", "#1198",
+            // 런타임은 딥링크 값을 보지 않아 이 위반을 내지 않는다. 내보낸 계약 파일에서 앱 팀이 보도록 적는다.
+            "typed:HEALTH_SCHEDULE_UPCOMING:deeplink:GUARDIAN", "#1200");
 
     private static final Map<NotificationType, NotificationContract> CONTRACTS = new EnumMap<>(NotificationType.class);
 

@@ -23,7 +23,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 알림 계약을 docs/contracts/fcm-contract.json으로 내보내고, 코드와 파일이 다르면 실패한다(LLD-0198 3.2, AC3).
- * 계약을 바꿨다면 CONTRACT_UPDATE=1 ./gradlew :backend:widyu-api:test --tests '*NotificationContractExportTest'로 갱신한다.
+ * 계약을 바꿨다면 CONTRACT_UPDATE=1 ./gradlew :backend:widyu-api:test --rerun --tests '*NotificationContractExportTest'로
+ * 갱신한다. 계약 파일만 바뀌면 Gradle이 테스트를 건너뛸 수 있어 --rerun을 붙인다.
  */
 class NotificationContractExportTest {
 

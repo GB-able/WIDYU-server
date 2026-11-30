@@ -186,15 +186,16 @@ public class FcmHttpTransport implements FcmTransport {
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(sentBody))).build();
         // 보낸 본문 그대로 관리자 진단에 돌려주되 기기 토큰은 뺀다.
         ((ObjectNode) sentBody.path("message")).remove("token");
+        // 실제로 보낼 data 그대로 검사한다. 마지막 만료, 시간 제한 확인보다 앞에 둬서 검사 중에 호출자가 시간 초과로
+        // 재시도를 받은 건을 보내 중복 발송하는 일이 없게 한다. 그 대신 검사 직후 만료되는 극히 드문 건은 위반 지표에 남을 수 있다.
+        if (checkContract) {
+            contractValidator.checkTransport(type, () -> data);
+        }
         if (expiresAt != null && !expiresAt.isAfter(clock.instant())) {
             return Result.rejected(false, Result.EXPIRED_BEFORE_SEND);
         }
         if (deadline - System.nanoTime() <= 0 || Thread.currentThread().isInterrupted()) {
             return Result.retry(Duration.ZERO);
-        }
-        // 전송 자격 재확인, 만료, 시간 제한을 모두 통과해 실제로 보낼 건만, 보낼 data 그대로 검사한다.
-        if (checkContract) {
-            contractValidator.checkTransport(type, () -> data);
         }
         CompletableFuture<HttpResponse<String>> pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         HttpResponse<String> response;
