@@ -195,6 +195,10 @@ public final class NotificationContracts {
             return dtoType;
         }
         String name = data.get("notificationType");
+        if (name == null) {
+            // 배포 전 outbox 행의 옛 type 키(LLD-0109). 전송기가 notificationType으로 옮기는 규칙과 맞춘다.
+            name = data.get("type");
+        }
         for (NotificationType type : NotificationType.values()) {
             if (type.name().equals(name)) {
                 return type;

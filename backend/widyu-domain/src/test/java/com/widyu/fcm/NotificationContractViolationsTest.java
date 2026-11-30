@@ -164,7 +164,7 @@ class NotificationContractViolationsTest {
     }
 
     @Test
-    @DisplayName("DTO 타입이 비어도 data에 등록 타입이 있으면 그 타입으로 판정하고 둘 다 없으면 레거시로 본다")
+    @DisplayName("DTO 타입이 비어도 data에 등록 타입(옛 type 키 포함)이 있으면 그 타입으로 판정하고 둘 다 없으면 레거시로 본다")
     void data의_등록_타입으로_계약을_찾는다() {
         // given
         Map<String, String> fallPath = Map.of("notificationType", "SAFETY_SELF_CHECK");
@@ -173,11 +173,13 @@ class NotificationContractViolationsTest {
         // when
         NotificationType resolved = NotificationContracts.resolve(null, fallPath);
         NotificationType none = NotificationContracts.resolve(null, legacy);
+        NotificationType oldKey = NotificationContracts.resolve(null, Map.of("type", "HEALTH_SCHEDULE_UPCOMING"));
         List<String> rules = NotificationContracts.violations(resolved, Recipient.SENIOR, Stage.ENQUEUE, fallPath);
 
         // then
         assertThat(resolved).isEqualTo(NotificationType.SAFETY_SELF_CHECK);
         assertThat(none).isNull();
+        assertThat(oldKey).isEqualTo(NotificationType.HEALTH_SCHEDULE_UPCOMING);
         assertThat(rules).containsExactlyInAnyOrder("missing:eventId", "missing:deepLink", "missing:entityId");
         assertThat(rules).allMatch(
                 rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey("untyped:" + resolved + ":" + rule));

@@ -163,6 +163,8 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 - `checkTransport(type, data)`: `FcmHttpTransport`가 최종 data를 만든 뒤 부른다. 대상은 최종 전송 계약 전체(알림 고유 키와 모든 봉투 키)다.
 - 두 메서드는 내부 검사 로직(`NotificationContracts.violations`, 도메인 모듈의 순수 함수)을 공유한다. 검증기(`NotificationContractValidator`)는 strict 여부, 로그, 지표만 맡는다.
 - **받는 앱은 접수 단계에서만 안다.** 전송 단계에는 받는 사람 정보가 없어, 앱 전용 키(`KeyRule.only`), 받는 앱 위반(`recipient:`), 받는 앱별 빈 딥링크 판단은 접수 단계에서만 한다. 전송 단계는 앱과 무관한 필수 키와 봉투 키, 그리고 알림센터 행이 없어야 하는 알림의 `notificationId`(`unexpected:notificationId`)를 본다.
+- **실제로 보낼 건만 센다.** 전송 검증은 전송 자격 재확인(`beforeSend`)과 만료 판정을 통과한 뒤, HTTP 본문에 실을 data 그대로 검사한다. 취소나 만료로 보내지 않는 건은 위반 지표에 들어가지 않는다. strict 위반(`ContractViolation`)은 전송 재시도로 바꾸지 않고 드러낸다.
+- 타입 판정은 전송기의 옛 `type` 키 변환 규칙(LLD-0109)과 같게, `notificationType`이 없으면 `type`을 본다.
 - 전송 검증은 outbox와 저하 경로(`send(FcmDelivery)`)에만 건다. 관리자 테스트 발송은 토큰을 직접 부르는 진단 경로라 계약 대상이 아니다.
 - strict 위반 예외는 생산자 코드를 그대로 거친다. 보호자마다 접수 실패를 잡아 로그만 남기는 생산자(건강 일정 예정 등)에서는 테스트에 예외 대신 "그 보호자 알림 0건"으로 드러난다. 생산자 테스트는 발송 건수를 함께 확인해야 한다.
 - **알려진 위반**(`NotificationContracts.KNOWN_VIOLATIONS`, 키 `경로:타입:규칙`, 값 이슈 번호)은 strict에서도 예외를 내지 않고 로그와 지표만 남긴다. 경로 `untyped`는 DTO 타입 없이 data에만 타입을 실은 푸시라, 같은 타입의 정상 경로에서 같은 위반이 나면 면제하지 않는다.
