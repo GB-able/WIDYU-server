@@ -222,6 +222,11 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 | 선택 키 추가, 새 알림 타입 추가 | ADDITIVE |
 | 조건 설명 문구만 변경 | UNCHANGED |
 
+구현(`scripts/contract/diff_contract.py`)에서 정한 해석:
+- 조건 설명의 뜻이 바뀌었는지는 문구로 알 수 없다. 그래서 키의 presence가 조건부로 바뀌거나 조건부에서 바뀌면 "조건부 조건 변경"(REVIEW_REQUIRED)으로, presence가 같고 설명 문구만 바뀌면 UNCHANGED로 본다.
+- 필수 키를 조건부로 바꾸는 것도 필수 키를 선택으로 바꾸는 것과 같이 BREAKING이다. 앱이 믿고 읽던 키가 빠질 수 있어서다.
+- 표에 없는 변경: 필수 키 추가와 받는 앱 추가는 ADDITIVE, 앱 처리 필수로 바뀜과 앱 한정(`only`) 변경, 알림센터 전용이 아닌 전달 방식 변경은 REVIEW_REQUIRED다. 알려진 위반 목록 변경은 비교하지 않는다.
+
 ## 6. 예외 / 에러 처리와 실패 정책
 
 | 검증 대상 | 정책 |
@@ -245,7 +250,7 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 - [x] AC3: 계약을 바꾸고 JSON을 갱신하지 않으면 `NotificationContractExportTest`가 실패한다. (SAFE_ZONE_ENTERED에 키 하나를 더하는 변조로 확인)
 - [x] AC4: 테스트 픽스처는 회원 ID와 시니어 프로필 ID를 서로 다른 값으로 둔다. (`GoalPointNotificationListenerTest` 프로필 ID 900, 회원 ID 1)
 - [x] AC5: `check_app_contract.py`를 현재 develop과 두 앱 HEAD에 돌린 결과를 PR에 첨부한다. 알려진 열린 틈인 위듀 앱의 `/survey` 라우트 없음이 `VIOLATION`으로 나와야 한다. (5.4 실행 결과, PR 첨부는 PR 생성 때)
-- [ ] AC6: `diff_contract.py`가 5.5의 표대로 분류한다(단위 테스트).
+- [x] AC6: `diff_contract.py`가 5.5의 표대로 분류한다(단위 테스트). (`test_diff_contract.py`, 표 12행)
 - [ ] AC7: 8절 평가를 돌려 회귀용과 평가용 결과를 따로 기록한다.
 - [x] AC8: 조건부 키가 정상 경로에서 빠지면 테스트가 실패하고, 허용된 저하 경로에서는 통과한다. (`IncidentEscalationTest`의 정상 경로 키 확인, `DegradedEmergencyAlertConsumerTest`의 이름 있는, 없는 스냅샷)
 - [x] AC9: 접수 시점에 아직 만들어지지 않은 전송 단계 봉투 키 때문에 `checkEnqueue`가 위반을 내지 않는다. (`NotificationContractViolationsTest`)
