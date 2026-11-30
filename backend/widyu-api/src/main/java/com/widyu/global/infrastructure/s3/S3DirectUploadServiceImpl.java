@@ -15,6 +15,7 @@ import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
@@ -25,6 +26,7 @@ import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
@@ -167,16 +169,26 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
     }
 
     @Override
-    public String copyObject(String sourceKey, String destinationKey) {
+    public String copyObjectIfMatch(String sourceKey, String destinationKey, String sourceETag) {
         CopyObjectRequest request = CopyObjectRequest.builder()
                 .sourceBucket(bucketName())
                 .sourceKey(sourceKey)
+                .copySourceIfMatch(sourceETag)
                 .destinationBucket(bucketName())
                 .destinationKey(destinationKey)
                 .build();
 
         s3Client.copyObject(request);
         return s3Properties.s3().baseUrl() + "/" + destinationKey;
+    }
+
+    @Override
+    public DownloadedObject getObject(String objectKey) {
+        ResponseBytes<GetObjectResponse> response = s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                .bucket(bucketName())
+                .key(objectKey)
+                .build());
+        return new DownloadedObject(response.asByteArray(), response.response().eTag());
     }
 
     @Override

@@ -40,6 +40,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.test.util.ReflectionTestUtils;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("AlbumUploadSessionFacadeImpl 단위 테스트")
@@ -216,7 +217,8 @@ class AlbumUploadSessionFacadeImplTest {
         given(s3DirectUploadService.headObject(VIDEO_STAGING_KEY))
                 .willReturn(Optional.of(new S3DirectUploadService.ObjectMetadata(2048L, "video/mp4")));
         given(s3Service.generateFilePath("albums/photos/1", "photo.jpg")).willReturn("albums/photos/1/final.jpg");
-        given(s3DirectUploadService.copyObject(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg"))
+        given(s3DirectUploadService.getObject(PHOTO_STAGING_KEY)).willReturn(stagedPhotoWithoutGps());
+        given(s3DirectUploadService.copyObjectIfMatch(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg", "\"etag-1\""))
                 .willReturn("https://cdn/albums/photos/1/final.jpg");
         given(albumService.saveAlbum(eq(member), eq("가족 여행"), anyList(), anyList(), anyList(), eq(true)))
                 .willReturn(100L);
@@ -261,7 +263,8 @@ class AlbumUploadSessionFacadeImplTest {
         given(s3DirectUploadService.headObject(PHOTO_STAGING_KEY))
                 .willReturn(Optional.of(new S3DirectUploadService.ObjectMetadata(1024L, "image/jpeg")));
         given(s3Service.generateFilePath("albums/photos/1", "photo.jpg")).willReturn("albums/photos/1/final.jpg");
-        given(s3DirectUploadService.copyObject(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg"))
+        given(s3DirectUploadService.getObject(PHOTO_STAGING_KEY)).willReturn(stagedPhotoWithoutGps());
+        given(s3DirectUploadService.copyObjectIfMatch(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg", "\"etag-1\""))
                 .willReturn("https://cdn/albums/photos/1/final.jpg");
         given(albumService.saveAlbum(eq(member), any(), anyList(), anyList(), anyList(), eq(false)))
                 .willReturn(200L);
@@ -378,7 +381,8 @@ class AlbumUploadSessionFacadeImplTest {
         given(s3DirectUploadService.headObject(PHOTO_STAGING_KEY))
                 .willReturn(Optional.of(new S3DirectUploadService.ObjectMetadata(1024L, "image/jpeg")));
         given(s3Service.generateFilePath("albums/photos/1", "photo.jpg")).willReturn("albums/photos/1/final.jpg");
-        given(s3DirectUploadService.copyObject(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg"))
+        given(s3DirectUploadService.getObject(PHOTO_STAGING_KEY)).willReturn(stagedPhotoWithoutGps());
+        given(s3DirectUploadService.copyObjectIfMatch(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg", "\"etag-1\""))
                 .willReturn("https://cdn/albums/photos/1/final.jpg");
         given(albumService.saveAlbum(eq(member), any(), anyList(), anyList(), anyList(), eq(false)))
                 .willReturn(200L);
@@ -399,7 +403,8 @@ class AlbumUploadSessionFacadeImplTest {
         Member member = memberWithId(1L);
         givenPhotoOnlySession(member);
         byte[] withGps = PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null);
-        given(s3Service.downloadBytes(PHOTO_STAGING_KEY)).willReturn(withGps);
+        given(s3DirectUploadService.getObject(PHOTO_STAGING_KEY))
+                .willReturn(new S3DirectUploadService.DownloadedObject(withGps, "\"etag-1\""));
         given(s3DirectUploadService.putObjectWithMetadataOf(eq(PHOTO_STAGING_KEY), eq("albums/photos/1/final.jpg"), any()))
                 .willReturn("https://cdn/albums/photos/1/final.jpg");
 
@@ -410,7 +415,7 @@ class AlbumUploadSessionFacadeImplTest {
         ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
         then(s3DirectUploadService).should()
                 .putObjectWithMetadataOf(eq(PHOTO_STAGING_KEY), eq("albums/photos/1/final.jpg"), body.capture());
-        then(s3DirectUploadService).should(never()).copyObject(anyString(), anyString());
+        then(s3DirectUploadService).should(never()).copyObjectIfMatch(anyString(), anyString(), anyString());
         assertThat(body.getValue()).hasSameSizeAs(withGps);
         assertThat(PhotoFixture.ifd0(body.getValue(), PhotoFixture.jpegTiffStart())).doesNotContainKey(0x8825);
         then(s3DirectUploadService).should().deleteObject(PHOTO_STAGING_KEY);
@@ -419,14 +424,13 @@ class AlbumUploadSessionFacadeImplTest {
     }
 
     @Test
-    @DisplayName("스테이징 사진에 촬영 위치가 없으면 서버 측 복사로 최종 키를 만든다")
+    @DisplayName("스테이징 사진에 촬영 위치가 없으면 검사한 본문의 ETag 조건으로 복사해 최종 키를 만든다")
     void 촬영_위치가_없는_사진은_복사한다() {
         // given
         Member member = memberWithId(1L);
         givenPhotoOnlySession(member);
-        given(s3Service.downloadBytes(PHOTO_STAGING_KEY))
-                .willReturn(PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null));
-        given(s3DirectUploadService.copyObject(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg"))
+        given(s3DirectUploadService.getObject(PHOTO_STAGING_KEY)).willReturn(stagedPhotoWithoutGps());
+        given(s3DirectUploadService.copyObjectIfMatch(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg", "\"etag-1\""))
                 .willReturn("https://cdn/albums/photos/1/final.jpg");
 
         // when
@@ -436,6 +440,35 @@ class AlbumUploadSessionFacadeImplTest {
         then(s3DirectUploadService).should(never()).putObjectWithMetadataOf(anyString(), anyString(), any());
         then(albumService).should().saveAlbum(eq(member), any(),
                 eq(List.of("https://cdn/albums/photos/1/final.jpg")), anyList(), anyList(), eq(false));
+    }
+
+    @Test
+    @DisplayName("검사한 뒤 스테이징 사진이 바뀌어 조건부 복사가 거절되면 업로드를 실패로 끝내고 스테이징을 지운다")
+    void 검사_뒤_스테이징이_바뀌면_업로드를_실패로_끝낸다() {
+        // given
+        Member member = memberWithId(1L);
+        given(memberUtil.getCurrentMember()).willReturn(member);
+        AlbumUploadSession session = AlbumUploadSession.createWaiting("session-1", 1L, List.of(photoSessionFile()));
+        given(albumUploadSessionService.getSession("session-1")).willReturn(session);
+        given(albumUploadSessionService.tryAcquireCompletionLock("session-1")).willReturn(true);
+        given(s3DirectUploadService.headObject(PHOTO_STAGING_KEY))
+                .willReturn(Optional.of(new S3DirectUploadService.ObjectMetadata(1024L, "image/jpeg")));
+        given(s3Service.generateFilePath("albums/photos/1", "photo.jpg")).willReturn("albums/photos/1/final.jpg");
+        given(s3DirectUploadService.getObject(PHOTO_STAGING_KEY)).willReturn(stagedPhotoWithoutGps());
+        willThrow(S3Exception.builder().statusCode(412).build()).given(s3DirectUploadService)
+                .copyObjectIfMatch(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg", "\"etag-1\"");
+
+        // when & then
+        assertThatThrownBy(() -> albumUploadSessionFacade.completeUpload("session-1", completeRequest(null)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FILE_UPLOAD_FAILED);
+        then(albumService).shouldHaveNoInteractions();
+        then(s3DirectUploadService).should().deleteObject(PHOTO_STAGING_KEY);
+    }
+
+    private S3DirectUploadService.DownloadedObject stagedPhotoWithoutGps() {
+        return new S3DirectUploadService.DownloadedObject(
+                PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null), "\"etag-1\"");
     }
 
     private void givenPhotoOnlySession(Member member) {

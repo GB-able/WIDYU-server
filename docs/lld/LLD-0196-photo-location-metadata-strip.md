@@ -107,10 +107,11 @@ POST /api/v1/admin/photos/location-strip?prefix=albums/photos/&startAfter=&limit
 
 | 경로 | 이전 | 이후 |
 | --- | --- | --- |
-| 앨범 직접 업로드 마무리(`AlbumUploadSessionFacadeImpl`) | staging → 최종 키 `copyObject` | staging을 GET(`S3Service.downloadBytes`) → 지움 → 지웠으면 staging의 메타데이터로 최종 키에 PUT(`putObjectWithMetadataOf`), 없으면 지금처럼 `copyObject` → staging 삭제 |
+| 앨범 직접 업로드 마무리(`AlbumUploadSessionFacadeImpl`) | staging → 최종 키 `copyObject` | staging을 본문과 ETag로 GET(`getObject`) → 지움 → 지웠으면 staging의 메타데이터로 최종 키에 PUT(`putObjectWithMetadataOf`), 없으면 그 ETag 조건으로 복사(`copyObjectIfMatch`, `x-amz-copy-source-if-match`) → staging 삭제 |
 | 복약 인증, 프로필, 옛 앨범 multipart(`S3ServiceImpl.uploadFile`) | 받은 스트림 그대로 PUT | Content-Type이 `image/`로 시작하면 지운 바이트로 PUT |
 
 - multipart 경로는 세 호출자가 모두 `S3ServiceImpl.uploadFile`을 지나므로 그 한 곳에 둔다. 영상 썸네일(FFmpeg가 만든 JPEG)도 지나가지만 GPS가 없어 그대로다.
+- **복사는 검사한 본문과 같은 객체일 때만 한다.** 클라이언트에 준 staging PUT 주소는 1시간 유효해, 서버가 읽은 뒤 같은 키에 다른 사진을 다시 올릴 수 있다. 조건 없이 복사하면 검사하지 않은 사진의 좌표가 공개된다. ETag가 다르면 S3가 412로 거절하고 업로드는 실패로 끝나며 staging을 정리한다. 조건 없는 `copyObject`는 다른 호출자가 없어 지웠다.
 - staging GET이 실패하면 지금 `copyObject` 실패와 같이 업로드 실패(`FILE_5000`)로 끝내고 staging을 정리한다. 위치를 지우지 못한 사진을 공개 경로에 복사해 두지 않는다.
 - **메모리**: 사진은 세션 발급, multipart 검증에서 10MB 상한(`AlbumMediaPolicy.MAX_PHOTO_BYTES`)을 이미 건다. 한 장씩 원본과 복사본 2벌(최대 20MB)만 메모리에 둔다. 앨범 한 번에 사진 8장이어도 동시에 두 벌을 넘지 않는다. 상한을 올리면 범위 GET으로 메타데이터 구간만 읽는 방식을 다시 검토한다(HEIC는 `meta` 상자가 앞에 오지만 Exif 데이터는 `mdat` 안 어디에나 있을 수 있어, 이번에는 단순성과 정확성을 우선했다).
 - 지울 것이 없을 때 copy를 쓰므로 PNG, 대부분의 JPEG는 지금과 같은 전송 비용이다. 대신 판단을 위해 GET 한 번이 늘어난다.
@@ -152,7 +153,7 @@ DB 트랜잭션과 무관하다. 앨범 마무리는 기존 흐름(S3 작업 →
 - [x] WebP `EXIF` 청크의 GPS를 지운다.
 - [x] XMP의 GPS 속성과 요소를 같은 길이의 공백으로 덮고 다른 XMP 값은 남긴다.
 - [x] GPS가 없는 사진, 손상된 EXIF, 잘린 HEIC, 모르는 형식은 원본 배열을 그대로 돌려주고 입력을 바꾸지 않는다.
-- [x] 앨범 마무리는 GPS가 있으면 지운 바이트를 PUT하고 copy하지 않으며, 없으면 copy한다. (`AlbumUploadSessionFacadeImplTest`)
+- [x] 앨범 마무리는 GPS가 있으면 지운 바이트를 PUT하고 copy하지 않으며, 없으면 검사한 본문의 ETag 조건으로 copy한다. 조건부 복사가 거절되면 업로드가 실패하고 staging을 지운다. (`AlbumUploadSessionFacadeImplTest`)
 - [x] multipart 사진 업로드는 지운 바이트를 저장하고, 사진이 아닌 파일은 그대로 저장한다. (`S3ServiceImplTest`)
 - [x] 일괄 처리는 기본이 dry-run이고, `apply=true`일 때만 위치가 있는 사진을 ETag 조건으로 덮어쓰고 감사 로그를 남긴다. 허용하지 않는 prefix는 400이다. (`AdminPhotoLocationServiceTest`)
 - [x] 개발 서버 아이폰 HEIC 3장을 로컬에서 함수에 넣어 GPS 포인터 제거, 길이 동일, EXIF Orientation과 다른 IFD0 태그 동일, 바뀐 바이트가 모두 Exif 항목 안임을 확인한다(독립 Python 해석기로 대조, macOS `sips`로 디코딩과 크기 확인). 좌표는 출력하지 않았고 파일은 확인 뒤 지웠다.

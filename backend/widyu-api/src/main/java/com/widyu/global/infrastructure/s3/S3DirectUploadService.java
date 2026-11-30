@@ -16,6 +16,9 @@ public interface S3DirectUploadService {
     record ObjectMetadata(long contentLength, String contentType) {
     }
 
+    record DownloadedObject(byte[] bytes, String eTag) {
+    }
+
     record StoredObject(String key, long size, String eTag) {
     }
 
@@ -38,9 +41,13 @@ public interface S3DirectUploadService {
 
     Optional<ObjectMetadata> headObject(String objectKey);
 
-    String copyObject(String sourceKey, String destinationKey);
+    /** 원본 ETag가 sourceETag와 같을 때만 복사한다. 다르면 S3가 412로 거절해 예외가 난다(LLD-0196). */
+    String copyObjectIfMatch(String sourceKey, String destinationKey, String sourceETag);
 
-    /** copyObject처럼 원본의 Content-Type, Cache-Control 등 메타데이터를 그대로 두고 본문만 바꿔 쓴다(LLD-0196). */
+    /** 본문과 그 본문의 ETag를 함께 읽는다. 읽은 본문을 검사한 뒤 같은 객체만 복사하는 데 쓴다. */
+    DownloadedObject getObject(String objectKey);
+
+    /** 서버 측 복사처럼 원본의 Content-Type, Cache-Control 등 메타데이터를 그대로 두고 본문만 바꿔 쓴다(LLD-0196). */
     String putObjectWithMetadataOf(String sourceKey, String destinationKey, byte[] body);
 
     /** 같은 키를 바꾼 본문으로 덮어쓴다. 목록에서 본 ETag와 지금 ETag가 다르거나 객체가 없으면 쓰지 않고 false다. */

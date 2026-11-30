@@ -276,16 +276,18 @@ public class AlbumUploadSessionFacadeImpl implements AlbumUploadSessionFacade {
     }
 
     /**
-     * 촬영 위치가 있으면 지운 바이트로 최종 키에 올리고, 없으면 지금처럼 서버 측 복사로 전송을 아낀다(LLD-0196).
+     * 촬영 위치가 있으면 지운 바이트로 최종 키에 올리고, 없으면 서버 측 복사로 전송을 아낀다(LLD-0196).
+     * 발급한 PUT 주소가 1시간 유효해 읽은 뒤 staging이 바뀔 수 있으므로, 복사는 검사한 본문의 ETag가 같을 때만 한다.
      * 사진은 10MB 상한이라 메모리로 읽고, 한 장씩 처리한다.
      */
     private String moveStagedPhoto(String stagingKey, String finalKey) {
-        PhotoLocationStripper.Result result = PhotoLocationStripper.strip(s3Service.downloadBytes(stagingKey), stagingKey);
+        S3DirectUploadService.DownloadedObject staged = s3DirectUploadService.getObject(stagingKey);
+        PhotoLocationStripper.Result result = PhotoLocationStripper.strip(staged.bytes(), stagingKey);
         if (result.stripped()) {
             log.info("앨범 사진 촬영 위치 제거: key={}, format={}", finalKey, result.format());
             return s3DirectUploadService.putObjectWithMetadataOf(stagingKey, finalKey, result.bytes());
         }
-        return s3DirectUploadService.copyObject(stagingKey, finalKey);
+        return s3DirectUploadService.copyObjectIfMatch(stagingKey, finalKey, staged.eTag());
     }
 
     private List<AlbumVideoProcessingService.StagedVideoEntry> toStagedEntries(AlbumUploadSession session) {
