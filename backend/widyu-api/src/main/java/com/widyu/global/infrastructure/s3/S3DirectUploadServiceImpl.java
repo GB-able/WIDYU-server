@@ -193,29 +193,24 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
 
     @Override
     public String putObjectWithMetadataOf(String sourceKey, String destinationKey, byte[] body) {
-        putWithMetadata(headRaw(sourceKey), destinationKey, body);
+        putWithMetadata(headRaw(sourceKey), destinationKey, body, null);
         return s3Properties.s3().baseUrl() + "/" + destinationKey;
     }
 
     @Override
     public boolean overwriteIfUnchanged(String objectKey, String expectedETag, byte[] body) {
-        HeadObjectResponse current;
         try {
-            current = headRaw(objectKey);
+            putWithMetadata(headRaw(objectKey), objectKey, body, expectedETag);
+            return true;
         } catch (NoSuchKeyException e) {
             return false;
         } catch (S3Exception e) {
-            if (e.statusCode() == 404) {
+            // 404: 그 사이 지워짐, 412: 그 사이 바뀜, 409: 같은 키에 동시 쓰기
+            if (e.statusCode() == 404 || e.statusCode() == 412 || e.statusCode() == 409) {
                 return false;
             }
             throw e;
         }
-        // ponytail: HEAD와 PUT 사이의 짧은 틈은 남는다. SDK를 조건부 쓰기(If-Match) 지원 버전으로 올리면 PUT 조건으로 옮긴다
-        if (!current.eTag().equals(expectedETag)) {
-            return false;
-        }
-        putWithMetadata(current, objectKey, body);
-        return true;
     }
 
     @Override
@@ -229,7 +224,7 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
 
         ListObjectsV2Response response = s3Client.listObjectsV2(request);
         List<StoredObject> objects = response.contents().stream()
-                .map(object -> new StoredObject(object.key(), object.size(), object.eTag()))
+                .map(object -> new StoredObject(object.key(), object.size()))
                 .toList();
         String nextStartAfter = null;
         if (Boolean.TRUE.equals(response.isTruncated()) && !objects.isEmpty()) {
@@ -245,8 +240,12 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
                 .build());
     }
 
-    private void putWithMetadata(HeadObjectResponse source, String destinationKey, byte[] body) {
-        PutObjectRequest request = PutObjectRequest.builder()
+    /**
+     * ifMatch가 있으면 S3 조건부 쓰기(If-Match)로 그 ETag일 때만 쓴다. SDK 2.21에는 필드가 없어 서명되는 요청 헤더로 넣는다.
+     * ponytail: SDK를 PutObjectRequest.ifMatch가 있는 버전으로 올리면 그 필드로 바꾼다
+     */
+    private void putWithMetadata(HeadObjectResponse source, String destinationKey, byte[] body, String ifMatch) {
+        PutObjectRequest.Builder builder = PutObjectRequest.builder()
                 .bucket(bucketName())
                 .key(destinationKey)
                 .contentType(source.contentType())
@@ -254,10 +253,12 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
                 .contentDisposition(source.contentDisposition())
                 .contentEncoding(source.contentEncoding())
                 .contentLanguage(source.contentLanguage())
-                .metadata(source.metadata())
-                .build();
+                .metadata(source.metadata());
+        if (ifMatch != null) {
+            builder.overrideConfiguration(config -> config.putHeader("If-Match", ifMatch));
+        }
 
-        s3Client.putObject(request, RequestBody.fromBytes(body));
+        s3Client.putObject(builder.build(), RequestBody.fromBytes(body));
     }
 
     @Override

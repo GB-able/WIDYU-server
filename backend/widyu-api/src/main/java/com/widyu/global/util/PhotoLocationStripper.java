@@ -1,14 +1,20 @@
 package com.widyu.global.util;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -16,6 +22,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>재인코딩하지 않으므로 화질, 회전(Orientation), 다른 메타데이터와 파일 길이가 그대로다.
  * 지원 형식은 JPEG(APP1), HEIC/HEIF(Exif 항목, XMP 항목), PNG(eXIf, iTXt XMP), WebP(EXIF, XMP 청크)다.
+ * 예외로 PNG의 압축된 XMP에 GPS가 있으면 그 청크만 압축 없이 다시 써서 길이가 달라진다.
  * 위치 정보가 없거나 형식을 모르거나 구조가 손상되었으면 원본 배열을 그대로 돌려준다.
  */
 @Slf4j
@@ -31,6 +38,7 @@ public final class PhotoLocationStripper {
     }
 
     private static final int GPS_IFD_POINTER_TAG = 0x8825;
+    private static final int MAX_INFLATED_XMP_BYTES = 4 * 1024 * 1024;
     /** TIFF 자료형 번호(1~13)별 값 하나의 바이트 수. 0은 모르는 형식이다. */
     private static final int[] TIFF_TYPE_SIZES = {0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4};
     private static final byte[] EXIF_HEADER = "Exif\0\0".getBytes(StandardCharsets.ISO_8859_1);
@@ -38,7 +46,7 @@ public final class PhotoLocationStripper {
     private static final byte[] PNG_XMP_KEYWORD = "XML:com.adobe.xmp\0".getBytes(StandardCharsets.ISO_8859_1);
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     private static final Pattern XMP_GPS_ATTRIBUTE = Pattern.compile(
-            "\\s[A-Za-z][\\w.-]*:(?i:gps)\\w*\\s*=\\s*(\"[^\"]*\"|'[^']*')");
+            "\\s(?!xmlns:)[A-Za-z][\\w.-]*:(?i:gps)\\w*\\s*=\\s*(\"[^\"]*\"|'[^']*')");
     private static final Pattern XMP_GPS_ELEMENT = Pattern.compile(
             "<([A-Za-z][\\w.-]*:(?i:gps)\\w*)\\b[^>]*?(/>|>.*?</\\1\\s*>)", Pattern.DOTALL);
 
@@ -54,20 +62,27 @@ public final class PhotoLocationStripper {
 
         byte[] work = original.clone();
         try {
-            boolean changed = switch (format) {
-                case "jpeg" -> stripJpeg(work);
+            byte[] stripped = switch (format) {
+                case "jpeg" -> changedOrNull(work, stripJpeg(work));
                 case "png" -> stripPng(work);
-                case "webp" -> stripWebp(work);
-                default -> stripHeif(work);
+                case "webp" -> changedOrNull(work, stripWebp(work));
+                default -> changedOrNull(work, stripHeif(work));
             };
-            if (changed) {
-                return new Result(work, Outcome.STRIPPED, format);
+            if (stripped != null) {
+                return new Result(stripped, Outcome.STRIPPED, format);
             }
             return new Result(original, Outcome.NO_LOCATION, format);
         } catch (RuntimeException e) {
             log.warn("사진 구조를 해석하지 못해 위치 정보 제거를 건너뜀: key={}, format={}", objectKey, format);
             return new Result(original, Outcome.MALFORMED, format);
         }
+    }
+
+    private static byte[] changedOrNull(byte[] work, boolean changed) {
+        if (changed) {
+            return work;
+        }
+        return null;
     }
 
     private static String detectFormat(byte[] d) {
@@ -125,8 +140,13 @@ public final class PhotoLocationStripper {
 
     // ── PNG: 청크를 돌고 바뀐 청크의 CRC를 다시 계산한다 ─────────────────────
 
-    private static boolean stripPng(byte[] d) {
+    /**
+     * 바뀐 것이 없으면 null이다. 압축된 XMP(iTXt)에 GPS가 있으면 그 청크만 압축 없는 iTXt로 다시 써서 파일 길이가 달라진다.
+     * PNG 청크는 절대 오프셋으로 서로를 가리키지 않아 청크 길이가 바뀌어도 다른 구조는 그대로다.
+     */
+    private static byte[] stripPng(byte[] d) {
         boolean changed = false;
+        Map<Integer, byte[]> replacements = new TreeMap<>();
         int i = PNG_SIGNATURE.length;
         while (i + 12 <= d.length) {
             long length = u32be(d, i);
@@ -140,12 +160,20 @@ public final class PhotoLocationStripper {
             if (type.equals("eXIf")) {
                 chunkChanged = stripTiff(d, skipExifHeader(d, data, end), end);
             } else if (type.equals("iTXt") && startsWith(d, data, end, PNG_XMP_KEYWORD)) {
-                chunkChanged = blankXmpGps(d, data, end);
+                int flag = data + PNG_XMP_KEYWORD.length;
+                require(flag + 2 <= end);
+                int text = indexOfZero(d, indexOfZero(d, flag + 2, end) + 1, end) + 1;
+                if (d[flag] == 0) {
+                    chunkChanged = blankXmpGps(d, text, end);
+                } else {
+                    byte[] replacement = uncompressedXmpWithoutGps(d, data, flag, text, end);
+                    if (replacement != null) {
+                        replacements.put(i, replacement);
+                    }
+                }
             }
             if (chunkChanged) {
-                CRC32 crc = new CRC32();
-                crc.update(d, typeStart, end - typeStart);
-                writeU32be(d, end, crc.getValue());
+                writeU32be(d, end, crcOf(d, typeStart, end));
                 changed = true;
             }
             if (type.equals("IEND")) {
@@ -153,9 +181,70 @@ public final class PhotoLocationStripper {
             }
             i = end + 4;
         }
-        return changed;
+        if (replacements.isEmpty()) {
+            return changedOrNull(d, changed);
+        }
+        return rebuildPng(d, replacements);
     }
 
+    /** 압축된 iTXt 본문을 풀어 GPS를 덮는다. GPS가 없으면 null, 있으면 압축 플래그를 0으로 바꾼 새 청크 데이터다. */
+    private static byte[] uncompressedXmpWithoutGps(byte[] d, int data, int flag, int text, int end) {
+        require(u8(d, flag + 1) == 0); // 압축 방식 0(zlib)만 정의되어 있다
+        byte[] xmp = inflate(d, text, end);
+        if (!blankXmpGps(xmp, 0, xmp.length)) {
+            return null;
+        }
+        byte[] header = Arrays.copyOfRange(d, data, text);
+        header[flag - data] = 0;
+        return concat(header, xmp);
+    }
+
+    private static byte[] inflate(byte[] d, int start, int end) {
+        Inflater inflater = new Inflater();
+        try {
+            inflater.setInput(d, start, end - start);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            while (!inflater.finished()) {
+                int n = inflater.inflate(buffer);
+                require(n > 0 || !(inflater.needsInput() || inflater.needsDictionary()));
+                out.write(buffer, 0, n);
+                require(out.size() <= MAX_INFLATED_XMP_BYTES);
+            }
+            return out.toByteArray();
+        } catch (DataFormatException e) {
+            throw new MalformedPhotoException();
+        } finally {
+            inflater.end();
+        }
+    }
+
+    /** replacements: 청크 시작 위치 → 새 청크 데이터. 길이, 종류, 데이터, CRC를 다시 쓴다. */
+    private static byte[] rebuildPng(byte[] d, Map<Integer, byte[]> replacements) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(d.length + 1024);
+        int copied = 0;
+        for (Map.Entry<Integer, byte[]> replacement : replacements.entrySet()) {
+            int chunk = replacement.getKey();
+            byte[] data = replacement.getValue();
+            int chunkEnd = (int) (chunk + 12 + u32be(d, chunk));
+            out.write(d, copied, chunk - copied);
+            byte[] rewritten = new byte[12 + data.length];
+            writeU32be(rewritten, 0, data.length);
+            System.arraycopy(d, chunk + 4, rewritten, 4, 4);
+            System.arraycopy(data, 0, rewritten, 8, data.length);
+            writeU32be(rewritten, 8 + data.length, crcOf(rewritten, 4, 8 + data.length));
+            out.writeBytes(rewritten);
+            copied = chunkEnd;
+        }
+        out.write(d, copied, d.length - copied);
+        return out.toByteArray();
+    }
+
+    private static long crcOf(byte[] d, int start, int end) {
+        CRC32 crc = new CRC32();
+        crc.update(d, start, end - start);
+        return crc.getValue();
+    }
     // ── WebP: RIFF 청크(리틀 엔디언 길이, 짝수 정렬) ────────────────────────
 
     private static boolean stripWebp(byte[] d) {
@@ -198,20 +287,42 @@ public final class PhotoLocationStripper {
         }
 
         int[] idat = findBox(d, childrenStart, meta[2], "idat");
-        Map<Long, long[]> ranges = readItemRanges(d, iloc, idat);
+        Map<Long, List<long[]>> extents = readItemExtents(d, iloc, idat);
         boolean changed = false;
         for (Long itemId : exifItems) {
-            long[] range = ranges.get(itemId);
-            require(range != null);
-            changed |= stripHeifExifItem(d, (int) range[0], (int) range[1]);
+            byte[] item = gather(d, extents.get(itemId));
+            if (stripHeifExifItem(item, 0, item.length)) {
+                scatter(item, d, extents.get(itemId));
+                changed = true;
+            }
         }
         for (Long itemId : xmpItems) {
-            long[] range = ranges.get(itemId);
-            if (range != null) {
-                changed |= blankXmpGps(d, (int) range[0], (int) range[1]);
+            byte[] item = gather(d, extents.get(itemId));
+            if (blankXmpGps(item, 0, item.length)) {
+                scatter(item, d, extents.get(itemId));
+                changed = true;
             }
         }
         return changed;
+    }
+
+    /** 항목이 여러 구간(extent)에 나뉘어 있으면 iloc 순서대로 이어 붙인다. 위치를 구하지 못한 항목은 해석 실패다. */
+    private static byte[] gather(byte[] d, List<long[]> extents) {
+        require(extents != null);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (long[] extent : extents) {
+            out.write(d, (int) extent[0], (int) (extent[1] - extent[0]));
+        }
+        return out.toByteArray();
+    }
+
+    private static void scatter(byte[] item, byte[] d, List<long[]> extents) {
+        int offset = 0;
+        for (long[] extent : extents) {
+            int length = (int) (extent[1] - extent[0]);
+            System.arraycopy(item, offset, d, (int) extent[0], length);
+            offset += length;
+        }
     }
 
     /**
@@ -279,8 +390,8 @@ public final class PhotoLocationStripper {
         }
     }
 
-    /** 항목 번호별 [시작, 끝) 절대 위치. 한 구간(extent)으로 저장된 항목만 담는다. */
-    private static Map<Long, long[]> readItemRanges(byte[] d, int[] iloc, int[] idat) {
+    /** 항목 번호별 구간 [시작, 끝) 절대 위치 목록. 다른 항목을 참조하는 방식(구성 방식 2)은 담지 않는다. */
+    private static Map<Long, List<long[]>> readItemExtents(byte[] d, int[] iloc, int[] idat) {
         int version = u8(d, iloc[1]);
         int p = iloc[1] + 4;
         int offsetSize = u8(d, p) >> 4;
@@ -300,7 +411,7 @@ public final class PhotoLocationStripper {
             p += 4;
         }
 
-        Map<Long, long[]> ranges = new HashMap<>();
+        Map<Long, List<long[]>> items = new HashMap<>();
         for (long n = 0; n < itemCount; n++) {
             long itemId;
             if (version < 2) {
@@ -320,28 +431,39 @@ public final class PhotoLocationStripper {
             p += baseOffsetSize;
             int extentCount = u16be(d, p);
             p += 2;
-            long extentOffset = 0;
-            long extentLength = 0;
+            List<long[]> extents = new ArrayList<>();
             for (int e = 0; e < extentCount; e++) {
                 p += indexSize;
-                extentOffset = readSized(d, p, offsetSize);
+                long extentOffset = readSized(d, p, offsetSize);
                 p += offsetSize;
-                extentLength = readSized(d, p, lengthSize);
+                long extentLength = readSized(d, p, lengthSize);
                 p += lengthSize;
+                long start = baseOffset + extentOffset;
+                if (constructionMethod == 1 && idat != null) {
+                    start += idat[1];
+                }
+                extents.add(new long[] {start, start + extentLength});
             }
             require(p <= iloc[2]);
-            if (extentCount != 1 || extentLength <= 0 || constructionMethod > 1) {
+            if (constructionMethod > 1 || (constructionMethod == 1 && idat == null) || !validExtents(d, extents)) {
                 continue;
             }
-            long start = baseOffset + extentOffset;
-            if (constructionMethod == 1) {
-                require(idat != null);
-                start += idat[1];
-            }
-            require(start >= 0 && start + extentLength <= d.length);
-            ranges.put(itemId, new long[] {start, start + extentLength});
+            items.put(itemId, extents);
         }
-        return ranges;
+        return items;
+    }
+
+    /** 길이 0(파일 끝까지)은 이미지 항목에서만 쓰여 메타데이터 항목으로 받지 않는다. */
+    private static boolean validExtents(byte[] d, List<long[]> extents) {
+        if (extents.isEmpty()) {
+            return false;
+        }
+        for (long[] extent : extents) {
+            if (extent[0] < 0 || extent[1] <= extent[0] || extent[1] > d.length) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ── TIFF(EXIF) 공통: IFD0의 GPS 포인터를 따라가 GPS IFD를 지운다 ─────────────
@@ -392,12 +514,12 @@ public final class PhotoLocationStripper {
             long entry = gpsIfd + 2 + 12L * k;
             int type = tiff.u16(entry + 2);
             long valueCount = tiff.u32(entry + 4);
-            if (type <= 0 || type >= TIFF_TYPE_SIZES.length) {
-                continue;
-            }
+            // 값 위치를 알 수 없거나 블록 밖이면 손상으로 보고 원본을 그대로 둔다
+            require(type > 0 && type < TIFF_TYPE_SIZES.length);
             long size = TIFF_TYPE_SIZES[type] * valueCount;
-            long valueOffset = tiff.u32(entry + 8);
-            if (size > 4 && tiff.contains(valueOffset, size)) {
+            if (size > 4) {
+                long valueOffset = tiff.u32(entry + 8);
+                tiff.require(valueOffset, size);
                 tiff.zero(valueOffset, size);
             }
         }
@@ -517,6 +639,12 @@ public final class PhotoLocationStripper {
         }
         require(size >= header && start + size <= end);
         return new int[] {start, start + header, (int) (start + size)};
+    }
+
+    private static byte[] concat(byte[] first, byte[] second) {
+        byte[] joined = Arrays.copyOf(first, first.length + second.length);
+        System.arraycopy(second, 0, joined, first.length, second.length);
+        return joined;
     }
 
     private static int skipExifHeader(byte[] d, int start, int end) {

@@ -4,9 +4,12 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 
 /**
  * 촬영 위치 제거 테스트용 합성 사진. 실제 사용자 사진을 쓰지 않는다.
@@ -110,6 +113,25 @@ public final class PhotoFixture {
         return out.toByteArray();
     }
 
+    /** eXIf 없이 압축된(flag 1) XMP iTXt 하나를 가진 PNG. */
+    public static byte[] pngWithCompressedXmp(String xmp) {
+        Deflater deflater = new Deflater();
+        deflater.setInput(xmp.getBytes(StandardCharsets.UTF_8));
+        deflater.finish();
+        byte[] buffer = new byte[8192];
+        int compressedLength = deflater.deflate(buffer);
+        deflater.end();
+        byte[] header = concat("XML:com.adobe.xmp\0".getBytes(StandardCharsets.ISO_8859_1), new byte[] {1, 0, 0, 0});
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'});
+        pngChunk(out, "IHDR", new byte[13]);
+        pngChunk(out, "iTXt", concat(header, Arrays.copyOf(buffer, compressedLength)));
+        pngChunk(out, "IDAT", IMAGE_DATA);
+        pngChunk(out, "IEND", new byte[0]);
+        return out.toByteArray();
+    }
+
     private static void pngChunk(ByteArrayOutputStream out, String type, byte[] data) {
         out.writeBytes(ByteBuffer.allocate(4).putInt(data.length).array());
         byte[] typeAndData = concat(type.getBytes(StandardCharsets.US_ASCII), data);
@@ -163,20 +185,28 @@ public final class PhotoFixture {
      * ftyp, meta(iinf·iloc), mdat 순서의 최소 HEIC. mdat에는 이미지 데이터(항목 1)와 Exif 항목(항목 2)을 둔다.
      * exifHeaderOffset이 6이면 Exif 항목이 `Exif\0\0`로 시작하고, 0이면 TIFF 헤더로 바로 시작한다.
      */
-    static byte[] heic(byte[] tiff, int exifHeaderOffset) {
-        byte[] exifItem;
-        if (exifHeaderOffset == 6) {
-            exifItem = concat(ByteBuffer.allocate(4).putInt(6).array(), "Exif\0\0".getBytes(StandardCharsets.ISO_8859_1), tiff);
-        } else {
-            exifItem = concat(ByteBuffer.allocate(4).putInt(0).array(), tiff);
-        }
-        byte[] ftyp = box("ftyp", concat("heic".getBytes(StandardCharsets.US_ASCII), new byte[4],
-                "mif1heic".getBytes(StandardCharsets.US_ASCII)));
-        int metaLength = meta(0, 0, 0, 0).length;
-        int imageStart = ftyp.length + metaLength + 8;
+    public static byte[] heic(byte[] tiff, int exifHeaderOffset) {
+        byte[] exifItem = exifItem(tiff, exifHeaderOffset);
+        byte[] ftyp = ftyp();
+        int imageStart = ftyp.length + meta(0, 0, List.of(new int[2])).length + 8;
         int exifStart = imageStart + IMAGE_DATA.length;
-        byte[] meta = meta(imageStart, IMAGE_DATA.length, exifStart, exifItem.length);
+        byte[] meta = meta(imageStart, IMAGE_DATA.length, List.of(new int[] {exifStart, exifItem.length}));
         return concat(ftyp, meta, box("mdat", concat(IMAGE_DATA, exifItem)));
+    }
+
+    /** Exif 항목을 두 구간으로 나눠 뒤쪽 조각을 이미지 데이터 앞에 둔다. iloc 순서는 앞 조각, 뒤 조각이다. */
+    public static byte[] heicWithSplitExif(byte[] tiff) {
+        byte[] exifItem = exifItem(tiff, 6);
+        int cut = exifItem.length / 2;
+        byte[] head = Arrays.copyOfRange(exifItem, 0, cut);
+        byte[] tail = Arrays.copyOfRange(exifItem, cut, exifItem.length);
+        byte[] ftyp = ftyp();
+        int mdatData = ftyp.length + meta(0, 0, List.of(new int[2], new int[2])).length + 8;
+        int imageStart = mdatData + tail.length;
+        int headStart = imageStart + IMAGE_DATA.length;
+        byte[] meta = meta(imageStart, IMAGE_DATA.length,
+                List.of(new int[] {headStart, head.length}, new int[] {mdatData, tail.length}));
+        return concat(ftyp, meta, box("mdat", concat(tail, IMAGE_DATA, head)));
     }
 
     /** heic()가 만든 파일에서 Exif 항목이 시작하는 위치. */
@@ -184,15 +214,30 @@ public final class PhotoFixture {
         return indexOf(heic, "mdat") + 4 + IMAGE_DATA.length;
     }
 
-    private static byte[] meta(int imageOffset, int imageLength, int exifOffset, int exifLength) {
+    private static byte[] exifItem(byte[] tiff, int exifHeaderOffset) {
+        if (exifHeaderOffset == 6) {
+            return concat(ByteBuffer.allocate(4).putInt(6).array(), "Exif\0\0".getBytes(StandardCharsets.ISO_8859_1), tiff);
+        }
+        return concat(ByteBuffer.allocate(4).putInt(0).array(), tiff);
+    }
+
+    private static byte[] ftyp() {
+        return box("ftyp", concat("heic".getBytes(StandardCharsets.US_ASCII), new byte[4],
+                "mif1heic".getBytes(StandardCharsets.US_ASCII)));
+    }
+
+    private static byte[] meta(int imageOffset, int imageLength, List<int[]> exifExtents) {
         byte[] infe1 = fullBox("infe", 2, concat(shortBytes(1), shortBytes(0), "hvc1".getBytes(StandardCharsets.US_ASCII), new byte[1]));
         byte[] infe2 = fullBox("infe", 2, concat(shortBytes(2), shortBytes(0), "Exif".getBytes(StandardCharsets.US_ASCII), new byte[1]));
         byte[] iinf = fullBox("iinf", 0, concat(shortBytes(2), infe1, infe2));
 
-        ByteBuffer loc = ByteBuffer.allocate(2 + 2 + 2 * 16);
+        ByteBuffer loc = ByteBuffer.allocate(2 + 2 + 16 + 8 + 8 * exifExtents.size());
         loc.put((byte) 0x44).put((byte) 0x00).putShort((short) 2);
         loc.putShort((short) 1).putShort((short) 0).putShort((short) 0).putShort((short) 1).putInt(imageOffset).putInt(imageLength);
-        loc.putShort((short) 2).putShort((short) 0).putShort((short) 0).putShort((short) 1).putInt(exifOffset).putInt(exifLength);
+        loc.putShort((short) 2).putShort((short) 0).putShort((short) 0).putShort((short) exifExtents.size());
+        for (int[] extent : exifExtents) {
+            loc.putInt(extent[0]).putInt(extent[1]);
+        }
         byte[] iloc = fullBox("iloc", 1, loc.array());
         return fullBox("meta", 0, concat(iinf, iloc));
     }

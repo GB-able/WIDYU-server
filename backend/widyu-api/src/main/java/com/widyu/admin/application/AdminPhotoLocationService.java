@@ -8,7 +8,6 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService.ObjectPage;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService.StoredObject;
-import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.util.PhotoLocationStripper;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -27,13 +26,14 @@ public class AdminPhotoLocationService {
     /** 사진만 있는 경로. 영상(albums/videos/)은 크기가 커서 읽지 않는다. */
     static final List<String> ALLOWED_PREFIXES = List.of("albums/photos/", "medication-proof/", "profile/");
     private static final String AUDIT_TARGET_TYPE = "S3_PREFIX";
+    /** 감사 로그 상세(500자)에 prefix와 startAfter를 함께 담을 수 있는 길이. S3 키는 1024바이트까지라 따로 막는다. */
+    private static final int MAX_KEY_PARAM_LENGTH = 200;
 
     private final S3DirectUploadService s3DirectUploadService;
-    private final S3Service s3Service;
     private final AdminAuditLogService adminAuditLogService;
 
     public AdminPhotoLocationStripResponse stripLocations(String prefix, String startAfter, int limit, boolean apply) {
-        validatePrefix(prefix);
+        validate(prefix, startAfter);
         ObjectPage page = s3DirectUploadService.listObjects(prefix, startAfter, limit);
 
         Tally tally = new Tally();
@@ -57,8 +57,8 @@ public class AdminPhotoLocationService {
             return;
         }
         try {
-            PhotoLocationStripper.Result result =
-                    PhotoLocationStripper.strip(s3Service.downloadBytes(object.key()), object.key());
+            S3DirectUploadService.DownloadedObject current = s3DirectUploadService.getObject(object.key());
+            PhotoLocationStripper.Result result = PhotoLocationStripper.strip(current.bytes(), object.key());
             if (result.outcome() == PhotoLocationStripper.Outcome.MALFORMED) {
                 tally.malformed++;
             }
@@ -69,7 +69,8 @@ public class AdminPhotoLocationService {
             if (!apply) {
                 return;
             }
-            if (s3DirectUploadService.overwriteIfUnchanged(object.key(), object.eTag(), result.bytes())) {
+            // 검사한 본문의 ETag로 조건부 쓰기를 해, 그 사이 지워지거나 바뀐 사진을 되살리거나 덮지 않는다
+            if (s3DirectUploadService.overwriteIfUnchanged(object.key(), current.eTag(), result.bytes())) {
                 tally.overwritten++;
                 return;
             }
@@ -81,10 +82,15 @@ public class AdminPhotoLocationService {
         }
     }
 
-    private void validatePrefix(String prefix) {
+    private void validate(String prefix, String startAfter) {
         if (prefix == null || ALLOWED_PREFIXES.stream().noneMatch(prefix::startsWith)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "prefix는 " + String.join(", ", ALLOWED_PREFIXES) + " 중 하나로 시작해야 합니다.");
+        }
+        if (prefix.length() > MAX_KEY_PARAM_LENGTH
+                || (startAfter != null && startAfter.length() > MAX_KEY_PARAM_LENGTH)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "prefix와 startAfter는 " + MAX_KEY_PARAM_LENGTH + "자 이하여야 합니다.");
         }
     }
 

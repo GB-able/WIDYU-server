@@ -19,7 +19,7 @@ public interface S3DirectUploadService {
     record DownloadedObject(byte[] bytes, String eTag) {
     }
 
-    record StoredObject(String key, long size, String eTag) {
+    record StoredObject(String key, long size) {
     }
 
     /** nextStartAfter는 더 읽을 객체가 없으면 null이다. */
@@ -50,7 +50,7 @@ public interface S3DirectUploadService {
     /** 서버 측 복사처럼 원본의 Content-Type, Cache-Control 등 메타데이터를 그대로 두고 본문만 바꿔 쓴다(LLD-0196). */
     String putObjectWithMetadataOf(String sourceKey, String destinationKey, byte[] body);
 
-    /** 같은 키를 바꾼 본문으로 덮어쓴다. 목록에서 본 ETag와 지금 ETag가 다르거나 객체가 없으면 쓰지 않고 false다. */
+    /** 같은 키를 바꾼 본문으로 덮어쓴다. 지금 ETag가 expectedETag와 다르거나 객체가 없으면 S3가 거절하고 false다. */
     boolean overwriteIfUnchanged(String objectKey, String expectedETag, byte[] body);
 
     /** 키 사전순으로 startAfter 다음부터 최대 maxKeys개를 돌려준다. */

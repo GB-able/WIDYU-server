@@ -17,7 +17,6 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService.ObjectPage;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService.StoredObject;
-import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.util.PhotoFixture;
 import java.nio.ByteOrder;
 import java.util.List;
@@ -34,12 +33,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class AdminPhotoLocationServiceTest {
 
     private static final String PREFIX = "albums/photos/";
-    private static final StoredObject WITH_GPS = new StoredObject("albums/photos/1/a.heic", 1000L, "\"etag-a\"");
-    private static final StoredObject WITHOUT_GPS = new StoredObject("albums/photos/1/b.jpg", 1000L, "\"etag-b\"");
-    private static final StoredObject TOO_LARGE = new StoredObject("albums/photos/1/c.jpg", 11L * 1024 * 1024, "\"etag-c\"");
+    private static final StoredObject WITH_GPS = new StoredObject("albums/photos/1/a.heic", 1000L);
+    private static final StoredObject WITHOUT_GPS = new StoredObject("albums/photos/1/b.jpg", 1000L);
+    private static final StoredObject TOO_LARGE = new StoredObject("albums/photos/1/c.jpg", 11L * 1024 * 1024);
 
     @Mock private S3DirectUploadService s3DirectUploadService;
-    @Mock private S3Service s3Service;
     @Mock private AdminAuditLogService adminAuditLogService;
 
     @InjectMocks
@@ -66,11 +64,11 @@ class AdminPhotoLocationServiceTest {
     }
 
     @Test
-    @DisplayName("apply=true면 촬영 위치가 있는 사진만 목록의 ETag 조건으로 덮어쓰고 감사 로그를 남긴다")
+    @DisplayName("apply=true면 촬영 위치가 있는 사진만 검사한 본문의 ETag 조건으로 덮어쓰고 감사 로그를 남긴다")
     void apply면_위치가_있는_사진만_덮어쓰고_감사_로그를_남긴다() {
         // given
         givenPage();
-        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq(WITH_GPS.eTag()), any()))
+        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq("\"etag-a\""), any()))
                 .willReturn(true);
 
         // when
@@ -78,7 +76,7 @@ class AdminPhotoLocationServiceTest {
 
         // then
         ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
-        then(s3DirectUploadService).should().overwriteIfUnchanged(eq(WITH_GPS.key()), eq(WITH_GPS.eTag()), body.capture());
+        then(s3DirectUploadService).should().overwriteIfUnchanged(eq(WITH_GPS.key()), eq("\"etag-a\""), body.capture());
         then(s3DirectUploadService).should(never()).overwriteIfUnchanged(eq(WITHOUT_GPS.key()), anyString(), any());
         assertThat(PhotoFixture.ifd0(body.getValue(), PhotoFixture.jpegTiffStart())).doesNotContainKey(0x8825);
         assertThat(response.overwritten()).isEqualTo(1);
@@ -92,7 +90,7 @@ class AdminPhotoLocationServiceTest {
     void 처리_중_바뀐_객체는_실패로_센다() {
         // given
         givenPage();
-        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq(WITH_GPS.eTag()), any()))
+        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq("\"etag-a\""), any()))
                 .willReturn(false);
 
         // when
@@ -113,12 +111,25 @@ class AdminPhotoLocationServiceTest {
         then(s3DirectUploadService).shouldHaveNoInteractions();
     }
 
+    @Test
+    @DisplayName("startAfter가 200자를 넘으면 감사 로그에 담을 수 없어 BAD_REQUEST 예외가 발생한다")
+    void startAfter가_너무_길면_예외가_발생한다() {
+        // given
+        String startAfter = PREFIX + "x".repeat(200);
+
+        // when & then
+        assertThatThrownBy(() -> adminPhotoLocationService.stripLocations(PREFIX, startAfter, 20, true))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BAD_REQUEST);
+        then(s3DirectUploadService).shouldHaveNoInteractions();
+    }
+
     private void givenPage() {
         given(s3DirectUploadService.listObjects(PREFIX, null, 20))
                 .willReturn(new ObjectPage(List.of(WITH_GPS, WITHOUT_GPS, TOO_LARGE), TOO_LARGE.key()));
-        given(s3Service.downloadBytes(WITH_GPS.key()))
-                .willReturn(PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null));
-        given(s3Service.downloadBytes(WITHOUT_GPS.key()))
-                .willReturn(PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null));
+        given(s3DirectUploadService.getObject(WITH_GPS.key())).willReturn(new S3DirectUploadService.DownloadedObject(
+                PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null), "\"etag-a\""));
+        given(s3DirectUploadService.getObject(WITHOUT_GPS.key())).willReturn(new S3DirectUploadService.DownloadedObject(
+                PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null), "\"etag-b\""));
     }
 }

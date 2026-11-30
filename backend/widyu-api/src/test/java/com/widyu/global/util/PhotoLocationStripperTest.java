@@ -158,6 +158,81 @@ class PhotoLocationStripperTest {
     }
 
     @Test
+    @DisplayName("HEIC Exif 항목이 여러 구간에 나뉘어 있어도 이어 붙여 GPS를 지우고 각 구간에 되돌려 쓴다")
+    void 여러_구간에_나뉜_HEIC_Exif의_GPS를_지운다() {
+        // given
+        byte[] original = PhotoFixture.heicWithSplitExif(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN));
+        int imageStart = PhotoFixture.indexOf(original, "pretend-compressed");
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        byte[] stripped = result.bytes();
+        assertThat(result.stripped()).isTrue();
+        assertThat(stripped).hasSameSizeAs(original);
+        assertThat(PhotoLocationStripper.strip(stripped, "key").outcome()).isEqualTo(Outcome.NO_LOCATION);
+        assertThat(PhotoFixture.indexOf(stripped, "pretend-compressed")).isEqualTo(imageStart);
+    }
+
+    @Test
+    @DisplayName("PNG의 압축된 XMP에 GPS가 있으면 그 청크만 압축 없이 다시 쓰고 CRC와 이미지 데이터를 유지한다")
+    void PNG_압축_XMP의_GPS를_지운다() {
+        // given
+        String xmp = "<x:xmpmeta><rdf:Description exif:GPSLatitude=\"37,33.12N\" tiff:Orientation=\"6\"/></x:xmpmeta>";
+        byte[] original = PhotoFixture.pngWithCompressedXmp(xmp);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        byte[] stripped = result.bytes();
+        Map<String, long[]> chunks = PhotoFixture.pngChunks(stripped);
+        long[] itxt = chunks.get("iTXt");
+        String text = new String(stripped, (int) itxt[0], (int) (itxt[1] - itxt[0]), StandardCharsets.ISO_8859_1);
+        assertThat(result.stripped()).isTrue();
+        assertThat(stripped[(int) itxt[0] + "XML:com.adobe.xmp".length() + 1]).isZero();
+        assertThat(text).doesNotContain("GPS").doesNotContain("37,33").contains("tiff:Orientation=\"6\"");
+        assertThat(PhotoFixture.crcOf(stripped, itxt)).isEqualTo(itxt[2]);
+        long[] idat = chunks.get("IDAT");
+        assertThat(Arrays.copyOfRange(stripped, (int) idat[0], (int) idat[1])).isEqualTo(PhotoFixture.IMAGE_DATA);
+    }
+
+    @Test
+    @DisplayName("XMP의 네임스페이스 선언은 이름에 gps가 있어도 지우지 않는다")
+    void XMP_네임스페이스_선언은_남긴다() {
+        // given
+        String xmp = "<x:xmpmeta><rdf:Description xmlns:gps=\"http://example.com/gps/\""
+                + " exif:GPSLatitude=\"37,33.12N\" gps:ExposureTime=\"1/60\"/></x:xmpmeta>";
+        byte[] original = PhotoFixture.jpeg(null, xmp);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        String text = new String(result.bytes(), StandardCharsets.ISO_8859_1);
+        assertThat(result.stripped()).isTrue();
+        assertThat(text).contains("xmlns:gps=\"http://example.com/gps/\"").contains("gps:ExposureTime=\"1/60\"");
+        assertThat(text).doesNotContain("GPSLatitude");
+    }
+
+    @Test
+    @DisplayName("GPS 값 위치가 TIFF 블록 밖이면 손상으로 보고 원본을 그대로 돌려준다")
+    void GPS_값_위치가_범위를_벗어나면_원본을_그대로_돌려준다() {
+        // given
+        byte[] tiff = PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN);
+        tiff[PhotoFixture.GPS_START + 2 + 12 + 8] = 0x7F; // 위도 값 오프셋을 블록 밖으로
+        byte[] original = PhotoFixture.jpeg(tiff, null);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
     @DisplayName("GPS가 없는 사진은 원본 배열을 그대로 돌려준다")
     void GPS가_없으면_원본을_그대로_돌려준다() {
         // given
