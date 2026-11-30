@@ -88,7 +88,7 @@ public record GuardianHomeCardsResponse(
             @Schema(description = "오늘 총 복용 예정 횟수 (동그라미 개수)", example = "6")
             Integer totalCount,
 
-            @Schema(description = "가장 최근 복용 인증 사진 URL, 없으면 null")
+            @Schema(description = "가장 최근 복용 인증 사진 URL, 없으면 null, 짧게 유효한 서명 주소(기본 10분)")
             String latestProofImageUrl,
 
             @Schema(description = "스케줄별 복용 상태 (동그라미 색상용, 복용 시간 오름차순)")

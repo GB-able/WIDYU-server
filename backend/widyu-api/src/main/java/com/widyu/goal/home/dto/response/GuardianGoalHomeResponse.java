@@ -57,7 +57,7 @@ public record GuardianGoalHomeResponse(
             @Schema(description = "복용 상태 (DONE: 복용 완료, UPCOMING: 복용 시간 전, MISSED: 놓침)", example = "DONE")
             MedicationStatus status,
 
-            @Schema(description = "복용 인증 이미지 URL", example = "https://www.widyu.shop/img")
+            @Schema(description = "복용 인증 이미지 URL, 짧게 유효한 서명 주소(기본 10분)", example = "https://www.widyu.shop/img")
             String proofImageUrl,
 
             @Schema(description = "약 목록")

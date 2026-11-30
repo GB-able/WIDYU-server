@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 
 import com.widyu.global.entity.Status;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSignerFixture;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
 import com.widyu.goal.medicineschedule.application.TodayMedicationQuery;
@@ -58,7 +59,8 @@ class GuardianHomeServiceMedicineTest {
     private GuardianHomeService guardianHomeService() {
         return new GuardianHomeService(memberUtil, memberRepository, familyMembershipRepository, seniorProfileRepository,
                 heartRateResultRepository, new TodayMedicationQuery(medicineScheduleRepository, medicationProofRepository),
-                healthScheduleRepository, walkRepository, albumRecommendationService, locationQueryService);
+                healthScheduleRepository, walkRepository, albumRecommendationService, locationQueryService,
+                S3ReadUrlSignerFixture.signer());
     }
 
     @Test
@@ -85,6 +87,27 @@ class GuardianHomeServiceMedicineTest {
         assertThat(response.medicine().scheduleStatuses())
                 .extracting(GuardianHomeCardsResponse.ScheduleStatus::taken)
                 .containsExactly(true, true, false);
+    }
+
+    @Test
+    @DisplayName("버킷의 복약 인증 사진이면 저장 주소 대신 서명 주소를 반환한다")
+    void 최근_인증_사진은_서명_주소로_반환한다() {
+        // given
+        Member senior = givenSenior();
+        MedicineSchedule morning = alarmSchedule(senior, 1L, LocalTime.of(8, 0));
+        String storedUrl = S3ReadUrlSignerFixture.BASE_URL + "/medication-proof/" + SENIOR_ID + "/morning.jpg";
+        given(medicineScheduleRepository.findEffectiveByMemberAndDateWithDetails(senior, Status.ACTIVE, TODAY))
+                .willReturn(List.of(morning));
+        given(medicationProofRepository.findByMemberIdAndDateRange(SENIOR_ID, TODAY, TODAY))
+                .willReturn(List.of(proof(morning, senior, TODAY.atTime(8, 5), storedUrl)));
+
+        // when
+        GuardianHomeCardsResponse response = guardianHomeService().getHomeCards(SENIOR_ID, NOW).response();
+
+        // then
+        assertThat(response.medicine().latestProofImageUrl())
+                .startsWith(storedUrl + "?")
+                .contains("X-Amz-Signature=");
     }
 
     @Test

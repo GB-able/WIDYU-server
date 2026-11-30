@@ -94,7 +94,7 @@ public interface MedicineScheduleDocs {
                       - DONE: 복용 인증 완료
                       - UPCOMING: 아직 인증 마감(알람+30분) 전 (미복용)
                       - MISSED: 인증 마감이 지났는데 미인증
-                    - 각 스케줄의 복용 인증 이미지(proofImageUrl) 반환 (인증 없으면 null)
+                    - 각 스케줄의 복용 인증 이미지(proofImageUrl) 반환 (인증 없으면 null). 짧게 유효한 서명 주소(기본 10분)라 저장해 두지 않고 조회할 때마다 새로 받는다
 
                     **파라미터:**
                     - date: 조회할 날짜 (yyyy-MM-dd)

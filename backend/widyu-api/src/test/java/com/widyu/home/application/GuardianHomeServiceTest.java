@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 
 import com.widyu.global.entity.Status;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSignerFixture;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
 import com.widyu.goal.medicineschedule.application.TodayMedicationQuery;
@@ -58,7 +59,8 @@ class GuardianHomeServiceTest {
     private GuardianHomeService guardianHomeService() {
         return new GuardianHomeService(memberUtil, memberRepository, familyMembershipRepository, seniorProfileRepository,
                 heartRateResultRepository, new TodayMedicationQuery(medicineScheduleRepository, medicationProofRepository),
-                healthScheduleRepository, walkRepository, albumRecommendationService, locationQueryService);
+                healthScheduleRepository, walkRepository, albumRecommendationService, locationQueryService,
+                S3ReadUrlSignerFixture.signer());
     }
 
     @Test

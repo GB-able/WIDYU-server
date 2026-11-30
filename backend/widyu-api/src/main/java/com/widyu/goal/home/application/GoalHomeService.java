@@ -3,6 +3,7 @@ package com.widyu.goal.home.application;
 import com.widyu.global.entity.Status;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSigner;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.goal.healthschedule.dto.response.TodayHealthScheduleItem;
 import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
@@ -68,6 +69,7 @@ public class GoalHomeService {
     private final MemberRepository memberRepository;
     private final MemberUtil memberUtil;
     private final TodayMedicationQuery todayMedicationQuery;
+    private final S3ReadUrlSigner s3ReadUrlSigner;
 
     public FamilyListResponse getFamilyList() {
         Member currentMember = memberUtil.getCurrentMember();
@@ -206,16 +208,25 @@ public class GoalHomeService {
         // 조회 쿼리가 알람 시각 오름차순이므로 순서를 그대로 쓴다.
         List<SeniorGoalHomeResponse.ScheduleStatus> scheduleStatuses = schedules.stream()
                 .map(schedule -> SeniorGoalHomeResponse.ScheduleStatus.from(
-                        schedule, proofsByScheduleId.get(schedule.getId())))
+                        schedule,
+                        proofsByScheduleId.containsKey(schedule.getId()),
+                        firstProofImageUrl(proofsByScheduleId.get(schedule.getId()))))
                 .toList();
 
         return SeniorGoalHomeResponse.MedicineInfo.from(
                 nextSchedule,
                 proofsByScheduleId.size(),
                 schedules.size(),
-                proofsByScheduleId.get(nextSchedule.getId()),
+                firstProofImageUrl(proofsByScheduleId.get(nextSchedule.getId())),
                 scheduleStatuses
         );
+    }
+
+    private String firstProofImageUrl(MedicationProof proof) {
+        if (proof == null || proof.getProofImageUrls().isEmpty()) {
+            return null;
+        }
+        return s3ReadUrlSigner.readableUrl(proof.getProofImageUrls().getFirst());
     }
 
     private SeniorGoalHomeResponse.StepsInfo getStepsInfo(Member member, LocalDate today) {
@@ -415,10 +426,7 @@ public class GoalHomeService {
                     ))
                     .toList();
 
-            String proofImageUrl = null;
-            if (taken && !proof.getProofImageUrls().isEmpty()) {
-                proofImageUrl = proof.getProofImageUrls().get(0);
-            }
+            String proofImageUrl = firstProofImageUrl(proof);
 
             scheduleItems.add(GuardianGoalHomeResponse.ScheduleItem.of(
                     schedule.getId(),

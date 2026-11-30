@@ -10,6 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.widyu.global.entity.Status;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSignerFixture;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.goal.DailyGoalStatus;
 import com.widyu.goal.healthschedule.HealthScheduleFixture;
@@ -71,7 +72,8 @@ class GoalHomeServiceTest {
     private GoalHomeService goalHomeService() {
         return new GoalHomeService(familyMembershipRepository, seniorProfileRepository, medicineScheduleRepository,
                 medicationProofRepository, walkRepository, healthScheduleRepository, memberRepository, memberUtil,
-                new TodayMedicationQuery(medicineScheduleRepository, medicationProofRepository));
+                new TodayMedicationQuery(medicineScheduleRepository, medicationProofRepository),
+                S3ReadUrlSignerFixture.signer());
     }
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 10, 23, 10, 0);
@@ -777,6 +779,29 @@ class GoalHomeServiceTest {
         assertThat(response.medicine().medicineSchedules())
                 .extracting(GuardianGoalHomeResponse.ScheduleItem::proofImageUrl)
                 .containsExactly("https://cdn.widyu.shop/earlier.jpg");
+    }
+
+    @Test
+    @DisplayName("버킷의 복약 인증 사진이면 보호자 목표 홈은 저장 주소 대신 서명 주소를 반환한다")
+    void 보호자_목표_홈은_인증_사진을_서명_주소로_반환한다() {
+        // given
+        Member senior = member(21L, MemberType.SENIOR);
+        LocalDate today = NOW.toLocalDate();
+        MedicineSchedule morning = alarmSchedule(senior, 1L, LocalTime.of(8, 0));
+        String storedUrl = S3ReadUrlSignerFixture.BASE_URL + "/medication-proof/21/morning.jpg";
+        given(memberRepository.findById(21L)).willReturn(Optional.of(senior));
+        given(medicineScheduleRepository.findEffectiveByMemberAndDateWithDetails(senior, Status.ACTIVE, today))
+                .willReturn(List.of(morning));
+        given(medicationProofRepository.findByMemberIdAndDateRange(21L, today, today))
+                .willReturn(List.of(proof(morning, senior, today.atTime(8, 5), storedUrl)));
+
+        // when
+        GuardianGoalHomeResponse response = goalHomeService().getGuardianGoalHome(21L, NOW);
+
+        // then
+        assertThat(response.medicine().medicineSchedules().getFirst().proofImageUrl())
+                .startsWith(storedUrl + "?")
+                .contains("X-Amz-Signature=");
     }
 
     @Test

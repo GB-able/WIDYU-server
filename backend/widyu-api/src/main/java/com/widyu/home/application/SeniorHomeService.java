@@ -3,6 +3,7 @@ package com.widyu.home.application;
 import com.widyu.album.application.AlbumPermissionService;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSigner;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.goal.healthschedule.dto.response.TodayHealthScheduleItem;
 import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
@@ -40,6 +41,7 @@ public class SeniorHomeService {
     private final HeartRateResultRepository heartRateResultRepository;
     private final HomeAlbumRecommendationService albumRecommendationService;
     private final AlbumPermissionService albumPermissionService;
+    private final S3ReadUrlSigner s3ReadUrlSigner;
 
     public SeniorHomeCardsResponse getHomeCards() {
         return getHomeCards(LocalDateTime.now());
@@ -96,8 +98,15 @@ public class SeniorHomeService {
                 proofsByScheduleId.size(),
                 schedules.size(),
                 scheduleStatuses,
-                proofsByScheduleId.get(nextSchedule.getId())
+                firstProofImageUrl(proofsByScheduleId.get(nextSchedule.getId()))
         );
+    }
+
+    private String firstProofImageUrl(MedicationProof proof) {
+        if (proof == null || proof.getProofImageUrls().isEmpty()) {
+            return null;
+        }
+        return s3ReadUrlSigner.readableUrl(proof.getProofImageUrls().getFirst());
     }
 
     private List<SeniorHomeCardsResponse.AlbumInfo> getScoredAlbums(Member senior, LocalDate today) {
