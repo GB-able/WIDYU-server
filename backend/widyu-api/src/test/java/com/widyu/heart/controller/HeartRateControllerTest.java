@@ -1,12 +1,12 @@
 package com.widyu.heart.controller;
 
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.widyu.global.error.GlobalExceptionHandler;
+import com.widyu.global.util.SecurityUtil;
 import com.widyu.heart.HeartRateStatus;
 import com.widyu.heart.application.HeartRateService;
 import com.widyu.heart.dto.response.HeartRateStatusResponse;
@@ -19,57 +19,47 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("심박 상태 조회 mode 파라미터")
+@DisplayName("심박 상태 조회 조회자 전달")
 class HeartRateControllerTest {
 
     @Mock private HeartRateService heartRateService;
+    @Mock private SecurityUtil securityUtil;
     @InjectMocks private HeartRateController controller;
 
     private MockMvc mockMvc() {
-        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
-        validator.afterPropertiesSet();
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
-                .setValidator(validator)
                 .build();
     }
 
     @Test
-    @DisplayName("mode 없이 조회하면 가장 최근 값을 반환한다")
-    void mode_없이_조회하면_가장_최근_값을_반환한다() throws Exception {
+    @DisplayName("보호자가 어르신 memberId로 조회하면 조회자와 대상 회원을 함께 넘겨 받은 값을 반환한다")
+    void 보호자가_어르신_memberId로_조회하면_조회자와_대상을_함께_넘긴다() throws Exception {
         // given
-        given(heartRateService.getHeartRateStatus(7L)).willReturn(HeartRateStatusResponse.of(
-                7L, HeartRateStatus.NORMAL, 82, LocalDateTime.of(2026, 11, 30, 19, 0, 4)));
+        given(securityUtil.getCurrentMemberId()).willReturn(3L);
+        given(heartRateService.getHeartRateStatusForViewer(3L, 7L)).willReturn(HeartRateStatusResponse.of(
+                7L, HeartRateStatus.CAUTION, 79, LocalDateTime.of(2026, 11, 30, 18, 59, 54)));
 
         // when & then
         mockMvc().perform(get("/api/v1/heart-rate/status").param("memberId", "7"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.heartRate").value(82));
+                .andExpect(jsonPath("$.data.memberId").value(7))
+                .andExpect(jsonPath("$.data.heartRate").value(79));
     }
 
     @Test
-    @DisplayName("mode=live로 조회하면 실시간 재생 값을 반환한다")
-    void mode_live로_조회하면_실시간_재생_값을_반환한다() throws Exception {
+    @DisplayName("memberId 없이 조회하면 조회자 본인을 대상으로 넘긴다")
+    void memberId_없이_조회하면_본인을_대상으로_넘긴다() throws Exception {
         // given
-        given(heartRateService.getLiveHeartRateStatus(7L)).willReturn(HeartRateStatusResponse.of(
-                7L, HeartRateStatus.CAUTION, 79, LocalDateTime.of(2026, 11, 30, 18, 59, 54)));
+        given(securityUtil.getCurrentMemberId()).willReturn(7L);
+        given(heartRateService.getHeartRateStatusForViewer(7L, 7L)).willReturn(HeartRateStatusResponse.of(
+                7L, HeartRateStatus.NORMAL, 82, LocalDateTime.of(2026, 11, 30, 19, 0, 4)));
 
         // when & then
-        mockMvc().perform(get("/api/v1/heart-rate/status").param("memberId", "7").param("mode", "live"))
+        mockMvc().perform(get("/api/v1/heart-rate/status"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.heartRate").value(79))
-                .andExpect(jsonPath("$.data.heartRateStatus").value("CAUTION"));
-    }
-
-    @Test
-    @DisplayName("mode에 live가 아닌 값을 주면 400을 반환한다")
-    void mode에_live가_아닌_값을_주면_400을_반환한다() throws Exception {
-        // when & then
-        mockMvc().perform(get("/api/v1/heart-rate/status").param("memberId", "7").param("mode", "LIVE"))
-                .andExpect(status().isBadRequest());
-        verifyNoInteractions(heartRateService);
+                .andExpect(jsonPath("$.data.heartRate").value(82));
     }
 }

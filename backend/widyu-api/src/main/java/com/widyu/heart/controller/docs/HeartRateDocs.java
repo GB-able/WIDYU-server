@@ -31,12 +31,12 @@ public interface HeartRateDocs {
                     `measuredAt: null`을 반환합니다.** 홈 카드의 착용 판정과 같은 기준입니다.
                     오래전 위급 값이 지금의 상태로 보이지 않게 하기 위해서입니다.
 
-                    **실시간 재생(`mode=live`)**:
-                    워치는 심박을 약 5초씩 묶어 보내므로 기본 조회는 같은 값이 약 5초 동안 이어집니다.
-                    `mode=live`를 주면 지금에서 설정한 지연(기본 10초) 이전에 잰 가장 늦은 측정값을 반환합니다.
-                    1초마다 조회하면 `measuredAt`이 1초씩 나아가고, 표시는 그 지연만큼 늦습니다.
-                    상태 값은 그 측정에 저장된 판정이고 30초 기준도 같습니다.
-                    지연 이전 측정이 없거나 30초보다 오래됐으면(측정을 막 시작함) 기본 조회와 같은 값을 반환합니다.
+                    **조회자에 따라 고르는 값이 다릅니다**:
+                    - 보호자 조회: 약 10초 늦은 1초 단위 재생 값. 워치는 심박을 약 5초씩 묶어 보내므로 최신값은
+                      5초마다 한 번 바뀝니다. 보호자에게는 지금에서 설정한 지연(기본 10초) 이전에 잰 가장 늦은 측정값을
+                      반환해, 1초마다 조회하면 `measuredAt`이 1초씩 나아갑니다. 상태 값은 그 측정에 저장된 판정이고
+                      30초 기준도 같습니다. 지연 이전 측정이 없거나 30초보다 오래됐으면(측정을 막 시작함) 최신값을 반환합니다.
+                    - 어르신 본인 조회(그 밖의 조회자 포함): 위 우선순위의 최신값. 워치에 띄우는 판정이 늦지 않게 지연하지 않습니다.
 
                     **접근 권한**:
                     - memberId 미입력 시: 본인의 심박수 조회
@@ -121,9 +121,7 @@ public interface HeartRateDocs {
     )
     ApiResponseTemplate<HeartRateStatusResponse> getHeartRateStatus(
             @Parameter(description = "조회할 회원 ID (미입력 시 본인)", example = "1023")
-            Long memberId,
-            @Parameter(description = "`live`면 실시간 재생. 미입력 시 가장 최근 값. 다른 값은 400(REQ_4001)", example = "live")
-            String mode
+            Long memberId
     );
 
     @Operation(

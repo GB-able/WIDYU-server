@@ -1,8 +1,6 @@
 package com.widyu.heart.controller;
 
 import com.widyu.global.annotation.ValidateFamilyAccess;
-import com.widyu.global.error.BusinessException;
-import com.widyu.global.error.ErrorCode;
 import com.widyu.global.response.ApiResponseTemplate;
 import com.widyu.global.util.SecurityUtil;
 import com.widyu.heart.application.HeartMessageService;
@@ -30,8 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/heart-rate")
 public class HeartRateController implements HeartRateDocs {
 
-    private static final String LIVE_MODE = "live";
-
     private final HeartRateService heartRateService;
     private final HeartMessageService heartMessageService;
     private final SecurityUtil securityUtil;
@@ -40,10 +36,10 @@ public class HeartRateController implements HeartRateDocs {
     @GetMapping("/status")
     @ValidateFamilyAccess(memberIdParam = "memberId")
     public ApiResponseTemplate<HeartRateStatusResponse> getHeartRateStatus(
-            @RequestParam(required = false) Long memberId,
-            @RequestParam(required = false) String mode
+            @RequestParam(required = false) Long memberId
     ) {
-        HeartRateStatusResponse response = findHeartRateStatus(resolveMemberId(memberId), mode);
+        HeartRateStatusResponse response = heartRateService.getHeartRateStatusForViewer(
+                securityUtil.getCurrentMemberId(), resolveMemberId(memberId));
         return ApiResponseTemplate.ok()
                 .code("HEART_2001")
                 .message("심박수 이상치 조회 완료")
@@ -101,20 +97,6 @@ public class HeartRateController implements HeartRateDocs {
                 .code("HEART_2003")
                 .message("알림 발송 요청을 접수했습니다")
                 .build();
-    }
-
-    /**
-     * mode는 없거나 live만 받는다. Docs에 제약(@Pattern)을 달면 이 컨트롤러 전체가 메서드 검증 대상이 되어,
-     * 구현에 @Valid가 있는 sendHeartMessage 때문에 HV000151로 모든 요청이 500이 된다. 그래서 여기서 직접 확인한다.
-     */
-    private HeartRateStatusResponse findHeartRateStatus(Long memberId, String mode) {
-        if (mode == null) {
-            return heartRateService.getHeartRateStatus(memberId);
-        }
-        if (LIVE_MODE.equals(mode)) {
-            return heartRateService.getLiveHeartRateStatus(memberId);
-        }
-        throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE, "mode는 live만 쓸 수 있습니다.");
     }
 
     private Long resolveMemberId(Long memberId) {

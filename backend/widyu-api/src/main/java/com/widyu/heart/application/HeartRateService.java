@@ -21,6 +21,7 @@ import com.widyu.heart.dto.response.RecentEmergencyResponse;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
 import com.widyu.heart.repository.HeartRateResultRepository;
+import com.widyu.member.MemberType;
 import com.widyu.member.repository.MemberRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -161,11 +162,25 @@ public class HeartRateService {
     }
 
     /**
+     * 보호자가 보면 지연 재생 값을, 그 밖(어르신 본인 등)은 최신값을 준다. 어르신 앱은 이 응답의 판정을 워치 화면에
+     * 띄우므로 늦추지 않는다(LLD-0198).
+     */
+    public HeartRateStatusResponse getHeartRateStatusForViewer(Long viewerId, Long memberId) {
+        boolean guardianViewer = memberRepository.findById(viewerId)
+                .filter(viewer -> viewer.getType() == MemberType.GUARDIAN)
+                .isPresent();
+        if (guardianViewer) {
+            return getLiveHeartRateStatus(memberId);
+        }
+        return getHeartRateStatus(memberId);
+    }
+
+    /**
      * 워치는 약 5초 묶음으로 보내므로 최신값은 5초마다 한 번 바뀐다. 지금에서 {@link #liveDelay}만큼 앞선 시각 이전에 잰
      * 가장 늦은 샘플을 주면 1초마다 조회할 때 측정 시각이 1초씩 나아간다. 그런 샘플이 없거나 30초보다 오래됐으면
-     * (측정을 막 시작했거나 끊겼다 다시 시작함) 기본 조회와 같은 값을 준다(LLD-0198).
+     * (측정을 막 시작했거나 끊겼다 다시 시작함) 최신값과 같은 값을 준다(LLD-0198).
      */
-    public HeartRateStatusResponse getLiveHeartRateStatus(Long memberId) {
+    private HeartRateStatusResponse getLiveHeartRateStatus(Long memberId) {
         LocalDateTime now = LocalDateTime.now(clock);
         return heartRateEventRepository
                 .findFirstByMemberIdAndMeasuredAtLessThanEqualOrderByMeasuredAtDesc(memberId, now.minus(liveDelay))
