@@ -70,7 +70,7 @@ public class AdminPhotoLocationService {
                 return;
             }
             // 검사한 본문의 ETag로 조건부 쓰기를 해, 그 사이 지워지거나 바뀐 사진을 되살리거나 덮지 않는다
-            if (s3DirectUploadService.overwriteIfUnchanged(object.key(), current.eTag(), result.bytes())) {
+            if (s3DirectUploadService.overwriteIfUnchanged(object.key(), current, result.bytes())) {
                 tally.overwritten++;
                 return;
             }

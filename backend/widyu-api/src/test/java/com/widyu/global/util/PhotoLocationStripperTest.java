@@ -374,6 +374,73 @@ class PhotoLocationStripperTest {
     }
 
     @Test
+    @DisplayName("IFD0에 GPS 포인터가 둘이면 하나만 지우지 않고 원본을 그대로 돌려준다")
+    void GPS_포인터가_둘이면_원본을_그대로_돌려준다() {
+        // given
+        byte[] tiff = PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN);
+        int lastEntry = 8 + 2 + 12 * 3;
+        tiff[lastEntry] = (byte) 0x88; // 0xA401 항목의 태그를 0x8825로
+        tiff[lastEntry + 1] = 0x25;
+        byte[] original = PhotoFixture.jpeg(tiff, null);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("XMP의 여는 태그와 닫는 태그가 짝이 맞지 않으면 GPS를 지우지 않고 원본을 그대로 돌려준다")
+    void 짝이_맞지_않는_XMP는_원본을_그대로_돌려준다() {
+        // given
+        String unclosed = "<x:xmpmeta><rdf:Description exif:GPSLatitude=\"37,33.12N\"></x:xmpmeta>";
+        String mismatched = "<x:xmpmeta><rdf:Description exif:GPSLatitude=\"37,33.12N\"></rdf:Other></x:xmpmeta>";
+        byte[] unclosedJpeg = PhotoFixture.jpeg(null, unclosed);
+        byte[] mismatchedJpeg = PhotoFixture.jpeg(null, mismatched);
+
+        // when
+        Result unclosedResult = PhotoLocationStripper.strip(unclosedJpeg, "key");
+        Result mismatchedResult = PhotoLocationStripper.strip(mismatchedJpeg, "key");
+
+        // then
+        assertThat(unclosedResult.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(unclosedResult.bytes()).isSameAs(unclosedJpeg);
+        assertThat(mismatchedResult.outcome()).isEqualTo(Outcome.MALFORMED);
+    }
+
+    @Test
+    @DisplayName("HEIC 항목 구간끼리 겹치면 되돌려 쓰지 않고 원본을 그대로 돌려준다")
+    void 겹치는_HEIC_구간은_원본을_그대로_돌려준다() {
+        // given
+        byte[] original = PhotoFixture.heicWithRepeatedExifExtent(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 2);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("Exif IFD 포인터가 IFD0를 다시 가리켜도 한 번만 보고 GPS를 지운다")
+    void 순환하는_하위_IFD_포인터도_한_번만_본다() {
+        // given
+        byte[] tiff = PhotoFixture.tiffWithExifIfd(94);
+        tiff[8 + 2 + 8 + 3] = 8; // Exif IFD 포인터(38)를 IFD0(8)로
+        byte[] original = PhotoFixture.jpeg(tiff, null);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.stripped()).isTrue();
+        assertThat(PhotoFixture.ifd0(result.bytes(), PhotoFixture.jpegTiffStart())).doesNotContainKey(GPS_POINTER);
+    }
+
+    @Test
     @DisplayName("GPS가 없는 사진은 원본 배열을 그대로 돌려준다")
     void GPS가_없으면_원본을_그대로_돌려준다() {
         // given

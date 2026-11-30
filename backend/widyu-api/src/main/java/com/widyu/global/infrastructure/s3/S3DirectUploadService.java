@@ -16,7 +16,13 @@ public interface S3DirectUploadService {
     record ObjectMetadata(long contentLength, String contentType) {
     }
 
-    record DownloadedObject(byte[] bytes, String eTag) {
+    /** 저장 객체의 표시 헤더. 본문을 바꿔 쓸 때 그대로 옮긴다. */
+    record StoredHeaders(String contentType, String cacheControl, String contentDisposition,
+                         String contentEncoding, String contentLanguage, java.util.Map<String, String> metadata) {
+    }
+
+    /** 본문, 그 본문의 ETag, 같은 GET 응답의 헤더. */
+    record DownloadedObject(byte[] bytes, String eTag, StoredHeaders headers) {
     }
 
     record StoredObject(String key, long size) {
@@ -47,11 +53,11 @@ public interface S3DirectUploadService {
     /** 본문과 그 본문의 ETag를 함께 읽는다. 읽은 본문을 검사한 뒤 같은 객체만 복사하는 데 쓴다. */
     DownloadedObject getObject(String objectKey);
 
-    /** 서버 측 복사처럼 원본의 Content-Type, Cache-Control 등 메타데이터를 그대로 두고 본문만 바꿔 쓴다(LLD-0196). */
-    String putObjectWithMetadataOf(String sourceKey, String destinationKey, byte[] body);
+    /** 읽어 둔 원본의 헤더(Content-Type, Cache-Control 등)를 그대로 실어 본문만 바꿔 쓴다(LLD-0196). */
+    String putObject(String destinationKey, byte[] body, StoredHeaders headers);
 
-    /** 같은 키를 바꾼 본문으로 덮어쓴다. 지금 ETag가 expectedETag와 다르거나 객체가 없으면 S3가 거절하고 false다. */
-    boolean overwriteIfUnchanged(String objectKey, String expectedETag, byte[] body);
+    /** 같은 키를 바꾼 본문으로 덮어쓴다. 지금 ETag가 source의 ETag와 다르거나 객체가 없으면 S3가 거절하고 false다. */
+    boolean overwriteIfUnchanged(String objectKey, DownloadedObject source, byte[] body);
 
     /** 키 사전순으로 startAfter 다음부터 최대 maxKeys개를 돌려준다. */
     ObjectPage listObjects(String prefix, String startAfter, int maxKeys);

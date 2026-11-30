@@ -188,19 +188,22 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
                 .bucket(bucketName())
                 .key(objectKey)
                 .build());
-        return new DownloadedObject(response.asByteArray(), response.response().eTag());
+        GetObjectResponse object = response.response();
+        StoredHeaders headers = new StoredHeaders(object.contentType(), object.cacheControl(),
+                object.contentDisposition(), object.contentEncoding(), object.contentLanguage(), object.metadata());
+        return new DownloadedObject(response.asByteArray(), object.eTag(), headers);
     }
 
     @Override
-    public String putObjectWithMetadataOf(String sourceKey, String destinationKey, byte[] body) {
-        putWithMetadata(headRaw(sourceKey), destinationKey, body, null);
+    public String putObject(String destinationKey, byte[] body, StoredHeaders headers) {
+        putWithHeaders(destinationKey, body, headers, null);
         return s3Properties.s3().baseUrl() + "/" + destinationKey;
     }
 
     @Override
-    public boolean overwriteIfUnchanged(String objectKey, String expectedETag, byte[] body) {
+    public boolean overwriteIfUnchanged(String objectKey, DownloadedObject source, byte[] body) {
         try {
-            putWithMetadata(headRaw(objectKey), objectKey, body, expectedETag);
+            putWithHeaders(objectKey, body, source.headers(), source.eTag());
             return true;
         } catch (NoSuchKeyException e) {
             return false;
@@ -233,27 +236,20 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
         return new ObjectPage(objects, nextStartAfter);
     }
 
-    private HeadObjectResponse headRaw(String objectKey) {
-        return s3Client.headObject(HeadObjectRequest.builder()
-                .bucket(bucketName())
-                .key(objectKey)
-                .build());
-    }
-
     /**
      * ifMatch가 있으면 S3 조건부 쓰기(If-Match)로 그 ETag일 때만 쓴다. SDK 2.21에는 필드가 없어 서명되는 요청 헤더로 넣는다.
      * ponytail: SDK를 PutObjectRequest.ifMatch가 있는 버전으로 올리면 그 필드로 바꾼다
      */
-    private void putWithMetadata(HeadObjectResponse source, String destinationKey, byte[] body, String ifMatch) {
+    private void putWithHeaders(String destinationKey, byte[] body, StoredHeaders headers, String ifMatch) {
         PutObjectRequest.Builder builder = PutObjectRequest.builder()
                 .bucket(bucketName())
                 .key(destinationKey)
-                .contentType(source.contentType())
-                .cacheControl(source.cacheControl())
-                .contentDisposition(source.contentDisposition())
-                .contentEncoding(source.contentEncoding())
-                .contentLanguage(source.contentLanguage())
-                .metadata(source.metadata());
+                .contentType(headers.contentType())
+                .cacheControl(headers.cacheControl())
+                .contentDisposition(headers.contentDisposition())
+                .contentEncoding(headers.contentEncoding())
+                .contentLanguage(headers.contentLanguage())
+                .metadata(headers.metadata());
         if (ifMatch != null) {
             builder.overrideConfiguration(config -> config.putHeader("If-Match", ifMatch));
         }

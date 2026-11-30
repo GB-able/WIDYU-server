@@ -48,6 +48,8 @@ class AlbumUploadSessionFacadeImplTest {
 
     private static final String PHOTO_STAGING_KEY = "albums/staging/1/session-1/0_abc.jpg";
     private static final String VIDEO_STAGING_KEY = "albums/staging/1/session-1/1_def.mp4";
+    private static final S3DirectUploadService.StoredHeaders JPEG_HEADERS =
+            new S3DirectUploadService.StoredHeaders("image/jpeg", null, null, null, null, java.util.Map.of());
 
     @Mock private AlbumUploadSessionService albumUploadSessionService;
     @Mock private AlbumService albumService;
@@ -404,8 +406,8 @@ class AlbumUploadSessionFacadeImplTest {
         givenPhotoOnlySession(member);
         byte[] withGps = PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null);
         given(s3DirectUploadService.getObject(PHOTO_STAGING_KEY))
-                .willReturn(new S3DirectUploadService.DownloadedObject(withGps, "\"etag-1\""));
-        given(s3DirectUploadService.putObjectWithMetadataOf(eq(PHOTO_STAGING_KEY), eq("albums/photos/1/final.jpg"), any()))
+                .willReturn(new S3DirectUploadService.DownloadedObject(withGps, "\"etag-1\"", JPEG_HEADERS));
+        given(s3DirectUploadService.putObject(eq("albums/photos/1/final.jpg"), any(), eq(JPEG_HEADERS)))
                 .willReturn("https://cdn/albums/photos/1/final.jpg");
 
         // when
@@ -414,7 +416,7 @@ class AlbumUploadSessionFacadeImplTest {
         // then
         ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
         then(s3DirectUploadService).should()
-                .putObjectWithMetadataOf(eq(PHOTO_STAGING_KEY), eq("albums/photos/1/final.jpg"), body.capture());
+                .putObject(eq("albums/photos/1/final.jpg"), body.capture(), eq(JPEG_HEADERS));
         then(s3DirectUploadService).should(never()).copyObjectIfMatch(anyString(), anyString(), anyString());
         assertThat(body.getValue()).hasSameSizeAs(withGps);
         assertThat(PhotoFixture.ifd0(body.getValue(), PhotoFixture.jpegTiffStart())).doesNotContainKey(0x8825);
@@ -437,7 +439,7 @@ class AlbumUploadSessionFacadeImplTest {
         albumUploadSessionFacade.completeUpload("session-1", completeRequest(null));
 
         // then
-        then(s3DirectUploadService).should(never()).putObjectWithMetadataOf(anyString(), anyString(), any());
+        then(s3DirectUploadService).should(never()).putObject(anyString(), any(), any());
         then(albumService).should().saveAlbum(eq(member), any(),
                 eq(List.of("https://cdn/albums/photos/1/final.jpg")), anyList(), anyList(), eq(false));
     }
@@ -468,7 +470,7 @@ class AlbumUploadSessionFacadeImplTest {
 
     private S3DirectUploadService.DownloadedObject stagedPhotoWithoutGps() {
         return new S3DirectUploadService.DownloadedObject(
-                PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null), "\"etag-1\"");
+                PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null), "\"etag-1\"", JPEG_HEADERS);
     }
 
     private void givenPhotoOnlySession(Member member) {

@@ -2,8 +2,10 @@ package com.widyu.global.util;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -303,6 +305,7 @@ public final class PhotoLocationStripper {
             gathered += totalLength(extents.get(itemId));
         }
         require(gathered <= d.length);
+        requireDisjoint(extents);
         boolean changed = false;
         for (Long itemId : exifItems) {
             byte[] item = gather(d, extents.get(itemId));
@@ -319,6 +322,18 @@ public final class PhotoLocationStripper {
             }
         }
         return changed;
+    }
+
+    /** 구간이 겹치면 되돌려 쓸 때 앞서 지운 바이트를 원본으로 덮을 수 있어 손상으로 본다. */
+    private static void requireDisjoint(Map<Long, List<long[]>> extents) {
+        List<long[]> all = new ArrayList<>();
+        for (List<long[]> itemExtents : extents.values()) {
+            all.addAll(itemExtents);
+        }
+        all.sort((a, b) -> Long.compare(a[0], b[0]));
+        for (int i = 1; i < all.size(); i++) {
+            require(all.get(i)[0] >= all.get(i - 1)[1]);
+        }
     }
 
     private static long totalLength(List<long[]> extents) {
@@ -528,24 +543,28 @@ public final class PhotoLocationStripper {
         int entryCount = tiff.u16(ifd0);
         tiff.require(ifd0 + 2, 12L * entryCount + 4);
 
+        int gpsIndex = -1;
         for (int k = 0; k < entryCount; k++) {
-            long entry = ifd0 + 2 + 12L * k;
-            if (tiff.u16(entry) != GPS_IFD_POINTER_TAG) {
-                continue;
+            if (tiff.u16(ifd0 + 2 + 12L * k) == GPS_IFD_POINTER_TAG) {
+                require(gpsIndex < 0); // GPS 포인터가 둘이면 하나만 지우고 남길 수 있어 손상으로 본다
+                gpsIndex = k;
             }
-            List<long[]> gpsRanges = gpsRanges(tiff, tiff.u32(entry + 8));
-            for (long[] kept : keptRanges(tiff, ifd0, k)) {
-                for (long[] gps : gpsRanges) {
-                    require(gps[1] <= kept[0] || kept[1] <= gps[0]);
-                }
-            }
-            for (long[] gps : gpsRanges) {
-                tiff.zero(gps[0], gps[1] - gps[0]);
-            }
-            tiff.removeEntry(ifd0, entryCount, k);
-            return true;
         }
-        return false;
+        if (gpsIndex < 0) {
+            return false;
+        }
+
+        List<long[]> gpsRanges = gpsRanges(tiff, tiff.u32(ifd0 + 2 + 12L * gpsIndex + 8));
+        for (long[] kept : keptRanges(tiff, ifd0, gpsIndex)) {
+            for (long[] gps : gpsRanges) {
+                require(gps[1] <= kept[0] || kept[1] <= gps[0]);
+            }
+        }
+        for (long[] gps : gpsRanges) {
+            tiff.zero(gps[0], gps[1] - gps[0]);
+        }
+        tiff.removeEntry(ifd0, entryCount, gpsIndex);
+        return true;
     }
 
     /** 지울 구간: GPS IFD(항목 수, 항목, 다음 IFD 포인터)와 4바이트를 넘는 값. 값 위치를 모르거나 블록 밖이면 손상이다. */
@@ -579,17 +598,19 @@ public final class PhotoLocationStripper {
     private static List<long[]> keptRanges(Tiff tiff, long ifd0, int gpsIndex) {
         List<long[]> ranges = new ArrayList<>();
         ranges.add(new long[] {0, 8});
-        keepIfd(tiff, ifd0, gpsIndex, ranges, 0);
+        Set<Long> visited = new HashSet<>();
+        keepIfd(tiff, ifd0, gpsIndex, ranges, visited);
         long nextIfd = tiff.u32(ifd0 + 2 + 12L * tiff.u16(ifd0));
         if (nextIfd != 0) {
-            keepIfd(tiff, nextIfd, -1, ranges, 1);
+            keepIfd(tiff, nextIfd, -1, ranges, visited);
         }
         return ranges;
     }
 
-    private static void keepIfd(Tiff tiff, long ifd, int skipIndex, List<long[]> ranges, int depth) {
-        if (depth > 3 || !tiff.contains(ifd, 2)) {
-            return; // 하위 IFD 순환을 끊는다
+    private static void keepIfd(Tiff tiff, long ifd, int skipIndex, List<long[]> ranges, Set<Long> visited) {
+        // 같은 IFD를 두 번 보지 않아 순환, 중복 참조가 반복과 할당을 늘리지 못하게 한다
+        if (!visited.add(ifd) || !tiff.contains(ifd, 2)) {
+            return;
         }
         int count = tiff.u16(ifd);
         long length = 2 + 12L * count + 4;
@@ -611,7 +632,7 @@ public final class PhotoLocationStripper {
                 ranges.add(new long[] {value, value + size});
             }
             if (tag == EXIF_IFD_POINTER_TAG || tag == INTEROP_IFD_POINTER_TAG) {
-                keepIfd(tiff, value, -1, ranges, depth + 1);
+                keepIfd(tiff, value, -1, ranges, visited);
             } else if (tag == THUMBNAIL_OFFSET_TAG) {
                 thumbnailOffset = value;
             } else if (tag == THUMBNAIL_LENGTH_TAG) {
@@ -699,14 +720,15 @@ public final class PhotoLocationStripper {
 
     /**
      * 이름(접두사를 뗀 로컬 이름)이 GPS로 시작하는 요소는 시작 태그부터 끝 태그까지, 시작 태그 안 속성은 이름부터 값까지 덮는다.
-     * 텍스트, 주석, CDATA, 처리 지시는 건드리지 않는다. 네임스페이스 선언(xmlns)은 남긴다. 태그가 닫히지 않으면 손상이다.
+     * 텍스트, 주석, CDATA, 처리 지시는 건드리지 않는다. 네임스페이스 선언(xmlns)은 남긴다.
+     * 여는 태그와 닫는 태그가 짝이 맞지 않거나 끝까지 닫히지 않으면 손상이다.
      * ponytail: DTD, 엔터티를 해석하지 않는 최소 토크나이저다. XMP 사양은 DTD를 쓰지 않는다
      */
     private static boolean blankXmpGps(byte[] d, int start, int end) {
         // ISO-8859-1은 바이트와 문자가 1:1이라 찾은 위치가 그대로 바이트 위치다
         String x = new String(d, start, end - start, StandardCharsets.ISO_8859_1);
         boolean changed = false;
-        int depth = 0;
+        Deque<String> open = new ArrayDeque<>();
         int gpsDepth = -1;
         int gpsStart = -1;
         String gpsName = null;
@@ -729,8 +751,9 @@ public final class PhotoLocationStripper {
             boolean selfClosing = !closing && x.charAt(tagEnd - 1) == '/';
 
             if (closing) {
-                depth--;
-                if (depth == gpsDepth && name.equals(gpsName)) {
+                // 여는 태그와 이름이 맞지 않으면 구조를 믿을 수 없다
+                require(!open.isEmpty() && open.pop().equals(name));
+                if (open.size() == gpsDepth && name.equals(gpsName)) {
                     Arrays.fill(d, start + gpsStart, start + tagEnd + 1, (byte) ' ');
                     changed = true;
                     gpsDepth = -1;
@@ -739,18 +762,18 @@ public final class PhotoLocationStripper {
                 Arrays.fill(d, start + i, start + tagEnd + 1, (byte) ' ');
                 changed = true;
             } else if (gpsDepth < 0 && isGpsName(name)) {
-                gpsDepth = depth;
+                gpsDepth = open.size();
                 gpsStart = i;
                 gpsName = name;
             } else if (gpsDepth < 0) {
                 changed |= blankGpsAttributes(d, start, x, nameEnd, tagEnd);
             }
             if (!closing && !selfClosing) {
-                depth++;
+                open.push(name);
             }
             i = x.indexOf('<', tagEnd + 1);
         }
-        require(gpsDepth < 0);
+        require(open.isEmpty());
         return changed;
     }
 

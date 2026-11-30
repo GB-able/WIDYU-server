@@ -20,6 +20,7 @@ import com.widyu.global.infrastructure.s3.S3DirectUploadService.StoredObject;
 import com.widyu.global.util.PhotoFixture;
 import java.nio.ByteOrder;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,6 +37,11 @@ class AdminPhotoLocationServiceTest {
     private static final StoredObject WITH_GPS = new StoredObject("albums/photos/1/a.heic", 1000L);
     private static final StoredObject WITHOUT_GPS = new StoredObject("albums/photos/1/b.jpg", 1000L);
     private static final StoredObject TOO_LARGE = new StoredObject("albums/photos/1/c.jpg", 11L * 1024 * 1024);
+
+    private static final S3DirectUploadService.StoredHeaders HEADERS =
+            new S3DirectUploadService.StoredHeaders("image/heic", null, null, null, null, Map.of());
+    private static final S3DirectUploadService.DownloadedObject WITH_GPS_BODY = new S3DirectUploadService.DownloadedObject(
+            PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null), "\"etag-a\"", HEADERS);
 
     @Mock private S3DirectUploadService s3DirectUploadService;
     @Mock private AdminAuditLogService adminAuditLogService;
@@ -59,7 +65,7 @@ class AdminPhotoLocationServiceTest {
         assertThat(response.withLocation()).isEqualTo(1);
         assertThat(response.overwritten()).isZero();
         assertThat(response.nextStartAfter()).isEqualTo("albums/photos/1/c.jpg");
-        then(s3DirectUploadService).should(never()).overwriteIfUnchanged(anyString(), anyString(), any());
+        then(s3DirectUploadService).should(never()).overwriteIfUnchanged(anyString(), any(), any());
         then(adminAuditLogService).shouldHaveNoInteractions();
     }
 
@@ -68,7 +74,7 @@ class AdminPhotoLocationServiceTest {
     void apply면_위치가_있는_사진만_덮어쓰고_감사_로그를_남긴다() {
         // given
         givenPage();
-        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq("\"etag-a\""), any()))
+        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq(WITH_GPS_BODY), any()))
                 .willReturn(true);
 
         // when
@@ -76,8 +82,8 @@ class AdminPhotoLocationServiceTest {
 
         // then
         ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
-        then(s3DirectUploadService).should().overwriteIfUnchanged(eq(WITH_GPS.key()), eq("\"etag-a\""), body.capture());
-        then(s3DirectUploadService).should(never()).overwriteIfUnchanged(eq(WITHOUT_GPS.key()), anyString(), any());
+        then(s3DirectUploadService).should().overwriteIfUnchanged(eq(WITH_GPS.key()), eq(WITH_GPS_BODY), body.capture());
+        then(s3DirectUploadService).should(never()).overwriteIfUnchanged(eq(WITHOUT_GPS.key()), any(), any());
         assertThat(PhotoFixture.ifd0(body.getValue(), PhotoFixture.jpegTiffStart())).doesNotContainKey(0x8825);
         assertThat(response.overwritten()).isEqualTo(1);
         assertThat(response.failed()).isZero();
@@ -90,7 +96,7 @@ class AdminPhotoLocationServiceTest {
     void 처리_중_바뀐_객체는_실패로_센다() {
         // given
         givenPage();
-        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq("\"etag-a\""), any()))
+        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq(WITH_GPS_BODY), any()))
                 .willReturn(false);
 
         // when
@@ -133,9 +139,8 @@ class AdminPhotoLocationServiceTest {
     private void givenPage() {
         given(s3DirectUploadService.listObjects(PREFIX, null, 20))
                 .willReturn(new ObjectPage(List.of(WITH_GPS, WITHOUT_GPS, TOO_LARGE), TOO_LARGE.key()));
-        given(s3DirectUploadService.getObject(WITH_GPS.key())).willReturn(new S3DirectUploadService.DownloadedObject(
-                PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null), "\"etag-a\""));
+        given(s3DirectUploadService.getObject(WITH_GPS.key())).willReturn(WITH_GPS_BODY);
         given(s3DirectUploadService.getObject(WITHOUT_GPS.key())).willReturn(new S3DirectUploadService.DownloadedObject(
-                PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null), "\"etag-b\""));
+                PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null), "\"etag-b\"", HEADERS));
     }
 }

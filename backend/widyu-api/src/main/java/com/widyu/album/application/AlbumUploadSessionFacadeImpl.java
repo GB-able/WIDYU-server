@@ -285,7 +285,8 @@ public class AlbumUploadSessionFacadeImpl implements AlbumUploadSessionFacade {
         PhotoLocationStripper.Result result = PhotoLocationStripper.strip(staged.bytes(), stagingKey);
         if (result.stripped()) {
             log.info("앨범 사진 촬영 위치 제거: key={}, format={}", finalKey, result.format());
-            return s3DirectUploadService.putObjectWithMetadataOf(stagingKey, finalKey, result.bytes());
+            // 검사한 본문과 같은 GET 응답의 헤더를 실어, 그 사이 staging이 바뀌어도 본문과 헤더가 어긋나지 않게 한다
+            return s3DirectUploadService.putObject(finalKey, result.bytes(), staged.headers());
         }
         return s3DirectUploadService.copyObjectIfMatch(stagingKey, finalKey, staged.eTag());
     }
