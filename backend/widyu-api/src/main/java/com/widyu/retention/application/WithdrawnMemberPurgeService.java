@@ -83,7 +83,8 @@ public class WithdrawnMemberPurgeService {
         // 행을 지우기 전에 파일 목록을 읽는다. 작업은 이 트랜잭션과 함께 커밋되고 커밋 뒤 지워진다.
         List<String> urls = new ArrayList<>(repository.albumFileUrls(memberId));
         urls.addAll(repository.medicationProofImageUrls(memberId));
-        s3ObjectDeletionTaskService.schedule(memberId, urls);
+        // 사진은 원본과 썸네일 주소가 같아 한 번만 넣는다.
+        s3ObjectDeletionTaskService.schedule(memberId, urls.stream().distinct().toList());
         List<String> keys = new ArrayList<>(repository.sensorObjectKeys(memberId));
         keys.addAll(repository.runExportObjectKeys(memberId));
         s3ObjectDeletionTaskService.scheduleKeys(memberId, keys);

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import com.widyu.album.Album;
 import com.widyu.album.AlbumComment;
 import com.widyu.album.AlbumLike;
+import com.widyu.auth.SocialUnlinkTask;
 import com.widyu.fcm.FcmNotification;
 import com.widyu.fcm.MemberFcmToken;
 import com.widyu.global.config.JpaAuditingConfig;
@@ -153,6 +154,23 @@ class WithdrawnMemberPurgeServiceTest {
         // then
         assertThat(albumsOf(fixture.due())).isEqualTo(1);
         assertThat(rows("run_export")).isEqualTo(1);
+        assertThat(purgedAt(fixture.due())).isNull();
+    }
+
+    @Test
+    @DisplayName("소셜 연동 해제가 대기 중인 탈퇴 회원은 작업을 남기고 다음 실행으로 미룬다")
+    void 소셜_연동_해제가_대기_중인_회원은_미룬다() {
+        // given
+        Fixture fixture = fixture(false);
+        entityManager.persist(SocialUnlinkTask.pending(fixture.due().getId(), "KAKAO", "oauth-1", null, NOW));
+        entityManager.flush();
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(albumsOf(fixture.due())).isEqualTo(1);
+        assertThat(rows("social_unlink_task")).isEqualTo(1);
         assertThat(purgedAt(fixture.due())).isNull();
     }
 

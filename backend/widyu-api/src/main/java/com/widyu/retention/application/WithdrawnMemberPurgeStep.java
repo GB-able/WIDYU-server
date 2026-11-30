@@ -104,7 +104,8 @@ public enum WithdrawnMemberPurgeStep {
                     + " WHERE member_id = :memberId)"),
     STUDY_PARTICIPATION("study_participation", "member_id = :memberId"),
 
-    SOCIAL_UNLINK_TASK("social_unlink_task", "member_id = :memberId");
+    // 끝난 작업만 지운다. 대기 중인 작업은 연동 해제에 쓸 ID와 토큰을 들고 있어, 그런 회원은 고르지 않고 미룬다.
+    SOCIAL_UNLINK_TASK("social_unlink_task", "member_id = :memberId AND status <> 'PENDING'");
 
     private final String table;
     private final String condition;

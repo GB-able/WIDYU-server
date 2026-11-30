@@ -103,7 +103,7 @@ FK는 `run_device_assignment.run_id`, `run_marker.run_id` → `collection_run.id
 
 ### 5.1 실행 (`WithdrawnMemberPurgeService.purge(now)`)
 
-1. `withdrawn_at < now - 30일`이고 `personal_data_purged_at IS NULL`인 회원을 ID 순으로 최대 100명 고른다. 관리자 정지(`INACTIVE`, 탈퇴 시각 없음)는 고르지 않는다. 그 회원의 회차 내보내기가 대기 중(`QUEUED`)이거나 만드는 중(`RUNNING`)이면 다음 날로 미룬다. 아직 S3 키가 없어 지금 지우면 워커가 나중에 올린 zip이 남기 때문이다. 고른 뒤 정리 전에 내보내기가 새로 시작되는 틈은 막지 않는다(탈퇴 30일 뒤 내보내기는 드물다).
+1. `withdrawn_at < now - 30일`이고 `personal_data_purged_at IS NULL`인 회원을 ID 순으로 최대 100명 고른다. 관리자 정지(`INACTIVE`, 탈퇴 시각 없음)는 고르지 않는다. 그 회원의 회차 내보내기가 대기 중(`QUEUED`)이거나 만드는 중(`RUNNING`)이면 다음 날로 미룬다. 소셜 연동 해제 작업이 아직 대기 중(`PENDING`)인 회원도 미룬다. 그 작업이 연동 해제에 쓸 ID와 토큰을 들고 있어 지우면 재시도할 수 없고, 끝난 작업(`COMPLETED`, `FAILED`)만 지운다(2026-11-30 Codex 검수). 아직 S3 키가 없어 지금 지우면 워커가 나중에 올린 zip이 남기 때문이다. 고른 뒤 정리 전에 내보내기가 새로 시작되는 틈은 막지 않는다(탈퇴 30일 뒤 내보내기는 드물다).
 2. 회원마다 트랜잭션 하나로 5.2를 한다. 예외가 나면 그 회원만 롤백하고 WARN(회원 ID, 예외 클래스)을 남긴 뒤 다음 회원으로 간다. 다음 날 다시 고른다.
 3. 4.4 기록은 실행 시작 때 0건으로 만들고, 각 회원 트랜잭션이 지운 건수를 같은 트랜잭션에서 더한다. 끝나면 실패 회원 수와 INFO 요약을 남긴다.
 
