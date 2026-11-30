@@ -1,11 +1,16 @@
 package com.widyu.retention.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.Mockito.verify;
 
 import com.widyu.album.Album;
 import com.widyu.album.AlbumComment;
 import com.widyu.album.AlbumLike;
+import com.widyu.fcm.FcmNotification;
+import com.widyu.fcm.MemberFcmToken;
 import com.widyu.global.config.JpaAuditingConfig;
 import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionTaskService;
 import com.widyu.heart.HeartRateEvent;
@@ -37,6 +42,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -52,7 +58,7 @@ class WithdrawnMemberPurgeServiceTest {
     private static final String EXPORT_KEY = "exports/STUDY-2026/run-due/run_run-due.zip";
 
     @Autowired private WithdrawnMemberPurgeService service;
-    @Autowired private WithdrawnMemberPurgeRepository repository;
+    @SpyBean private WithdrawnMemberPurgeRepository repository;
     @Autowired private DataPurgeLogRepository dataPurgeLogRepository;
     @Autowired private TestEntityManager entityManager;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -148,6 +154,59 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(albumsOf(fixture.due())).isEqualTo(1);
         assertThat(rows("run_export")).isEqualTo(1);
         assertThat(purgedAt(fixture.due())).isNull();
+    }
+
+    @Test
+    @DisplayName("고른 뒤 관리자가 되살린 회원은 지우지 않는다")
+    void 고른_뒤_되살린_회원은_지우지_않는다() {
+        // given: 대상을 고른 시점에는 탈퇴 상태였다
+        Fixture fixture = fixture(false);
+        willReturn(List.of(fixture.due().getId())).given(repository).findDueMemberIds(any(), anyInt());
+        jdbcTemplate.update("UPDATE member SET status = 'ACTIVE', withdrawn_at = NULL WHERE id = ?",
+                fixture.due().getId());
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(albumsOf(fixture.due())).isEqualTo(1);
+        assertThat(purgedAt(fixture.due())).isNull();
+    }
+
+    @Test
+    @DisplayName("탈퇴자의 기기 토큰으로 다른 보호자가 받은 알림은 토큰만 끊고 남긴다")
+    void 다른_보호자가_받은_알림은_토큰만_끊고_남긴다() {
+        // given: 같은 기기에서 다른 보호자가 받은 뒤 탈퇴자가 로그인해 토큰 주인이 바뀌었다
+        Fixture fixture = fixture(false);
+        MemberFcmToken token = entityManager.persist(MemberFcmToken.builder()
+                .token("device-token").member(fixture.due()).active(true).build());
+        entityManager.persist(FcmNotification.builder()
+                .recipientMember(fixture.other()).memberFcmToken(token).title("알림").build());
+        entityManager.flush();
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(rowsOf("fcm_notification", "recipient_member_id", fixture.other())).isEqualTo(1);
+        assertThat(rows("member_fcm_token")).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM fcm_notification WHERE member_fcm_token_id IS NOT NULL", Long.class)).isZero();
+    }
+
+    @Test
+    @DisplayName("완료 저장에 실패해 키가 없는 내보내기도 워커 규칙의 키로 zip 삭제를 예약한다")
+    void 키가_없는_실패_내보내기도_zip_삭제를_예약한다() {
+        // given
+        Fixture fixture = fixture(true);
+        jdbcTemplate.update("UPDATE run_export SET status = 'FAILED', s3_key = NULL");
+
+        // when
+        service.purge(NOW);
+
+        // then
+        verify(s3ObjectDeletionTaskService).scheduleKeys(fixture.due().getId(),
+                List.of("exports/run-due/exp-due/run_run-due.zip"));
     }
 
     private Fixture fixture(boolean dueIsParticipant) {

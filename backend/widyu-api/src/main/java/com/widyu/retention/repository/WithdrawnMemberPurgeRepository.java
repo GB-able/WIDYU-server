@@ -39,15 +39,60 @@ public class WithdrawnMemberPurgeRepository {
                 Long.class);
     }
 
+    /**
+     * 회원 행을 쓰기 잠금하고 아직 정리 대상인지 다시 본다. 고른 뒤 관리자가 되살렸거나 이미 지웠으면 false.
+     * 관리자 상태 변경도 같은 행을 쓰기 잠금하므로 줄을 선다.
+     */
+    public boolean lockIfDue(Long memberId, LocalDateTime cutoff) {
+        return !jdbc.queryForList(
+                "SELECT id FROM member WHERE id = :memberId AND withdrawn_at < :cutoff"
+                        + " AND personal_data_purged_at IS NULL FOR UPDATE",
+                member(memberId).addValue("cutoff", cutoff), Long.class).isEmpty();
+    }
+
+    /**
+     * 탈퇴자의 기기 토큰을 가리키는 다른 회원의 알림센터 행은 지우지 않고 토큰만 끊는다. 같은 기기에서 다른 보호자가
+     * 받은 알림이 토큰 주인이 바뀐 뒤에도 그 보호자 기록으로 남아 있어서다. 받는 사람이 없는 옛 행은 토큰 주인 것으로 보고 지운다.
+     */
+    public long unlinkOthersNotificationTokens(Long memberId) {
+        return jdbc.update(
+                "UPDATE fcm_notification SET member_fcm_token_id = NULL"
+                        + " WHERE member_fcm_token_id IN (SELECT id FROM member_fcm_token WHERE member_id = :memberId)"
+                        + " AND recipient_member_id <> :memberId",
+                member(memberId));
+    }
+
+    /** 실행 시작 때 대상마다 0건 기록을 만든다. 회원별 트랜잭션이 지운 건수를 여기에 더한다. */
+    public void startLog(String runId, List<String> targets, LocalDateTime cutoff, LocalDateTime startedAt) {
+        for (String target : targets) {
+            jdbc.update("INSERT INTO data_purge_log (run_id, target, dry_run, cutoff_at, target_rows, started_at,"
+                            + " finished_at) VALUES (:runId, :target, FALSE, :cutoff, 0, :at, :at)",
+                    new MapSqlParameterSource().addValue("runId", runId).addValue("target", target)
+                            .addValue("cutoff", cutoff).addValue("at", startedAt));
+        }
+    }
+
+    /** 회원 삭제와 같은 트랜잭션에서 더한다. 실행 도중 멈춰도 커밋된 회원의 건수는 남는다. */
+    public void addLogRows(String runId, String target, long rows, LocalDateTime finishedAt) {
+        jdbc.update("UPDATE data_purge_log SET target_rows = target_rows + :rows, finished_at = :at"
+                        + " WHERE run_id = :runId AND target = :target",
+                new MapSqlParameterSource().addValue("rows", rows).addValue("at", finishedAt)
+                        .addValue("runId", runId).addValue("target", target));
+    }
+
     public long delete(WithdrawnMemberPurgeStep step, Long memberId) {
         return jdbc.update("DELETE FROM " + step.table() + " WHERE " + step.condition(), member(memberId));
     }
 
-    /** 실증 회차 내보내기 zip의 S3 키. 행보다 먼저 읽는다. */
+    /**
+     * 실증 회차 내보내기 zip의 S3 키. 행보다 먼저 읽는다. 워커가 올린 뒤 완료 저장에 실패하면 키 없는 FAILED 행이
+     * 남으므로, 키가 없으면 워커와 같은 규칙({@code RunExportWorker.s3Key})으로 만든다. 없는 키 삭제는 해가 없다.
+     */
     public List<String> runExportObjectKeys(Long memberId) {
         return jdbc.queryForList(
-                "SELECT e.s3_key FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
-                        + " WHERE r.member_id = :memberId AND e.s3_key IS NOT NULL",
+                "SELECT COALESCE(e.s3_key, CONCAT('exports/', e.run_id, '/', e.export_id, '/run_', e.run_id, '.zip'))"
+                        + " FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
+                        + " WHERE r.member_id = :memberId",
                 member(memberId), String.class);
     }
 

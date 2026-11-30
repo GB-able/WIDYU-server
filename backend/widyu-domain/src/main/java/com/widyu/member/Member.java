@@ -162,6 +162,8 @@ public class Member extends BaseTimeEntity {
     public void reactivate() {
         this.status = Status.ACTIVE;
         this.withdrawnAt = null;
+        // 다시 탈퇴하면 그 뒤 쌓인 자료도 30일 뒤 지워야 한다(LLD-0187).
+        this.personalDataPurgedAt = null;
     }
 
     public long incrementMedicationAlarmRevision() {

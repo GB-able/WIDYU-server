@@ -45,12 +45,22 @@ public class WithdrawnMemberPurgeService {
             return;
         }
 
+        String runId = UUID.randomUUID().toString();
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
-        List<Counts> done = new ArrayList<>();
+        List<String> targets = new ArrayList<>();
+        for (WithdrawnMemberPurgeStep step : WithdrawnMemberPurgeStep.values()) {
+            targets.add(step.logTarget());
+        }
+        targets.add(MASK_TARGET);
+        transaction.executeWithoutResult(status -> repository.startLog(runId, targets, cutoff, startedAt));
+
+        int purged = 0;
         int failed = 0;
         for (Long memberId : memberIds) {
             try {
-                done.add(transaction.execute(status -> purgeMember(memberId, now)));
+                if (Boolean.TRUE.equals(transaction.execute(status -> purgeMember(memberId, cutoff, now, runId)))) {
+                    purged++;
+                }
             } catch (RuntimeException e) {
                 failed++;
                 // 예외 메시지에는 SQL 값이 섞일 수 있어 클래스 이름만 남긴다(LLD-0136 6절).
@@ -58,11 +68,18 @@ public class WithdrawnMemberPurgeService {
                         memberId, e.getClass().getSimpleName());
             }
         }
-        record(UUID.randomUUID().toString(), cutoff, done, failed, startedAt);
-        log.info("[WITHDRAWAL_PURGE] cutoff={} members={} failed={}", cutoff, done.size(), failed);
+        if (failed > 0) {
+            dataPurgeLogRepository.save(DataPurgeLog.deleted(
+                    runId, FAILURE_TARGET, cutoff, null, "FAILED_MEMBERS=" + failed, startedAt, LocalDateTime.now()));
+        }
+        log.info("[WITHDRAWAL_PURGE] cutoff={} members={} failed={}", cutoff, purged, failed);
     }
 
-    private Counts purgeMember(Long memberId, LocalDateTime now) {
+    /** 고른 뒤 되살렸거나 이미 지운 회원이면 아무것도 하지 않고 false. */
+    private boolean purgeMember(Long memberId, LocalDateTime cutoff, LocalDateTime now, String runId) {
+        if (!repository.lockIfDue(memberId, cutoff)) {
+            return false;
+        }
         // 행을 지우기 전에 파일 목록을 읽는다. 작업은 이 트랜잭션과 함께 커밋되고 커밋 뒤 지워진다.
         List<String> urls = new ArrayList<>(repository.albumFileUrls(memberId));
         urls.addAll(repository.medicationProofImageUrls(memberId));
@@ -70,33 +87,20 @@ public class WithdrawnMemberPurgeService {
         List<String> keys = new ArrayList<>(repository.sensorObjectKeys(memberId));
         keys.addAll(repository.runExportObjectKeys(memberId));
         s3ObjectDeletionTaskService.scheduleKeys(memberId, keys);
+        repository.unlinkOthersNotificationTokens(memberId);
 
-        WithdrawnMemberPurgeStep[] steps = WithdrawnMemberPurgeStep.values();
-        long[] rows = new long[steps.length];
-        for (WithdrawnMemberPurgeStep step : steps) {
-            rows[step.ordinal()] = repository.delete(step, memberId);
-        }
-        long masked = repository.maskComments(memberId);
-        repository.markPurged(memberId, now);
-        return new Counts(rows, masked);
-    }
-
-    private void record(String runId, LocalDateTime cutoff, List<Counts> done, int failed, LocalDateTime startedAt) {
         LocalDateTime finishedAt = LocalDateTime.now();
         for (WithdrawnMemberPurgeStep step : WithdrawnMemberPurgeStep.values()) {
-            long rows = done.stream().mapToLong(counts -> counts.rows()[step.ordinal()]).sum();
-            dataPurgeLogRepository.save(DataPurgeLog.deleted(
-                    runId, step.logTarget(), cutoff, rows, null, startedAt, finishedAt));
+            addLogRows(runId, step.logTarget(), repository.delete(step, memberId), finishedAt);
         }
-        long masked = done.stream().mapToLong(Counts::masked).sum();
-        dataPurgeLogRepository.save(DataPurgeLog.deleted(
-                runId, MASK_TARGET, cutoff, masked, null, startedAt, finishedAt));
-        if (failed > 0) {
-            dataPurgeLogRepository.save(DataPurgeLog.deleted(
-                    runId, FAILURE_TARGET, cutoff, null, "FAILED_MEMBERS=" + failed, startedAt, finishedAt));
-        }
+        addLogRows(runId, MASK_TARGET, repository.maskComments(memberId), finishedAt);
+        repository.markPurged(memberId, now);
+        return true;
     }
 
-    private record Counts(long[] rows, long masked) {
+    private void addLogRows(String runId, String target, long rows, LocalDateTime finishedAt) {
+        if (rows > 0) {
+            repository.addLogRows(runId, target, rows, finishedAt);
+        }
     }
 }

@@ -97,7 +97,7 @@ FK는 `run_device_assignment.run_id`, `run_marker.run_id` → `collection_run.id
 
 ### 4.4 `data_purge_log` 기록
 
-실행마다 단계마다 한 행, 지운 건수를 `target_rows`에, `dry_run=false`, `exempt_rows`는 비운다. 대상은 `withdrawn.<단계 이름 소문자>`(예: `withdrawn.album`). 댓글 가림은 `withdrawn.album_comment_mask`, 실패한 회원이 있으면 `withdrawn.member` 행에 `error_type = FAILED_MEMBERS=<수>`를 남긴다. `cutoff_at`은 「이 시각보다 앞서 탈퇴한 회원」이다. 대상 회원이 없으면 기록하지 않는다. 회원 ID는 남기지 않는다(LLD-0136 4.3).
+실행마다 단계마다 한 행, 지운 건수를 `target_rows`에(실행 시작 때 0으로 만들고 회원별 삭제 트랜잭션 안에서 더한다. 실행 도중 프로세스가 멈춰도 이미 지운 회원의 건수는 남는다), `dry_run=false`, `exempt_rows`는 비운다. 대상은 `withdrawn.<단계 이름 소문자>`(예: `withdrawn.album`). 댓글 가림은 `withdrawn.album_comment_mask`, 실패한 회원이 있으면 `withdrawn.member` 행에 `error_type = FAILED_MEMBERS=<수>`를 남긴다. `cutoff_at`은 「이 시각보다 앞서 탈퇴한 회원」이다. 대상 회원이 없으면 기록하지 않는다. 회원 ID는 남기지 않는다(LLD-0136 4.3).
 
 ## 5. 처리 흐름
 
@@ -105,14 +105,16 @@ FK는 `run_device_assignment.run_id`, `run_marker.run_id` → `collection_run.id
 
 1. `withdrawn_at < now - 30일`이고 `personal_data_purged_at IS NULL`인 회원을 ID 순으로 최대 100명 고른다. 관리자 정지(`INACTIVE`, 탈퇴 시각 없음)는 고르지 않는다. 그 회원의 회차 내보내기가 대기 중(`QUEUED`)이거나 만드는 중(`RUNNING`)이면 다음 날로 미룬다. 아직 S3 키가 없어 지금 지우면 워커가 나중에 올린 zip이 남기 때문이다. 고른 뒤 정리 전에 내보내기가 새로 시작되는 틈은 막지 않는다(탈퇴 30일 뒤 내보내기는 드물다).
 2. 회원마다 트랜잭션 하나로 5.2를 한다. 예외가 나면 그 회원만 롤백하고 WARN(회원 ID, 예외 클래스)을 남긴 뒤 다음 회원으로 간다. 다음 날 다시 고른다.
-3. 성공한 회원의 건수를 단계별로 더해 4.4대로 남기고 INFO 요약을 남긴다.
+3. 4.4 기록은 실행 시작 때 0건으로 만들고, 각 회원 트랜잭션이 지운 건수를 같은 트랜잭션에서 더한다. 끝나면 실패 회원 수와 INFO 요약을 남긴다.
 
 ### 5.2 회원 한 명
 
-1. 지우기 전에 파일 목록을 읽어 S3 삭제 작업을 저장한다. 앨범 사진, 영상, 썸네일 주소와 남은 복약 인증 사진 주소는 `schedule`, 센서 원문 키와 회차 내보내기 zip 키는 `scheduleKeys`. 작업은 이 트랜잭션과 함께 커밋되고 커밋 뒤 지워지며 실패하면 기존 재시도 스케줄러가 맡는다(LLD-0030). 롤백되면 작업도 사라진다.
-2. 4.1 순서로 단계마다 지운다.
-3. 다른 가족 앨범에 단 댓글은 내용만 「탈퇴한 회원의 댓글입니다.」로 바꾼다(5.3).
-4. `personal_data_purged_at`을 채운다.
+0. 회원 행을 쓰기 잠금하고 아직 대상(탈퇴 30일 지남, 정리 전)인지 다시 본다. 고른 뒤 관리자가 되살렸으면 아무것도 하지 않는다. 관리자 상태 변경도 같은 행을 쓰기 잠금한다(LLD-0186).
+1. 지우기 전에 파일 목록을 읽어 S3 삭제 작업을 저장한다. 앨범 사진, 영상, 썸네일 주소와 남은 복약 인증 사진 주소는 `schedule`, 센서 원문 키와 회차 내보내기 zip 키는 `scheduleKeys`. 워커가 zip을 올린 뒤 완료 저장에 실패하면 키 없는 `FAILED` 행이 남으므로, 키가 없는 내보내기는 워커 규칙(`exports/<run_id>/<export_id>/run_<run_id>.zip`)으로 키를 만들어 넣는다. 없는 키를 지워도 해가 없다. 작업은 이 트랜잭션과 함께 커밋되고 커밋 뒤 지워지며 실패하면 기존 재시도 스케줄러가 맡는다(LLD-0030). 롤백되면 작업도 사라진다.
+2. 탈퇴자의 기기 토큰을 가리키는 다른 회원의 알림센터 행은 토큰만 끊는다(`member_fcm_token_id = NULL`). 같은 기기에서 다른 보호자가 받은 알림이 토큰 주인이 바뀐 뒤에도 그 보호자 기록이라서다. 받는 사람이 비어 있는 옛 행은 토큰 주인 것으로 보고 지운다. 발송 대기(`fcm_outbox`)는 토큰 칸이 NOT NULL이라 토큰으로 지운다.
+3. 4.1 순서로 단계마다 지운다.
+4. 다른 가족 앨범에 단 댓글은 내용만 「탈퇴한 회원의 댓글입니다.」로 바꾼다(5.3).
+5. `personal_data_purged_at`을 채운다. 관리자가 이 회원을 되살리면 탈퇴 시각과 함께 이 칸도 비워, 다시 탈퇴했을 때 새 자료가 정리 대상이 된다.
 
 ### 5.3 다른 가족 앨범에 단 댓글
 
@@ -139,7 +141,8 @@ ADR-0043 대안 3은 전체 센서 정리(약 81만 행)에 큐를 기각했다.
 - [x] 지운 회원은 다음 실행에서 다시 고르지 않는다.
 - [x] 회차 내보내기를 만드는 중인 탈퇴 회원은 지우지 않고 다음 실행으로 미룬다.
 - [x] 실증 참가자도 심박, 참여 기록과 이력, 회차와 기기 배정, 마커, 내보내기가 지워지고 내보내기 zip의 S3 삭제 작업이 저장된다. 기기 시계 매핑은 남는다.
-- [x] 실제 MySQL 8(일회용 컨테이너, Flyway V1~V7로 만든 스키마, `ddl-auto=validate`)에서 `WithdrawnMemberPurgeServiceTest` 5건과 `SeniorWithdrawalLocationDeletionTest` 2건을 돌려 자료가 있는 상태의 FK 삭제 순서(앨범 답글, 원댓글, 실증 참여 이력, 회차, 배정, 마커, 내보내기)와 다른 가족 앨범 댓글 가림, 내보내기 중인 회원 미루기를 확인했다. `FlywayMigrationMySqlTest`도 통과했다(2026-11-23). 번호를 V11로 올린 뒤 빈 MySQL 8에 V1~V5, V8~V11을 적용하는 `FlywayMigrationMySqlTest`를 다시 돌렸다(2026-11-30).
+- [x] 고른 뒤 관리자가 되살린 회원은 지우지 않는다. 탈퇴자 기기 토큰으로 다른 보호자가 받은 알림은 토큰만 끊고 남는다. 키 없는 실패 내보내기도 워커 규칙 키로 zip 삭제를 예약한다. 되살린 회원은 자료 삭제 시각도 비워진다(2026-11-30 Codex 검수).
+- [x] 실제 MySQL 8(일회용 컨테이너, Flyway V1~V7로 만든 스키마, `ddl-auto=validate`)에서 `WithdrawnMemberPurgeServiceTest` 5건과 `SeniorWithdrawalLocationDeletionTest` 2건을 돌려 자료가 있는 상태의 FK 삭제 순서(앨범 답글, 원댓글, 실증 참여 이력, 회차, 배정, 마커, 내보내기)와 다른 가족 앨범 댓글 가림, 내보내기 중인 회원 미루기를 확인했다. `FlywayMigrationMySqlTest`도 통과했다(2026-11-23). 번호를 V11로 올린 뒤 빈 MySQL 8에 V1~V5, V8~V11을 적용하는 `FlywayMigrationMySqlTest`를 다시 돌렸고, 그 스키마에서 `WithdrawnMemberPurgeServiceTest` 8건과 `SeniorWithdrawalLocationDeletionTest` 2건이 통과했다(2026-11-30).
 
 ## 8. 영향 범위 / 마이그레이션
 
