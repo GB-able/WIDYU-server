@@ -88,6 +88,36 @@ public final class PhotoFixture {
         return b.array();
     }
 
+    /**
+     * IFD0(GPS 포인터, Exif IFD 포인터) 뒤에 Exif IFD 포인터 하나씩만 가진 IFD를 links개 이어 붙인 TIFF.
+     * 마지막 IFD는 포인터가 없다. GPS IFD는 맨 끝에 둔다.
+     */
+    public static byte[] tiffWithSubIfdChain(int links) {
+        int chainStart = 8 + 2 + 24 + 4;
+        int linkSize = 2 + 12 + 4;
+        int gpsIfd = chainStart + links * linkSize;
+        ByteBuffer b = ByteBuffer.allocate(gpsIfd + 2 + 12 + 4);
+        b.put("MM".getBytes(StandardCharsets.US_ASCII)).putShort((short) 42).putInt(8);
+        b.putShort((short) 2);
+        entry(b, 0x8769, 4, 1, chainStart);
+        entry(b, 0x8825, 4, 1, gpsIfd);
+        b.putInt(0);
+        for (int i = 0; i < links; i++) {
+            int next = chainStart + (i + 1) * linkSize;
+            b.putShort((short) 1);
+            if (i == links - 1) {
+                entry(b, 0xA401, 3, 1, 0);
+            } else {
+                entry(b, 0x8769, 4, 1, next);
+            }
+            b.putInt(0);
+        }
+        b.putShort((short) 1);
+        b.putShort((short) 0x0001).putShort((short) 2).putInt(2).put(new byte[] {'N', 0, 0, 0});
+        b.putInt(0);
+        return b.array();
+    }
+
     private static void entry(ByteBuffer b, int tag, int type, int count, int value) {
         b.putShort((short) tag).putShort((short) type).putInt(count).putInt(value);
     }

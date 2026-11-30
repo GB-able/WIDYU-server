@@ -441,6 +441,23 @@ class PhotoLocationStripperTest {
     }
 
     @Test
+    @DisplayName("하위 IFD가 상한보다 깊게 이어진 조작 파일은 재귀를 끊고 원본을 그대로 돌려주며, 정상 깊이는 지운다")
+    void 하위_IFD_사슬이_너무_깊으면_원본을_그대로_돌려준다() {
+        // given
+        byte[] deep = PhotoFixture.jpeg(PhotoFixture.tiffWithSubIfdChain(3000), null);
+        byte[] shallow = PhotoFixture.jpeg(PhotoFixture.tiffWithSubIfdChain(2), null);
+
+        // when
+        Result deepResult = PhotoLocationStripper.strip(deep, "key");
+        Result shallowResult = PhotoLocationStripper.strip(shallow, "key");
+
+        // then
+        assertThat(deepResult.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(deepResult.bytes()).isSameAs(deep);
+        assertThat(shallowResult.stripped()).isTrue();
+    }
+
+    @Test
     @DisplayName("GPS가 없는 사진은 원본 배열을 그대로 돌려준다")
     void GPS가_없으면_원본을_그대로_돌려준다() {
         // given

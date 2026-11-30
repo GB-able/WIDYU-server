@@ -39,6 +39,7 @@ public final class PhotoLocationStripper {
 
     private static final int GPS_IFD_POINTER_TAG = 0x8825;
     private static final int EXIF_IFD_POINTER_TAG = 0x8769;
+    private static final int MAX_SUB_IFD_DEPTH = 4;
     private static final int INTEROP_IFD_POINTER_TAG = 0xA005;
     private static final int THUMBNAIL_OFFSET_TAG = 0x0201;
     private static final int THUMBNAIL_LENGTH_TAG = 0x0202;
@@ -599,15 +600,19 @@ public final class PhotoLocationStripper {
         List<long[]> ranges = new ArrayList<>();
         ranges.add(new long[] {0, 8});
         Set<Long> visited = new HashSet<>();
-        keepIfd(tiff, ifd0, gpsIndex, ranges, visited);
+        keepIfd(tiff, ifd0, gpsIndex, ranges, visited, 0);
         long nextIfd = tiff.u32(ifd0 + 2 + 12L * tiff.u16(ifd0));
         if (nextIfd != 0) {
-            keepIfd(tiff, nextIfd, -1, ranges, visited);
+            keepIfd(tiff, nextIfd, -1, ranges, visited, 0);
         }
         return ranges;
     }
 
-    private static void keepIfd(Tiff tiff, long ifd, int skipIndex, List<long[]> ranges, Set<Long> visited) {
+    private static void keepIfd(Tiff tiff, long ifd, int skipIndex, List<long[]> ranges, Set<Long> visited,
+                                int depth) {
+        // 정상 파일은 IFD0 → Exif IFD → Interop IFD로 두 단계다. 더 깊으면 조작된 사슬로 보고 재귀를 끊는다.
+        // StackOverflowError는 Exception이 아니라 앨범 마무리의 정리(catch)까지 건너뛰기 때문이다
+        require(depth <= MAX_SUB_IFD_DEPTH);
         // 같은 IFD를 두 번 보지 않아 순환, 중복 참조가 반복과 할당을 늘리지 못하게 한다
         if (!visited.add(ifd) || !tiff.contains(ifd, 2)) {
             return;
@@ -632,7 +637,7 @@ public final class PhotoLocationStripper {
                 ranges.add(new long[] {value, value + size});
             }
             if (tag == EXIF_IFD_POINTER_TAG || tag == INTEROP_IFD_POINTER_TAG) {
-                keepIfd(tiff, value, -1, ranges, visited);
+                keepIfd(tiff, value, -1, ranges, visited, depth + 1);
             } else if (tag == THUMBNAIL_OFFSET_TAG) {
                 thumbnailOffset = value;
             } else if (tag == THUMBNAIL_LENGTH_TAG) {
