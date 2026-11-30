@@ -68,7 +68,7 @@ public class ParentLocationService {
         }
 
         Long guardianId = memberUtil.getCurrentMember().getId();
-        familyAccessService.verifyFamilyAccess(guardianId, request.memberId());
+        familyAccessService.verifyLeaderAccess(guardianId, request.memberId());
 
         Member seniorMember = memberRepository.findById(request.memberId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "존재하지 않는 회원입니다."));
@@ -83,7 +83,7 @@ public class ParentLocationService {
     @Transactional
     public void delete(Long memberId, Long parentLocationId) {
         Long guardianId = memberUtil.getCurrentMember().getId();
-        familyAccessService.verifyFamilyAccess(guardianId, memberId);
+        familyAccessService.verifyLeaderAccess(guardianId, memberId);
 
         Member seniorMember = memberRepository.findById(memberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "존재하지 않는 회원입니다."));
@@ -105,7 +105,7 @@ public class ParentLocationService {
         }
 
         Long guardianId = memberUtil.getCurrentMember().getId();
-        familyAccessService.verifyFamilyAccess(guardianId, request.memberId());
+        familyAccessService.verifyLeaderAccess(guardianId, request.memberId());
 
         Member seniorMember = memberRepository.findById(request.memberId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "존재하지 않는 회원입니다."));

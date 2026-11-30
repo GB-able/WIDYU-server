@@ -31,6 +31,7 @@ public class GuardianMyPageCommandService {
     }
 
     public void addSenior(SeniorSignUpRequest request) {
+        verifyGuardianLeader();
         guardianMyPageService.addSenior(request);
     }
 

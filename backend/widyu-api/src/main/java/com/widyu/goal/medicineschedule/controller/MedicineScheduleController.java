@@ -167,12 +167,12 @@ public class MedicineScheduleController implements MedicineScheduleDocs {
     private void verifyScheduleWriteAccess(Long targetMemberId) {
         Member currentMember = memberUtil.getCurrentMember();
         if (currentMember.getType() != MemberType.GUARDIAN) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "복약 일정은 보호자 방장만 변경할 수 있습니다.");
+            throw new BusinessException(ErrorCode.FORBIDDEN, "복약 일정은 보호자만 변경할 수 있습니다.");
         }
         if (targetMemberId == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "대상 시니어 ID가 필요합니다.");
         }
-        familyAccessService.verifyLeaderAccess(currentMember.getId(), targetMemberId);
+        familyAccessService.verifyFamilyAccess(currentMember.getId(), targetMemberId);
     }
 
     @Override
