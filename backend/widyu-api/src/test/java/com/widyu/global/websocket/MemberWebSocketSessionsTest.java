@@ -56,8 +56,8 @@ class MemberWebSocketSessionsTest {
     void 탈퇴_뒤에_늦게_등록된_연결도_닫는다() throws Exception {
         // given
         MemberWebSocketSessions sessions = new MemberWebSocketSessions();
-        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
         WebSocketSession late = session(7L);
+        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
 
         // when
         sessions.register(late);
@@ -66,10 +66,29 @@ class MemberWebSocketSessionsTest {
         verify(late).close(any(CloseStatus.class));
     }
 
+    @Test
+    @DisplayName("탈퇴 연결을 닫은 뒤에 핸드셰이크를 통과한 연결은 등록한다")
+    void 되살린_회원의_새_연결은_등록한다() throws Exception {
+        // given: 관리자가 되살린 보호자는 활성 확인을 새로 통과해 다시 연결한다
+        MemberWebSocketSessions sessions = new MemberWebSocketSessions();
+        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
+        WebSocketSession reconnected = session(7L);
+        sessions.register(reconnected);
+
+        // when
+        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(8L));
+
+        // then: 닫히지 않았고, 연결 목록에 올라 다음 탈퇴 때 닫힌다
+        verify(reconnected, never()).close(any(CloseStatus.class));
+        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
+        verify(reconnected).close(any(CloseStatus.class));
+    }
+
     private static WebSocketSession session(Long memberId) {
         WebSocketSession session = mock(WebSocketSession.class);
         Map<String, Object> attributes = new HashMap<>();
         attributes.put("memberId", memberId);
+        attributes.put(MemberWebSocketSessions.HANDSHAKE_AT_NANOS, System.nanoTime());
         given(session.getAttributes()).willReturn(attributes);
         return session;
     }

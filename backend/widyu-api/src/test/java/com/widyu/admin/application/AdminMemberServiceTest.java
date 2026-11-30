@@ -20,6 +20,7 @@ import com.widyu.member.repository.FamilyMembershipRepository;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.member.repository.SeniorProfileRepository;
 import com.widyu.pay.repository.PaymentRepository;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,13 +64,45 @@ class AdminMemberServiceTest {
     void 허용되지_않는_회원_상태_변경_시_예외가_발생한다() {
         // given
         Member member = Member.createMember(MemberType.GUARDIAN, "보호자", "01011112222");
-        given(memberRepository.findById(1L)).willReturn(Optional.of(member));
+        given(memberRepository.findByIdForUpdate(1L)).willReturn(Optional.of(member));
 
         // when & then
         assertThatThrownBy(() -> adminMemberService.changeStatus(1L, Status.DELETED))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN)
                 .hasMessageContaining("ACTIVE 또는 INACTIVE만 허용됩니다.");
+    }
+
+    @Test
+    @DisplayName("탈퇴한 어르신을 활성으로 바꾸면 FORBIDDEN 예외가 발생하고 탈퇴 상태가 남는다")
+    void 탈퇴한_어르신을_되살리면_예외가_발생한다() {
+        // given
+        Member senior = Member.createMember(MemberType.SENIOR, "어르신", "01033334444");
+        senior.markWithdrawn(LocalDateTime.now());
+        given(memberRepository.findByIdForUpdate(1L)).willReturn(Optional.of(senior));
+
+        // when & then
+        assertThatThrownBy(() -> adminMemberService.changeStatus(1L, Status.ACTIVE))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+        assertThat(senior.getStatus()).isEqualTo(Status.INACTIVE);
+        assertThat(senior.getWithdrawnAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("탈퇴한 보호자를 활성으로 바꾸면 탈퇴 시각을 비우고 되살린다")
+    void 탈퇴한_보호자는_되살린다() {
+        // given
+        Member guardian = Member.createMember(MemberType.GUARDIAN, "보호자", "01011112222");
+        guardian.markWithdrawn(LocalDateTime.now());
+        given(memberRepository.findByIdForUpdate(1L)).willReturn(Optional.of(guardian));
+
+        // when
+        Status status = adminMemberService.changeStatus(1L, Status.ACTIVE);
+
+        // then
+        assertThat(status).isEqualTo(Status.ACTIVE);
+        assertThat(guardian.getWithdrawnAt()).isNull();
     }
 
     @Test

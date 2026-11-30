@@ -80,8 +80,13 @@ public class AdminMemberService {
 
     @Transactional
     public Status changeStatus(Long memberId, Status newStatus) {
-        Member member = memberRepository.findById(memberId)
+        // 어르신 탈퇴와 같은 회원 행 잠금으로 줄 세워, 탈퇴 직전에 읽은 상태로 탈퇴를 덮어쓰지 않는다(LLD-0186).
+        Member member = memberRepository.findByIdForUpdate(memberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
+        // 탈퇴한 어르신은 가족 연결과 위치 기록이 지워져 되살릴 수 없다(기획 결정: 복구 없음, LLD-0186).
+        if (newStatus == Status.ACTIVE && member.getType() == MemberType.SENIOR && member.getWithdrawnAt() != null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "탈퇴한 어르신은 되살릴 수 없습니다.");
+        }
         Status before = member.getStatus();
         if (newStatus == Status.ACTIVE) {
             member.reactivate();

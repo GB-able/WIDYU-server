@@ -25,10 +25,16 @@ import org.springframework.web.socket.WebSocketSession;
 public class MemberWebSocketSessions {
 
     // 등록, 해제, 탈퇴 처리를 한 잠금으로 줄 세운다. 탈퇴는 드물고 등록은 연결마다 한 번이라 경합이 작다.
+    /** 핸드셰이크가 활성 회원 확인 직전에 남기는 {@link System#nanoTime()} 값. */
+    public static final String HANDSHAKE_AT_NANOS = "handshakeAtNanos";
+
     private final Map<Long, Set<WebSocketSession>> sessions = new HashMap<>();
-    /** 연결을 닫은 탈퇴 회원. 탈퇴 커밋 전에 핸드셰이크를 통과한 연결이 그 뒤에 등록되면 바로 닫는다. */
+    /**
+     * 연결을 닫은 탈퇴 회원과 닫은 시각(nanoTime). 그보다 먼저 활성 확인을 통과한 연결이 늦게 등록되면 바로 닫는다.
+     * 그 뒤의 핸드셰이크는 활성 확인을 새로 거쳤으므로 등록한다(관리자가 되살린 보호자는 다시 연결할 수 있다).
+     */
     // ponytail: 탈퇴 회원 ID가 재시작 전까지 쌓인다. 탈퇴는 드물어 메모리가 작다
-    private final Set<Long> withdrawn = new HashSet<>();
+    private final Map<Long, Long> withdrawnAt = new HashMap<>();
 
     public void register(WebSocketSession session) {
         Long memberId = memberId(session);
@@ -36,7 +42,8 @@ public class MemberWebSocketSessions {
             return;
         }
         synchronized (this) {
-            if (!withdrawn.contains(memberId)) {
+            Long closedAt = withdrawnAt.get(memberId);
+            if (closedAt == null || handshakeAt(session) > closedAt) {
                 sessions.computeIfAbsent(memberId, id -> new HashSet<>()).add(session);
                 return;
             }
@@ -64,7 +71,7 @@ public class MemberWebSocketSessions {
         Long memberId = event.memberId();
         Set<WebSocketSession> open;
         synchronized (this) {
-            withdrawn.add(memberId);
+            withdrawnAt.put(memberId, System.nanoTime());
             open = sessions.remove(memberId);
         }
         if (open == null) {
@@ -84,6 +91,14 @@ public class MemberWebSocketSessions {
             log.warn("탈퇴 회원 WebSocket 연결 닫기 실패: memberId={}, errorType={}",
                     memberId, e.getClass().getSimpleName());
         }
+    }
+
+    /** 시각이 없으면 가장 이른 값으로 보아 탈퇴 뒤 등록을 닫는 쪽으로 둔다. */
+    private static long handshakeAt(WebSocketSession session) {
+        if (session.getAttributes().get(HANDSHAKE_AT_NANOS) instanceof Long nanos) {
+            return nanos;
+        }
+        return Long.MIN_VALUE;
     }
 
     private static Long memberId(WebSocketSession session) {
