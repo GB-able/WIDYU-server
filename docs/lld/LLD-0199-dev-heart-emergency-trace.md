@@ -115,7 +115,7 @@ POST /api/v1/dev/incidents/heart-emergency
 
 - [x] E1. 개발용 위급 호출 직후 `getRecentEmergency`가 `detected=true`다 (`DevIncidentHeartTraceTest`)
 - [x] E2. 호출 직후 `getHeartGraph`가 `firstEmergency` 140bpm, 이벤트 3개, 위급 이력 1건을 준다 (`DevIncidentHeartTraceTest`)
-- [x] E3. 같은 초에 실제 샘플이 있어도 예외 없이 실제 샘플을 그대로 두고, 시험 샘플의 밀리초 시각에는 실제 샘플 키가 남아 있지 않다 (`DevIncidentHeartTraceTest`)
+- [x] E3. 같은 초에 실제 샘플이 있어도 예외 없이 실제 샘플을 그대로 두고, 시험 샘플 시각은 밀리초 경계에서 1마이크로초 떨어져 있다 (`DevIncidentHeartTraceTest`)
 - [x] E4. 최신값을 `EMERGENCY` 140bpm, 호출 시각 이후 시각으로 쓰고, 보호자 알림 단계(`notifyEmergency`)는 부르지 않는다 (`DevIncidentHeartTraceTest`)
 - [x] E5. 기존 개발용 API 테스트(잠금 순서, 보호자 가족 확인, 예외)가 그대로 통과한다 (`DevIncidentServiceTest`)
 - [x] `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다(api 2365개, 건너뜀 67개, domain 74개, 실패 0).
@@ -126,6 +126,7 @@ POST /api/v1/dev/incidents/heart-emergency
 - 데이터: local, dev DB에 시험 심박 행이 쌓인다. 관리자 대시보드의 위급 건수(`AdminDashboardService`, `AdminMemberService`)와 시니어 위급 이력에 그대로 잡힌다.
 - **한계: 개발 데이터 표식이 없다.** 기존 칸 중 `accuracy`는 워치 정확도 값, `batch_id`는 S3 원문 배치(26자 ULID)를 가리켜 표식으로 쓰면 의미가 어긋난다. `heart_rate_emergency.location`은 앱에 주소로 보일 수 있다. 새 칸은 만들지 않았다. 개발 데이터를 골라내야 하면 같은 시니어의 사건 `opened_at_ms`와 140bpm 3연속 샘플로 추정할 수밖에 없다.
 - 같은 이유로 실제 측정이 진행 중인 시니어에게 호출하면 그 시니어의 그래프에 시험값이 섞인다. 실제 샘플 저장은 막지 않는다(4절).
+- **남는 위험: 단건 경로의 마이크로초 일치.** 단건 경로(웹소켓 `/app/heart-rate/send-single`)는 앱이 보낸 `measuredAt`을 그대로 쓰므로, 앱이 마이크로초까지 시험 시각과 똑같은 값을 보내면 그 실제 샘플은 재전송으로 보고 건너뛰어진다. 3초 구간의 특정 마이크로초 세 값과 같아야 하고, 단건 경로는 배치 v2로 옮겨 가는 중이며(트래픽 0 확인 대상, LLD-0126), local, dev 프로필에서만 생긴다. 개발용 API 대상을 실제 측정이 없는 시니어로 제한하는 방법은 실제 보호자 앱과 가족으로 시험하려는 이 API의 목적과 맞지 않아 택하지 않았다.
 - 기기 시계가 앞서 미래 시각으로 들어온 실제 측정이 최신값에 있으면 최신값은 바뀌지 않는다. 최신값의 기존 규칙(늦은 측정 우선)을 그대로 따른다.
 
 ## 9. 미결정 사항 (Open Questions)

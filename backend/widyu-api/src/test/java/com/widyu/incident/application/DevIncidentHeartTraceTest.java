@@ -107,9 +107,8 @@ class DevIncidentHeartTraceTest {
         List<HeartRateEvent> testSamples = events.stream()
                 .filter(event -> event.getStatus() == HeartRateStatus.EMERGENCY).toList();
         assertThat(testSamples).hasSize(3);
-        // 배치 샘플 시각은 밀리초 정밀도다. 같은 밀리초에 뒤늦게 온 실제 샘플이 재전송으로 오인되지 않는다.
-        assertThat(testSamples).noneMatch(sample -> heartRateEventRepository.existsByMemberIdAndMeasuredAt(
-                senior.getId(), sample.getMeasuredAt().truncatedTo(ChronoUnit.MILLIS)));
+        // 배치 샘플 시각은 밀리초 정밀도다. 시험 샘플은 밀리초 경계에서 1마이크로초 떨어져 있어 실제 샘플 시각과 같아질 수 없다.
+        assertThat(testSamples).allMatch(sample -> sample.getMeasuredAt().getNano() % 1_000_000 == 1_000);
         assertThat(heartRateService.getRecentEmergency(senior.getId()).detected()).isTrue();
     }
 
