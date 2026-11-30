@@ -68,12 +68,16 @@ public final class NotificationContracts {
                     "CRITICAL이고 DATA_ONLY가 아닌 outbox 발송일 때"),
             "sentAt", new EnvelopeRule(Presence.REQUIRED, Stage.TRANSPORT, null));
 
-    /** 이슈로 고칠 때까지 strict 모드에서도 예외를 내지 않는 알려진 위반. 키는 "타입:규칙", 값은 이슈 번호. */
+    /**
+     * 이슈로 고칠 때까지 strict 모드에서도 예외를 내지 않는 알려진 위반. 값은 이슈 번호.
+     * 키는 "경로:타입:규칙"이고, 경로 untyped는 DTO 타입 없이 data에만 타입을 실은 푸시다.
+     * 같은 타입의 정상 경로에서 같은 위반이 나면 면제하지 않는다.
+     */
     public static final Map<String, String> KNOWN_VIOLATIONS = Map.of(
-            "SAFETY_SELF_CHECK:missing:entityId", "#1198",
-            "SAFETY_SELF_CHECK:missing:eventId", "#1198",
-            "SAFETY_SELF_CHECK:missing:deepLink", "#1198",
-            "SAFETY_SELF_CHECK:unexpected:notificationId", "#1198");
+            "untyped:SAFETY_SELF_CHECK:missing:entityId", "#1198",
+            "untyped:SAFETY_SELF_CHECK:missing:eventId", "#1198",
+            "untyped:SAFETY_SELF_CHECK:missing:deepLink", "#1198",
+            "untyped:SAFETY_SELF_CHECK:unexpected:notificationId", "#1198");
 
     private static final Map<NotificationType, NotificationContract> CONTRACTS = new EnumMap<>(NotificationType.class);
 
@@ -197,7 +201,8 @@ public final class NotificationContracts {
     }
 
     /**
-     * 런타임에 판단할 수 있는 계약 위반 규칙(missing:키, blank:deepLink, unexpected:notificationId, recipient:앱).
+     * 런타임에 판단할 수 있는 계약 위반 규칙(missing:키, format:키, blank:deepLink, unexpected:notificationId, recipient:앱).
+     * format은 ID 키의 형식만 본다(숫자, inc- 접두). 어느 엔티티의 ID인지는 DB를 보지 않고는 모르므로 생성 경로 테스트가 본다.
      * recipient가 null이면(전송 단계) 앱 전용 키와 받는 앱 판단을 하지 않는다.
      * 조건부 키, ID 의미, 딥링크 최종 값은 경로를 알아야 해서 생성 경로 테스트가 본다(LLD-0198 5.3).
      */
@@ -227,11 +232,27 @@ public final class NotificationContracts {
         for (Map.Entry<String, KeyRule> key : contract.keys().entrySet()) {
             KeyRule rule = key.getValue();
             boolean appliesHere = rule.only() == null || rule.only() == recipient;
-            if (rule.presence() == Presence.REQUIRED && appliesHere && isBlank(data.get(key.getKey()))) {
-                rules.add("missing:" + key.getKey());
+            String value = data.get(key.getKey());
+            if (isBlank(value)) {
+                if (rule.presence() == Presence.REQUIRED && appliesHere) {
+                    rules.add("missing:" + key.getKey());
+                }
+            } else if (!formatOk(rule.idKind(), value)) {
+                rules.add("format:" + key.getKey());
             }
         }
         return rules;
+    }
+
+    // ponytail: 판정 ID는 dec-, degraded: 두 형식이라 형식을 보지 않는다. 형식이 하나로 정해지면 더한다.
+    private static boolean formatOk(IdKind idKind, String value) {
+        if (idKind == IdKind.NONE || idKind == IdKind.DECISION_ID) {
+            return true;
+        }
+        if (idKind == IdKind.INCIDENT_REF) {
+            return value.startsWith("inc-");
+        }
+        return value.chars().allMatch(Character::isDigit);
     }
 
     private static boolean needsDeepLink(NotificationType type, Recipient recipient) {

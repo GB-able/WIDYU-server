@@ -237,7 +237,7 @@ class IncidentServiceTest {
         // 고치면 이 검사가 실패하므로 위반이 없다는 기대값으로 바꾸고 KNOWN_VIOLATIONS에서 지운다.
         assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.SENIOR))
                 .containsExactlyInAnyOrder("missing:eventId", "missing:deepLink", "missing:entityId")
-                .allMatch(rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey("SAFETY_SELF_CHECK:" + rule));
+                .allMatch(rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey("untyped:SAFETY_SELF_CHECK:" + rule));
     }
 
     @Test

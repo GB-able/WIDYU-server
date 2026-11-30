@@ -674,7 +674,7 @@ class FcmOutboxIntegrationTest {
 
         // when
         service.enqueue(member, FcmSendDto.builder().title("자가 확인").content("본문")
-                .notificationType(NotificationType.SAFETY_SELF_CHECK).entityId("31").build());
+                .notificationType(NotificationType.SAFETY_SELF_CHECK).entityId("inc-31").build());
         service.enqueue(member, FcmSendDto.builder().title("포인트").content("본문")
                 .notificationType(NotificationType.POINT_EARNED).entityId("31").build());
         service.enqueue(member, FcmSendDto.builder().notificationType(NotificationType.MEDICATION_SCHEDULE_SYNC)

@@ -68,6 +68,19 @@ class NotificationContractValidatorTest {
     }
 
     @Test
+    @DisplayName("타입이 있는 본인확인 푸시에서 사건 ID가 빠지면 낙상 경로의 알려진 위반으로 면제하지 않는다")
+    void 타입이_있는_경로의_같은_위반은_면제하지_않는다() {
+        // given
+        NotificationContractValidator validator = new NotificationContractValidator(true, new SimpleMeterRegistry());
+
+        // when / then
+        assertThatThrownBy(() -> validator.checkEnqueue(NotificationType.SAFETY_SELF_CHECK, MemberType.SENIOR,
+                Map.of("notificationType", "SAFETY_SELF_CHECK", "eventId", "inc-1", "deepLink", "")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("missing:entityId");
+    }
+
+    @Test
     @DisplayName("등록 타입이 없는 레거시 푸시를 검사하면 위반 없이 통과한다")
     void 레거시_푸시는_검사하지_않는다() {
         // given

@@ -179,7 +179,35 @@ class NotificationContractViolationsTest {
         assertThat(resolved).isEqualTo(NotificationType.SAFETY_SELF_CHECK);
         assertThat(none).isNull();
         assertThat(rules).containsExactlyInAnyOrder("missing:eventId", "missing:deepLink", "missing:entityId");
-        assertThat(rules).allMatch(rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey(resolved + ":" + rule));
+        assertThat(rules).allMatch(
+                rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey("untyped:" + resolved + ":" + rule));
+    }
+
+    @Test
+    @DisplayName("ID 키의 형식이 종류와 다르면 형식 위반을 반환한다")
+    void ID_키의_형식이_다르면_형식_위반을_반환한다() {
+        // given
+        Map<String, String> zone = payload(NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN);
+        zone.put("seniorId", "abc");
+        Map<String, String> heart = payload(NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN);
+        heart.put("entityId", "42");
+
+        // when
+        List<String> zoneRules = NotificationContracts.violations(
+                NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN, Stage.ENQUEUE, zone);
+        List<String> heartRules = NotificationContracts.violations(
+                NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN, Stage.ENQUEUE, heart);
+
+        // then: 조건부 키도 값이 있으면 형식을 본다
+        assertThat(zoneRules).containsExactly("format:seniorId");
+        assertThat(heartRules).containsExactly("format:entityId");
+    }
+
+    private static String sample(NotificationContracts.IdKind idKind) {
+        if (idKind == NotificationContracts.IdKind.INCIDENT_REF) {
+            return "inc-1";
+        }
+        return "1";
     }
 
     /** 계약이 요구하는 최소 접수 payload. 딥링크는 받는 앱의 첫 후보, 목적지가 없으면 빈 문자열이다. */
@@ -191,7 +219,7 @@ class NotificationContractViolationsTest {
         for (Map.Entry<String, KeyRule> key : NotificationContracts.of(type).keys().entrySet()) {
             KeyRule rule = key.getValue();
             if (rule.presence() == Presence.REQUIRED && (rule.only() == null || rule.only() == recipient)) {
-                data.put(key.getKey(), "1");
+                data.put(key.getKey(), sample(rule.idKind()));
             }
         }
         return data;

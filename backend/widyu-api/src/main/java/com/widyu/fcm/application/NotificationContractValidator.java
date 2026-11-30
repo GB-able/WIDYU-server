@@ -56,8 +56,12 @@ public class NotificationContractValidator {
             if (type == null) {
                 return;
             }
+            String path = "typed:";
+            if (dtoType == null) {
+                path = "untyped:";
+            }
             for (String rule : NotificationContracts.violations(type, recipient, stage, data)) {
-                String issue = NotificationContracts.KNOWN_VIOLATIONS.get(type + ":" + rule);
+                String issue = NotificationContracts.KNOWN_VIOLATIONS.get(path + type + ":" + rule);
                 meterRegistry.counter(METRIC, "type", type.name(), "rule", rule,
                         "stage", stage.name().toLowerCase()).increment();
                 // payload 값에는 이름, 회원 ID, 사건 정보가 있어 남기지 않는다.
