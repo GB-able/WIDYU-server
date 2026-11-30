@@ -30,9 +30,11 @@ CI가 변경된 줄을 `scripts/harness/validate-java-rules.sh`로 검사합니�
 3. Controller는 Repository를 직접 쓰지 않고 Service를 거칩니다.
 4. `@Async` 메서드에는 `@Transactional`을 붙입니다. 새 스레드는 호출자 트랜잭션을 받지 못합니다.
 
-## Codex 검수
+## push 게이트
 
-자동 검수 훅과 push·PR 게이트는 없습니다(LLD-0193). 인증, 결제, 가족 접근처럼 실패 비용이 큰 변경은 커밋 뒤 `bash scripts/harness/codex-review.sh --base "$(git merge-base upstream/develop HEAD)"`로 직접 검수를 받습니다.
+`git push`, `gh pr create` 전에 `pre-bash-guard.sh`가 HEAD의 Codex 검수 기록을 확인합니다(LLD-0093). main 소스 Java를 바꾼 브랜치는 커밋 뒤 `bash scripts/harness/codex-review.sh --base "$(git merge-base upstream/develop HEAD)"`를 실행합니다. 수 분 걸리니 백그라운드로 돌립니다. 기록이 없거나 BLOCKER면 막히고, Codex 실행 실패는 경고 뒤 통과합니다. 커밋을 더하면 HEAD가 바뀌어 다시 검수해야 합니다.
+
+BLOCKER는 지적이 맞는지 코드로 확인한 뒤 고칩니다. 틀린 지적이면 고치지 말고, 근거를 남기고 `WIDYU_CODEX_ACCEPT="<사유>" git push ...`로 수용합니다. 사유는 감사 로그에 남습니다.
 
 # Compact instructions
 
