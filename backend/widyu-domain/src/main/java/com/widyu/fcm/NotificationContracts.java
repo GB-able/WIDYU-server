@@ -72,18 +72,19 @@ public final class NotificationContracts {
         Set<Recipient> both = Set.of(SENIOR, GUARDIAN);
         Set<Recipient> senior = Set.of(SENIOR);
         Set<Recipient> guardian = Set.of(GUARDIAN);
-        String seniorActorOnly = "보호자가 받고 행위자가 시니어일 때만(행위자 Member.id)";
+        String seniorActorOnly = "행위자가 시니어일 때만(행위자 Member.id)";
 
         put(NotificationType.ALBUM_UPLOAD_COMPLETE, both, req("entityId", ALBUM_ID));
         put(NotificationType.ALBUM_CREATED, both, req("entityId", ALBUM_ID),
-                cond("seniorId", MEMBER_ID, seniorActorOnly));
+                condFor(GUARDIAN, "seniorId", MEMBER_ID, seniorActorOnly));
         put(NotificationType.ALBUM_COMMENTED, both, req("entityId", ALBUM_ID), req("commentId", COMMENT_ID),
-                cond("seniorId", MEMBER_ID, seniorActorOnly));
+                condFor(GUARDIAN, "seniorId", MEMBER_ID, seniorActorOnly));
         put(NotificationType.ALBUM_REPLIED, both, req("entityId", ALBUM_ID), req("commentId", COMMENT_ID),
-                cond("seniorId", MEMBER_ID, seniorActorOnly));
+                condFor(GUARDIAN, "seniorId", MEMBER_ID, seniorActorOnly));
         put(NotificationType.ALBUM_LIKED, both, req("entityId", ALBUM_ID));
         put(NotificationType.ALBUM_UNLOCKED, guardian, req("entityId", ALBUM_ID), req("seniorId", MEMBER_ID),
-                req("seniorDisplayName", NONE), req("remainingLockedCount", NONE));
+                cond("seniorDisplayName", NONE, "시니어 이름이 있을 때만. 없으면 대체 문구로 보내고 키를 뺀다(LLD-0066 6절)"),
+                req("remainingLockedCount", NONE));
         put(NotificationType.ALBUM_ALL_VIEWED, guardian, req("seniorId", MEMBER_ID));
         put(NotificationType.ALBUM_OPENED_BY_SENIOR, senior, req("entityId", ALBUM_ID));
         // 위듀케어는 /post?postId= 를 /post/<id> 로 바꿔 연다.
@@ -231,6 +232,10 @@ public final class NotificationContracts {
 
     private static Map.Entry<String, KeyRule> reqFor(Recipient only, String key, IdKind idKind) {
         return Map.entry(key, new KeyRule(Presence.REQUIRED, idKind, null, only));
+    }
+
+    private static Map.Entry<String, KeyRule> condFor(Recipient only, String key, IdKind idKind, String condition) {
+        return Map.entry(key, new KeyRule(Presence.CONDITIONAL, idKind, condition, only));
     }
 
     private static Map.Entry<String, KeyRule> cond(String key, IdKind idKind, String condition) {
