@@ -3,6 +3,7 @@ package com.widyu.global.infrastructure.s3;
 import com.widyu.global.properties.S3Properties;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.global.util.PhotoLocationStripper;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -41,16 +42,27 @@ public class S3ServiceImpl implements S3Service {
                     .contentType(contentType)
                     .build();
 
-            s3Client.putObject(putObjectRequest, RequestBody.fromInputStream(file.getInputStream(), file.getSize()));
-            
+            s3Client.putObject(putObjectRequest, requestBody(file, filePath, contentType));
+
             String fileUrl = s3Properties.s3().baseUrl() + "/" + filePath;
             log.info("S3 파일 업로드 성공: {}", filePath);
             return fileUrl;
-            
+
         } catch (IOException e) {
             log.error("S3 파일 업로드 실패: filePath={}, error={}", filePath, e.getMessage());
             throw new BusinessException(ErrorCode.FILE_UPLOAD_FAILED);
         }
+    }
+
+    /**
+     * 사진은 촬영 위치를 지운 바이트로 올린다(LLD-0196). 사진 업로드 경로(프로필, 복약 인증, 앨범 multipart)가 모두 여기를 지난다.
+     * 사진은 호출 전에 10MB 상한을 검사하므로 메모리로 읽는다.
+     */
+    private RequestBody requestBody(MultipartFile file, String filePath, String contentType) throws IOException {
+        if (contentType != null && contentType.startsWith("image/")) {
+            return RequestBody.fromBytes(PhotoLocationStripper.strip(file.getBytes(), filePath).bytes());
+        }
+        return RequestBody.fromInputStream(file.getInputStream(), file.getSize());
     }
 
     @Override

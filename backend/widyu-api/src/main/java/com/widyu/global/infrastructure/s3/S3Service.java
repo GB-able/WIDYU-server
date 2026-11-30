@@ -3,6 +3,10 @@ package com.widyu.global.infrastructure.s3;
 import org.springframework.web.multipart.MultipartFile;
 
 public interface S3Service {
+    /**
+     * Content-Type이 image/로 시작하면 지원 형식(JPEG, HEIC/HEIF, PNG, WebP)에서 촬영 위치(EXIF GPS, XMP GPS) 제거를 시도한다(LLD-0196).
+     * 지원하지 않는 형식이거나 구조를 해석하지 못하면 업로드를 막지 않고 원본을 저장하므로 GPS가 남을 수 있다.
+     */
     String uploadFile(MultipartFile file, String filePath);
     /** 클라이언트 Content-Type 대신 서버가 검증한 형식으로 저장한다(LLD-0150). */
     String uploadFile(MultipartFile file, String filePath, String contentType);

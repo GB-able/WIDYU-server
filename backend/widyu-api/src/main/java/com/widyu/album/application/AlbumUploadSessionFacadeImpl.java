@@ -11,6 +11,7 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService;
 import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.util.MemberUtil;
+import com.widyu.global.util.PhotoLocationStripper;
 import com.widyu.member.Member;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -263,7 +264,7 @@ public class AlbumUploadSessionFacadeImpl implements AlbumUploadSessionFacade {
 
             String finalKey = s3Service.generateFilePath(
                     ALBUM_PHOTO_PREFIX + "/" + session.getMemberId(), file.getFileName());
-            String photoUrl = s3DirectUploadService.copyObject(file.getObjectKey(), finalKey);
+            String photoUrl = moveStagedPhoto(file.getObjectKey(), finalKey);
             copiedPhotoUrls.add(photoUrl);
             s3DirectUploadService.deleteObject(file.getObjectKey());
 
@@ -272,6 +273,22 @@ public class AlbumUploadSessionFacadeImpl implements AlbumUploadSessionFacade {
             durations.add(null);
         }
         return new AlbumMediaLists(mediaUrls, thumbnailUrls, durations);
+    }
+
+    /**
+     * 촬영 위치가 있으면 지운 바이트로 최종 키에 올리고, 없으면 서버 측 복사로 전송을 아낀다(LLD-0196).
+     * 발급한 PUT 주소가 1시간 유효해 읽은 뒤 staging이 바뀔 수 있으므로, 복사는 검사한 본문의 ETag가 같을 때만 한다.
+     * 사진은 10MB 상한이라 메모리로 읽고, 한 장씩 처리한다.
+     */
+    private String moveStagedPhoto(String stagingKey, String finalKey) {
+        S3DirectUploadService.DownloadedObject staged = s3DirectUploadService.getObject(stagingKey);
+        PhotoLocationStripper.Result result = PhotoLocationStripper.strip(staged.bytes(), stagingKey);
+        if (result.stripped()) {
+            log.info("앨범 사진 촬영 위치 제거: key={}, format={}", finalKey, result.format());
+            // 검사한 본문과 같은 GET 응답의 헤더를 실어, 그 사이 staging이 바뀌어도 본문과 헤더가 어긋나지 않게 한다
+            return s3DirectUploadService.putObject(finalKey, result.bytes(), staged.headers());
+        }
+        return s3DirectUploadService.copyObjectIfMatch(stagingKey, finalKey, staged.eTag());
     }
 
     private List<AlbumVideoProcessingService.StagedVideoEntry> toStagedEntries(AlbumUploadSession session) {
