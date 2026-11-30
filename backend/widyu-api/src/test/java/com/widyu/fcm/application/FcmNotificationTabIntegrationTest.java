@@ -112,10 +112,21 @@ class FcmNotificationTabIntegrationTest {
         assertThat(ids("ETC")).containsExactly(legacyNotice.getId(), legacyEtc.getId(), point.getId());
         assertThat(ids("ALL")).hasSize(8);
         assertThat(ids("UNREAD")).hasSize(8);
+        // 앱은 항목 category와 같은 label의 탭 이름을 칩으로 띄운다(LLD-0195)
+        for (String tab : List.of("MESSAGE", "GOAL", "LOCATION", "ETC")) {
+            assertThat(items(tab)).extracting(FcmNotificationResponse::category).containsOnly(tab);
+        }
+        assertThat(items("LOCATION")).extracting(FcmNotificationResponse::icon).containsExactly("HEART_DANGER");
+        assertThat(items("ETC")).extracting(FcmNotificationResponse::icon)
+                .containsExactly("LOCATION", "PROFILE", "PROFILE");
+    }
+
+    private List<FcmNotificationResponse> items(String tab) {
+        return service.getNotificationsForCurrentUser(tab, null).notifications();
     }
 
     private List<Long> ids(String tab) {
-        return service.getNotificationsForCurrentUser(tab, null).notifications().stream()
+        return items(tab).stream()
                 .map(FcmNotificationResponse::notificationId)
                 .toList();
     }

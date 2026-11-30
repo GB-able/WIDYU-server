@@ -37,6 +37,7 @@ v2 알림 센터(`/api/v1/notifications`)에는 이미 탭 분류 `NotificationC
 - 저장 카테고리(`FcmCategory`) 값 변경. ADR-0037 결정 6에 따라 값을 늘리지 않는다.
 - v2 API 삭제, 만료 행 삭제 배치.
 - 목록 항목의 `category` 필드. 저장 카테고리 값(앱 아이콘용)을 그대로 내려준다.
+  - (2026-11-29 개정) [LLD-0195](LLD-0195-notification-list-category-icon.md)가 이 결정을 바꾼다. v1 `category`는 탭 값이고, 아이콘은 새 필드 `icon`이 맡는다.
 - 앱 화면.
 
 ## 3. 인터페이스 / API

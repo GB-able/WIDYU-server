@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -165,5 +166,42 @@ class NotificationTypeTest {
                 .isEqualTo(NotificationPriority.INTERACTION);
         assertThat(NotificationType.MEDICATION_PROOF_MISSING.priority())
                 .isEqualTo(NotificationPriority.TIME_SENSITIVE);
+    }
+
+    @Test
+    @DisplayName("모든 알림 종류를 조회하면 배정표에 있는 목록 아이콘을 반환한다")
+    void 모든_알림_종류를_조회하면_배정표의_목록_아이콘을_반환한다() {
+        // given: 새 종류를 더하면 이 표에도 넣어야 한다(LLD-0195)
+        Map<NotificationIcon, List<NotificationType>> table = Map.of(
+                NotificationIcon.MEDICINE, List.of(NotificationType.MEDICATION_REMINDER_10,
+                        NotificationType.MEDICATION_REMINDER_20, NotificationType.MEDICATION_PROOF_MISSING,
+                        NotificationType.MEDICATION_SCHEDULE_CHANGED, NotificationType.MEDICATION_SCHEDULE_CREATED,
+                        NotificationType.MEDICATION_SCHEDULE_DELETED, NotificationType.MEDICATION_SCHEDULE_SYNC),
+                NotificationIcon.WALK, List.of(NotificationType.WALK_GOAL_UNMET, NotificationType.WALK_GOAL_CHANGED,
+                        NotificationType.WALK_DATA_SYNC),
+                NotificationIcon.HEALTH_SCHEDULE, List.of(NotificationType.HEALTH_SCHEDULE_UPCOMING,
+                        NotificationType.HEALTH_SCHEDULE_CREATED, NotificationType.HEALTH_SCHEDULE_UPDATED,
+                        NotificationType.HEALTH_SCHEDULE_DELETED),
+                NotificationIcon.LOCATION, List.of(NotificationType.SAFE_ZONE_EXITED, NotificationType.SAFE_ZONE_ENTERED,
+                        NotificationType.LOCATION_ACCESS_NOTICE, NotificationType.LOCATION_ACCESS_DIGEST),
+                NotificationIcon.HEART_DANGER, List.of(NotificationType.HEART_RATE_EMERGENCY,
+                        NotificationType.SELF_HELP_REQUESTED, NotificationType.SELF_HELP_REQUEST_CANCELLED,
+                        NotificationType.SAFETY_SENIOR_OK_NOTICE_HEART, NotificationType.SAFETY_SELF_CHECK,
+                        NotificationType.FOLLOWUP_SURVEY_REQUESTED),
+                NotificationIcon.ALBUM, List.of(NotificationType.ALBUM_UPLOAD_COMPLETE, NotificationType.ALBUM_UNLOCKED,
+                        NotificationType.ALBUM_ALL_VIEWED),
+                NotificationIcon.PROFILE, List.of(NotificationType.ALBUM_CREATED, NotificationType.ALBUM_COMMENTED,
+                        NotificationType.ALBUM_REPLIED, NotificationType.ALBUM_LIKED,
+                        NotificationType.ALBUM_OPENED_BY_SENIOR, NotificationType.HEART_MESSAGE_RECEIVED,
+                        NotificationType.CHEER_MESSAGE_RECEIVED, NotificationType.FAMILY_LEADER_CHANGED,
+                        NotificationType.GOAL_ACHIEVED, NotificationType.GOALS_ACHIEVED_GROUPED,
+                        NotificationType.POINT_EARNED, NotificationType.POINT_USED));
+
+        // when
+        List<NotificationType> listed = table.values().stream().flatMap(List::stream).toList();
+
+        // then
+        assertThat(listed).containsExactlyInAnyOrder(NotificationType.values());
+        table.forEach((icon, types) -> assertThat(types).allSatisfy(type -> assertThat(type.icon()).isEqualTo(icon)));
     }
 }

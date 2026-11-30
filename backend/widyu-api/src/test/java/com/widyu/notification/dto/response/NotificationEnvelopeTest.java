@@ -2,8 +2,11 @@ package com.widyu.notification.dto.response;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.widyu.fcm.FcmCategory;
 import com.widyu.fcm.FcmNotification;
 import com.widyu.fcm.NotificationType;
+import com.widyu.fcm.dto.response.FcmNotificationResponse;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,5 +53,30 @@ class NotificationEnvelopeTest {
         assertThat(legacyWithValuesEnvelope.remainingLockedCount()).isEqualTo(2);
         assertThat(legacyWithoutValuesEnvelope.seniorDisplayName()).isNull();
         assertThat(legacyWithoutValuesEnvelope.remainingLockedCount()).isNull();
+    }
+
+    @Test
+    @DisplayName("센터 행을 v2 응답으로 변환하면 v1 목록과 같은 탭 카테고리와 아이콘을 반환한다")
+    void 센터_행을_v2로_변환하면_v1과_같은_카테고리와_아이콘을_반환한다() {
+        // given
+        List<FcmNotification> rows = List.of(
+                FcmNotification.builder().id(1L).type(NotificationType.HEART_RATE_EMERGENCY)
+                        .fcmCategory(FcmCategory.HEART_MESSAGE).build(),
+                FcmNotification.builder().id(2L).type(NotificationType.GOAL_ACHIEVED)
+                        .fcmCategory(FcmCategory.TARGET).eventId("G01:H:7").build(),
+                FcmNotification.builder().id(3L).fcmCategory(FcmCategory.SAFE_ZONE).build(),
+                FcmNotification.builder().id(4L).build());
+
+        // when
+        List<NotificationEnvelope> envelopes = rows.stream().map(NotificationEnvelope::from).toList();
+        List<FcmNotificationResponse> v1 = rows.stream().map(FcmNotificationResponse::from).toList();
+
+        // then
+        assertThat(envelopes).extracting(NotificationEnvelope::category)
+                .containsExactly("LOCATION", "GOAL", "LOCATION", "ETC")
+                .isEqualTo(v1.stream().map(FcmNotificationResponse::category).toList());
+        assertThat(envelopes).extracting(NotificationEnvelope::icon)
+                .containsExactly("HEART_DANGER", "HEALTH_SCHEDULE", "LOCATION", "PROFILE")
+                .isEqualTo(v1.stream().map(FcmNotificationResponse::icon).toList());
     }
 }

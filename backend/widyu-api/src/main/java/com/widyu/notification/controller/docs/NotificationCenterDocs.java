@@ -14,14 +14,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 @Tag(name = "알림센터", description = "역할별 알림센터 목록과 단건 읽음 처리")
 public interface NotificationCenterDocs {
     @Operation(summary = "알림센터 목록 조회",
-            description = "filter 기본값은 ALL입니다. 시니어는 ALL/UNREAD/ALBUM/GOAL/MESSAGE, 보호자는 LOCATION도 사용할 수 있습니다. cursor는 이전 응답의 nextCursor를 그대로 전달합니다. items의 seniorDisplayName(String)과 remainingLockedCount(Integer, 0 포함)는 ALBUM_UNLOCKED 센터 행의 저장값이며, 값이 없는 행은 null입니다.")
+            description = "filter 기본값은 ALL입니다. 시니어는 ALL/UNREAD/ALBUM/GOAL/MESSAGE, 보호자는 LOCATION도 사용할 수 있습니다. cursor는 이전 응답의 nextCursor를 그대로 전달합니다. items의 seniorDisplayName(String)과 remainingLockedCount(Integer, 0 포함)는 ALBUM_UNLOCKED 센터 행의 저장값이며, 값이 없는 행은 null입니다. icon은 앱 내장 아이콘 종류(ALBUM, LOCATION, MEDICINE, WALK, HEALTH_SCHEDULE, HEART_DANGER, PROFILE)이며 PROFILE이면 imageUrl(사람 사진)을 쓰고 비어 있으면 기본 사진 아이콘을 씁니다. 모르는 값은 기본 아이콘으로 표시합니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "목록 조회 성공",
                     content = @Content(schema = @Schema(implementation = ApiResponseTemplate.class),
                             examples = @ExampleObject(value = """
                                     {"code":"200","message":"OK","data":{"items":[{"notificationId":4072,
                                     "eventId":"album-unlocked-4072","type":"ALBUM_UNLOCKED","category":"ALBUM",
-                                    "priority":"interaction","title":"앨범 잠금이 해제됐어요","body":"게시물을 확인해보세요.",
+                                    "icon":"ALBUM","priority":"interaction","title":"앨범 잠금이 해제됐어요","body":"게시물을 확인해보세요.",
                                     "imageUrl":null,"occurredAt":"2026-10-02T09:30:00","readAt":null,
                                     "deepLink":"/post?postId=91","entityId":"91","seniorId":12,
                                     "actorDisplayName":null,"seniorDisplayName":"민수","remainingLockedCount":0,
