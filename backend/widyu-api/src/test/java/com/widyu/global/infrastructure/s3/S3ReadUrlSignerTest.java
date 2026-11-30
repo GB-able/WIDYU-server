@@ -119,6 +119,26 @@ class S3ReadUrlSignerTest {
     }
 
     @Test
+    @DisplayName("초 중간에 서명했으면 재사용 기한은 초 단위로 내린 서명 시각부터 센다")
+    void 재사용_기한은_초_단위_서명_시각부터_센다() {
+        // given: 유효 2초면 재사용 1초다. 0.9초에 서명한 주소의 서명 시각은 0초, 만료는 2초다
+        S3DirectUploadService uploadService = mock(S3DirectUploadService.class);
+        Clock clock = mock(Clock.class);
+        S3ReadUrlSigner signer = new S3ReadUrlSigner(uploadService, properties(Duration.ofSeconds(2)), clock);
+        given(clock.millis()).willReturn(900L, 1_800L);
+        given(uploadService.presignGet("medication-proof/7/a.jpg", Duration.ofSeconds(2)))
+                .willReturn("signed-1", "signed-2");
+
+        // when
+        String first = signer.readableUrl(BASE_URL + "/medication-proof/7/a.jpg");
+        String second = signer.readableUrl(BASE_URL + "/medication-proof/7/a.jpg");
+
+        // then: 1.8초에 0.2초 남은 주소를 돌려주지 않는다
+        assertThat(first).isEqualTo("signed-1");
+        assertThat(second).isEqualTo("signed-2");
+    }
+
+    @Test
     @DisplayName("키가 다르면 재사용 시간 안이어도 각자 서명한 주소를 반환한다")
     void 다른_키는_다른_서명_주소를_반환한다() {
         // given
@@ -180,7 +200,7 @@ class S3ReadUrlSignerTest {
     }
 
     @Test
-    @DisplayName("유효 시간이 2초 미만이거나 7일을 넘으면 서명기를 만들 때 예외가 발생한다")
+    @DisplayName("유효 시간이 2초 미만이거나 7일을 넘거나 초 단위가 아니면 서명기를 만들 때 예외가 발생한다")
     void 유효_시간이_범위를_벗어나면_예외가_발생한다() {
         // given
         S3DirectUploadService uploadService = mock(S3DirectUploadService.class);
@@ -191,6 +211,8 @@ class S3ReadUrlSignerTest {
         assertThatThrownBy(() -> new S3ReadUrlSigner(uploadService, properties(Duration.ofDays(8)), Clock.systemUTC()))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> new S3ReadUrlSigner(uploadService, properties(null), Clock.systemUTC()))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new S3ReadUrlSigner(uploadService, properties(Duration.ofMillis(2_500)), Clock.systemUTC()))
                 .isInstanceOf(IllegalStateException.class);
     }
 

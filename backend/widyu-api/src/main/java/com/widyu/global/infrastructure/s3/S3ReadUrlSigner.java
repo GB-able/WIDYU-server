@@ -42,9 +42,11 @@ public class S3ReadUrlSigner {
 
     S3ReadUrlSigner(S3DirectUploadService s3DirectUploadService, S3Properties s3Properties, Clock clock) {
         Duration configuredTtl = s3Properties.s3().privateReadUrlTtl();
-        if (configuredTtl == null || configuredTtl.toSeconds() < 2 || configuredTtl.compareTo(MAX_TTL) > 0) {
+        // X-Amz-Expires는 초 단위라 초 미만 값은 서명 때 잘려 재사용 기한 계산이 어긋난다.
+        if (configuredTtl == null || configuredTtl.toSeconds() < 2 || configuredTtl.compareTo(MAX_TTL) > 0
+                || configuredTtl.toMillis() % 1000 != 0) {
             throw new IllegalStateException(
-                    "cloud.aws.s3.private-read-url-ttl은 2초 이상 7일 이하여야 합니다: " + configuredTtl);
+                    "cloud.aws.s3.private-read-url-ttl은 초 단위로 2초 이상 7일 이하여야 합니다: " + configuredTtl);
         }
         this.s3DirectUploadService = s3DirectUploadService;
         this.s3Properties = s3Properties;
@@ -68,11 +70,14 @@ public class S3ReadUrlSigner {
 
     private String signedUrl(String objectKey) {
         long now = clock.millis();
+        // 서명 시각(X-Amz-Date)은 초 단위로 내림한 값이고 만료는 그 시각 + 유효 시간이다. 재사용 기한도 내림한
+        // 시각에서 재야 남은 유효 시간이 절반 아래로 내려가지 않는다(서명이 이 시각 뒤에 일어나므로 서명 시각 >= 내림 값).
+        long signedAtFloor = now - Math.floorMod(now, 1000L);
         SignedUrl signed = signedUrls.compute(objectKey, (key, cached) -> {
             if (cached != null && now < cached.reuseUntilMillis()) {
                 return cached;
             }
-            return new SignedUrl(s3DirectUploadService.presignGet(key, ttl), now + reuseMillis);
+            return new SignedUrl(s3DirectUploadService.presignGet(key, ttl), signedAtFloor + reuseMillis);
         });
         if (signedUrls.size() > MAX_CACHED_URLS) {
             signedUrls.values().removeIf(entry -> now >= entry.reuseUntilMillis());
