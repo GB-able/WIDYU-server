@@ -3,18 +3,21 @@ package com.widyu.global.websocket;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.widyu.auth.event.MemberWithdrawnEvent;
-import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionEvent;
-import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionListener;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -32,7 +35,7 @@ class MemberWebSocketSessionsTest {
         sessions.register(other);
 
         // when
-        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
+        sessions.close(7L);
 
         // then
         verify(withdrawn).close(any(CloseStatus.class));
@@ -49,7 +52,7 @@ class MemberWebSocketSessionsTest {
         sessions.unregister(closed);
 
         // when
-        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
+        sessions.close(7L);
 
         // then
         verify(closed, never()).close(any(CloseStatus.class));
@@ -61,7 +64,7 @@ class MemberWebSocketSessionsTest {
         // given
         MemberWebSocketSessions sessions = new MemberWebSocketSessions();
         WebSocketSession late = session(7L);
-        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
+        sessions.close(7L);
 
         // when
         sessions.register(late);
@@ -75,35 +78,68 @@ class MemberWebSocketSessionsTest {
     void 되살린_회원의_새_연결은_등록한다() throws Exception {
         // given: 관리자가 되살린 보호자는 활성 확인을 새로 통과해 다시 연결한다
         MemberWebSocketSessions sessions = new MemberWebSocketSessions();
-        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
+        sessions.close(7L);
         WebSocketSession reconnected = session(7L);
         sessions.register(reconnected);
 
         // when
-        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(8L));
+        sessions.close(8L);
 
         // then: 닫히지 않았고, 연결 목록에 올라 다음 탈퇴 때 닫힌다
         verify(reconnected, never()).close(any(CloseStatus.class));
-        sessions.closeAfterWithdrawal(new MemberWithdrawnEvent(7L));
+        sessions.close(7L);
         verify(reconnected).close(any(CloseStatus.class));
     }
 
     @Test
-    @DisplayName("탈퇴 커밋 뒤 연결 닫기는 S3 삭제 리스너보다 먼저 실행된다")
-    void 연결_닫기는_S3_삭제보다_먼저_실행된다() throws Exception {
-        // given: 커밋 뒤 동기화 콜백은 리스너 order 순으로 돈다
-        TransactionalApplicationListenerMethodAdapter close = new TransactionalApplicationListenerMethodAdapter(
-                "memberWebSocketSessions", MemberWebSocketSessions.class,
-                MemberWebSocketSessions.class.getMethod("closeAfterWithdrawal", MemberWithdrawnEvent.class));
-        TransactionalApplicationListenerMethodAdapter s3 = new TransactionalApplicationListenerMethodAdapter(
-                "s3ObjectDeletionListener", S3ObjectDeletionListener.class,
-                S3ObjectDeletionListener.class.getMethod("deleteImagesAfterCommit", S3ObjectDeletionEvent.class));
+    @DisplayName("탈퇴가 커밋되면 먼저 등록된 다른 커밋 뒤 작업보다 연결을 먼저 닫는다")
+    void 탈퇴_커밋_뒤_연결을_다른_작업보다_먼저_닫는다() throws Exception {
+        // given: 스냅샷 삭제처럼 먼저 예약된 커밋 뒤 작업이 있다
+        MemberWebSocketSessions sessions = new MemberWebSocketSessions();
+        WebSocketSession open = session(7L);
+        sessions.register(open);
+        List<String> calls = new ArrayList<>();
+        willAnswer(invocation -> calls.add("close")).given(open).close(any(CloseStatus.class));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    calls.add("snapshot");
+                }
+            });
+            sessions.closeAfterCommit(new MemberWithdrawnEvent(7L));
 
-        // when
-        int closeOrder = close.getOrder();
+            // when
+            TransactionSynchronizationUtils.invokeAfterCommit(TransactionSynchronizationManager.getSynchronizations());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
 
         // then
-        assertThat(closeOrder).isLessThan(s3.getOrder());
+        assertThat(calls).containsExactly("close", "snapshot");
+    }
+
+    @Test
+    @DisplayName("탈퇴가 롤백되면 연결을 닫지 않는다")
+    void 탈퇴가_롤백되면_연결을_닫지_않는다() throws Exception {
+        // given
+        MemberWebSocketSessions sessions = new MemberWebSocketSessions();
+        WebSocketSession open = session(7L);
+        sessions.register(open);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            sessions.closeAfterCommit(new MemberWithdrawnEvent(7L));
+
+            // when: 커밋 없이 끝난다
+            TransactionSynchronizationUtils.invokeAfterCompletion(
+                    TransactionSynchronizationManager.getSynchronizations(), TransactionSynchronization.STATUS_ROLLED_BACK);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        // then
+        verify(open, never()).close(any(CloseStatus.class));
     }
 
     private static WebSocketSession session(Long memberId) {

@@ -7,10 +7,10 @@ import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.event.TransactionPhase;
-import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.context.event.EventListener;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -68,11 +68,29 @@ public class MemberWebSocketSessions {
         }
     }
 
-    // 커밋 뒤 다른 리스너(S3 삭제 등 외부 I/O)보다 먼저 닫아, 그동안 열린 연결로 센서가 들어오지 않게 한다.
-    @Order(Ordered.HIGHEST_PRECEDENCE)
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void closeAfterWithdrawal(MemberWithdrawnEvent event) {
+    /**
+     * 탈퇴 트랜잭션 안에서 받아 커밋 직후 닫기를 예약한다. {@code @TransactionalEventListener(AFTER_COMMIT)}는
+     * 다른 커밋 뒤 콜백(스냅샷 삭제 afterCommit, S3 삭제 리스너)이 끝난 뒤에야 돌아, 그동안 열린 연결로 센서가
+     * 저장될 수 있다. 가장 높은 순서의 afterCommit으로 다른 작업보다 먼저 닫는다. 롤백되면 닫지 않는다.
+     */
+    @EventListener
+    public void closeAfterCommit(MemberWithdrawnEvent event) {
         Long memberId = event.memberId();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public int getOrder() {
+                return Ordered.HIGHEST_PRECEDENCE;
+            }
+
+            @Override
+            public void afterCommit() {
+                close(memberId);
+            }
+        });
+    }
+
+    /** 그 회원의 열린 연결을 닫고, 그보다 먼저 활성 확인을 통과한 늦은 등록도 닫게 기억한다. */
+    public void close(Long memberId) {
         Set<WebSocketSession> open;
         synchronized (this) {
             withdrawnAt.put(memberId, System.nanoTime());
