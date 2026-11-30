@@ -111,6 +111,12 @@ public class FamilyAccessService {
                     "시니어의 리소스만 접근할 수 있습니다.");
         }
 
+        // 탈퇴한 어르신은 30일 뒤 삭제로 프로필이 없어져도 탈퇴 직후와 같은 403이다(LLD-0186, LLD-0187).
+        if (targetMember.getWithdrawnAt() != null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN,
+                    "가족으로 연결된 시니어만 접근할 수 있습니다.");
+        }
+
         if (targetMember.getSeniorProfile() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "시니어 프로필이 없습니다.");
