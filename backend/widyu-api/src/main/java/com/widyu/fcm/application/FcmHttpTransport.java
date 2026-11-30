@@ -192,6 +192,9 @@ public class FcmHttpTransport implements FcmTransport {
             if (expiresAt != null && !expiresAt.isAfter(clock.instant())) {
                 return Result.rejected(false, Result.EXPIRED_BEFORE_SEND);
             }
+            if (deadline - System.nanoTime() <= 0 || Thread.currentThread().isInterrupted()) {
+                return Result.retry(Duration.ZERO);
+            }
             contractValidator.checkTransport(type, () -> data);
         }
         if (expiresAt != null && !expiresAt.isAfter(clock.instant())) {

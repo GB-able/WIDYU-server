@@ -81,6 +81,8 @@ public final class NotificationContracts {
             "untyped:SAFETY_SELF_CHECK:missing:eventId", "#1198",
             "untyped:SAFETY_SELF_CHECK:missing:deepLink", "#1198",
             "untyped:SAFETY_SELF_CHECK:unexpected:notificationId", "#1198",
+            // 공통 키 deliveryId는 조건부라 런타임이 내지 않는다. 낙상 경로는 타입이 없어 도착 확인 ID가 빠진다.
+            "untyped:SAFETY_SELF_CHECK:missing:deliveryId", "#1198",
             // 런타임은 딥링크 값을 보지 않아 이 위반을 내지 않는다. 내보낸 계약 파일에서 앱 팀이 보도록 적는다.
             "typed:HEALTH_SCHEDULE_UPCOMING:deeplink:GUARDIAN", "#1200");
 
