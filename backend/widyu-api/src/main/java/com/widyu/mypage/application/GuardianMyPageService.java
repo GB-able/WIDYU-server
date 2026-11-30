@@ -384,6 +384,10 @@ public class GuardianMyPageService {
         }
 
         List<SeniorProfile> familySeniors = seniorProfileRepository.findAllByFamilyIdWithLock(familyId);
+        // 위 확인과 잠금 사이에 어르신 탈퇴가 커밋되면 가족에서 이미 빠져 있다. 잠근 목록으로 다시 확인한다(LLD-0186).
+        if (familySeniors.stream().noneMatch(profile -> profile.getId().equals(seniorProfile.getId()))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "해당 시니어에 접근 권한이 없습니다.");
+        }
         if (familySeniors.size() <= 1) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "가족에 시니어가 최소 1명은 있어야 합니다.");
         }
