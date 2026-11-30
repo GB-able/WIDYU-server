@@ -1,0 +1,121 @@
+package com.widyu.incident.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.never;
+
+import com.widyu.fcm.application.degraded.DegradedEmergencyAlertService;
+import com.widyu.global.config.JpaAuditingConfig;
+import com.widyu.global.properties.SensorProperties;
+import com.widyu.heart.HeartRateEvent;
+import com.widyu.heart.HeartRateStatus;
+import com.widyu.heart.application.HeartRateAnomalyDetector;
+import com.widyu.heart.application.HeartRatePersistenceService;
+import com.widyu.heart.application.HeartRateService;
+import com.widyu.heart.dto.response.HeartGraphPageResponse;
+import com.widyu.heart.dto.response.HeartRateEventResponse;
+import com.widyu.heart.repository.HeartRateEmergencyRepository;
+import com.widyu.heart.repository.HeartRateEventRepository;
+import com.widyu.heart.repository.HeartRateResultRepository;
+import com.widyu.incident.Incident;
+import com.widyu.incident.IncidentKind;
+import com.widyu.incident.repository.IncidentRepository;
+import com.widyu.member.Member;
+import com.widyu.member.MemberType;
+import com.widyu.member.application.FamilyAccessService;
+import com.widyu.member.repository.MemberRepository;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+
+/** 개발용 위급 API가 남긴 심박 기록을 보호자 조회 API가 실제 위급처럼 읽는지 H2로 확인한다(LLD-0199). */
+@DataJpaTest
+@ActiveProfiles("test")
+@Import({JpaAuditingConfig.class, HeartRateService.class})
+@DisplayName("개발용 심박 위급 기록 통합 테스트")
+class DevIncidentHeartTraceTest {
+
+    @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private MemberRepository memberRepository;
+    @Autowired private IncidentRepository incidentRepository;
+    @Autowired private HeartRateEventRepository heartRateEventRepository;
+    @Autowired private HeartRateEmergencyRepository heartRateEmergencyRepository;
+    @Autowired private HeartRateService heartRateService;
+    @MockBean private IncidentService incidentService;
+    @MockBean private FamilyAccessService familyAccessService;
+    @MockBean private HeartRatePersistenceService heartRatePersistenceService;
+    @MockBean private HeartRateAnomalyDetector heartRateAnomalyDetector;
+    @MockBean private HeartRateResultRepository heartRateResultRepository;
+    @MockBean private DegradedEmergencyAlertService degradedEmergencyAlertService;
+    @MockBean private SensorProperties sensorProperties;
+
+    @Test
+    @DisplayName("개발용 위급을 만들면 최근 위급 조회가 위급 있음을, 그래프가 위급 사이클과 샘플을 반환한다")
+    void 개발용_위급을_만들면_최근_위급과_그래프가_위급을_보인다() {
+        // given
+        Member senior = memberRepository.save(Member.createMember(MemberType.SENIOR, "시니어", "01000001196"));
+        given(incidentService.openForAlert(senior.getId(), IncidentKind.HR_ANOMALY)).willReturn(incident(senior));
+
+        // when
+        devIncidentService().triggerHeartEmergency(senior.getId(), null);
+
+        // then
+        assertThat(heartRateService.getRecentEmergency(senior.getId()).detected()).isTrue();
+        HeartGraphPageResponse graph = heartRateService.getHeartGraph(senior.getId());
+        assertThat(graph.heartGraph().firstEmergency().heartRate()).isEqualTo(140);
+        assertThat(graph.heartGraph().events()).hasSize(3)
+                .extracting(HeartRateEventResponse::heartRate).containsOnly(140);
+        assertThat(graph.emergencyHistory().emergencyCount()).isEqualTo(1);
+        // 최신값은 실제 단건 경로처럼 쓰고, 보호자 위급 푸시를 내는 알림 단계는 부르지 않는다.
+        then(heartRatePersistenceService).should()
+                .updateLatestResult(eq(senior.getId()), eq(HeartRateStatus.EMERGENCY), eq(140), any());
+        then(heartRatePersistenceService).should(never()).notifyEmergency(anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("같은 시각에 실제 샘플이 있으면 그 샘플을 두고 위급 기록만 남긴다")
+    void 같은_시각에_실제_샘플이_있으면_그_샘플을_두고_위급_기록만_남긴다() {
+        // given
+        Member senior = memberRepository.save(Member.createMember(MemberType.SENIOR, "시니어", "01000011196"));
+        LocalDateTime base = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+        for (int offset = -5; offset <= 5; offset++) {
+            heartRateEventRepository.save(HeartRateEvent.of(
+                    senior, 72, base.plusSeconds(offset), HeartRateStatus.NORMAL, null, null));
+        }
+        given(incidentService.openForAlert(senior.getId(), IncidentKind.HR_ANOMALY)).willReturn(incident(senior));
+
+        // when
+        devIncidentService().triggerHeartEmergency(senior.getId(), null);
+
+        // then
+        List<HeartRateEvent> events = heartRateEventRepository
+                .findByMemberIdAndMeasuredAtAfterOrderByMeasuredAtAsc(senior.getId(), base.minusMinutes(1));
+        assertThat(events).hasSize(11).extracting(HeartRateEvent::getStatus).containsOnly(HeartRateStatus.NORMAL);
+        assertThat(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(senior.getId())).hasSize(1);
+        assertThat(heartRateService.getRecentEmergency(senior.getId()).detected()).isTrue();
+    }
+
+    private DevIncidentService devIncidentService() {
+        return new DevIncidentService(incidentService, incidentRepository, memberRepository, familyAccessService,
+                transactionManager, heartRateEventRepository, heartRateEmergencyRepository,
+                heartRatePersistenceService);
+    }
+
+    private Incident incident(Member senior) {
+        long openedAtMs = System.currentTimeMillis();
+        return Incident.builder().incidentRef("inc-dev-1196").memberId(senior.getId()).kind(IncidentKind.HR_ANOMALY)
+                .openedAtMs(openedAtMs).respondByMs(openedAtMs + 90_000L).build();
+    }
+}

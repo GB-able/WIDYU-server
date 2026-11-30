@@ -14,6 +14,9 @@ import static org.mockito.Mockito.never;
 
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.heart.application.HeartRatePersistenceService;
+import com.widyu.heart.repository.HeartRateEmergencyRepository;
+import com.widyu.heart.repository.HeartRateEventRepository;
 import com.widyu.incident.Incident;
 import com.widyu.incident.IncidentKind;
 import com.widyu.incident.dto.request.DevHeartEmergencyRequest;
@@ -47,6 +50,9 @@ class DevIncidentServiceTest {
     @Mock private MemberRepository memberRepository;
     @Mock private FamilyAccessService familyAccessService;
     @Mock private PlatformTransactionManager transactionManager;
+    @Mock private HeartRateEventRepository heartRateEventRepository;
+    @Mock private HeartRateEmergencyRepository heartRateEmergencyRepository;
+    @Mock private HeartRatePersistenceService heartRatePersistenceService;
     @InjectMocks private DevIncidentService devIncidentService;
 
     @Test

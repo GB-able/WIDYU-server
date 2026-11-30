@@ -16,6 +16,8 @@ public interface HeartRateEmergencyRepository extends JpaRepository<HeartRateEme
 
     boolean existsByMemberIdAndMeasuredAtAfter(Long memberId, LocalDateTime since);
 
+    boolean existsByMemberIdAndMeasuredAt(Long memberId, LocalDateTime measuredAt);
+
     long countByMemberId(Long memberId);
     long countByMeasuredAtAfter(LocalDateTime measuredAt);
 }

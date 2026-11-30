@@ -22,7 +22,7 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 class S3ServiceImplTest {
 
     private static final S3Properties PROPERTIES = new S3Properties(
-            null, null, new S3Properties.S3("bucket", "https://cdn"));
+            null, null, new S3Properties.S3("bucket", "https://cdn", null));
 
     @Test
     @DisplayName("사진을 올리면 촬영 위치를 지운 바이트로 저장한다")
