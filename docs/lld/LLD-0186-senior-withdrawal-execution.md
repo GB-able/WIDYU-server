@@ -24,7 +24,7 @@
 ## 2. 범위
 
 ### In scope
-- 변경 모듈: widyu-domain(`SeniorProfile.leaveFamily`, `NotificationType.SENIOR_WITHDRAWN`, 탈퇴 요청 엔티티와 오류 코드 삭제), widyu-api(어르신 탈퇴 API, `MemberWithdrawService.withdrawSenior`, 탈퇴 알림 리스너, `MemberWebSocketSessions`, 보호자 홈 카드와 가족 관리의 가족 없음 처리, 요청·관리자 API 삭제, Flyway V6)
+- 변경 모듈: widyu-domain(`SeniorProfile.leaveFamily`, `NotificationType.SENIOR_WITHDRAWN`, 탈퇴 요청 엔티티와 오류 코드 삭제), widyu-api(어르신 탈퇴 API, `MemberWithdrawService.withdrawSenior`, 탈퇴 알림 리스너, `MemberWebSocketSessions`, 보호자 홈 카드와 가족 관리의 가족 없음 처리, 요청·관리자 API 삭제, Flyway V10)
 - 어르신 본인 즉시 탈퇴 API.
 - 탈퇴한 어르신의 실시간 연결(STOMP)을 커밋 뒤 닫는다.
 - 가족 보호자 탈퇴 알림(D01).
@@ -69,7 +69,7 @@
 
 ## 4. 데이터 모델
 
-- `member_withdrawal_request` 표 삭제: Flyway `V6__drop_member_withdrawal_request.sql`. 엔티티, 상태 enum, 저장소, 오류 코드 2개(`MEMBER_4043`, `MEMBER_4091`)도 지웠다. 앱이 요청 API를 부른 적이 없어 운영 행이 없다.
+- `member_withdrawal_request` 표 삭제: Flyway `V10__drop_member_withdrawal_request.sql`. 처음에는 V6로 만들었으나 develop에 V8, V9가 먼저 머지되어 V10으로 올렸다. 머지된 번호보다 낮은 새 파일은 Flyway가 거부한다(`out-of-order: false`, LLD-0154 8절). V6, V7은 비워 둔다. 엔티티, 상태 enum, 저장소, 오류 코드 2개(`MEMBER_4043`, `MEMBER_4091`)도 지웠다. 앱이 요청 API를 부른 적이 없어 운영 행이 없다.
 - `AdminAction.MEMBER_WITHDRAWAL_REQUEST_PROCESSED`, `_CANCELLED`는 남긴다. 옛 감사 로그 행이 이 값을 담고 있어 지우면 읽기가 깨진다.
 - `SeniorProfile.leaveFamily()`: `family`를 null로 둔다. 방장 보호자가 탈퇴해 가족이 해체될 때와 같은 상태다.
 - `NotificationType.SENIOR_WITHDRAWN`: 5절.
@@ -110,6 +110,7 @@
 | 알림센터 칩 | 기타(`ETC`) | 위치 칩은 위치 화면으로 가는 알림이다. 이 알림은 갈 화면이 없다 |
 | 전달 | 푸시와 알림센터, 보통 우선순위(`INTERACTION`), 90일 보관 | 즉시 대응이 필요한 위급 알림은 아니다 |
 | 딥링크 | 없음 | 탈퇴한 어르신 화면은 403이다 |
+| 목록 아이콘 | `PROFILE` | 사람에 관한 안내라 사람 사진 아이콘을 쓴다(LLD-0195 배정표) |
 | 수신자 | 탈퇴 직전 그 가족의 보호자 전원(방장 포함) | 기획 원문 「가족방 보호자 모두」. 같은 가족의 다른 어르신은 받지 않는다 |
 
 ### 5.4 가족 처리의 선택
@@ -137,11 +138,11 @@
 - [x] 보호자 ID로 부르면 403이고 아무것도 바뀌지 않는다. 두 번째 요청이 잠금 뒤에 오면 아무것도 바뀌지 않는다.
 - [x] 보호자 탈퇴 테스트가 그대로 통과한다.
 - [x] 운영자가 회원 ID로 탈퇴를 실행하면 본인 탈퇴와 같은 처리가 되고 같은 트랜잭션에 `SENIOR_WITHDRAWN_BY_ADMIN` 감사 로그가 남는다. 이미 탈퇴한 어르신이면 아무것도 바꾸지 않고 감사 로그도 남기지 않는다. 정지만 된 어르신도 탈퇴 처리된다.
-- [x] Flyway V1~V6가 MySQL 8에 적용되고 엔티티 검증을 통과한다.
+- [x] Flyway V1~V5, V8~V10이 빈 MySQL 8에 적용되고 엔티티 검증을 통과한다.
 
 ## 8. 영향 범위 / 마이그레이션
 
-- **Flyway V6**: `member_withdrawal_request` 삭제.
+- **Flyway V10**: `member_withdrawal_request` 삭제.
 - **API 변경**: 요청 API와 관리자 API 3개 삭제, 어르신 탈퇴 API와 운영자 탈퇴 API 신규.
 - **운영 절차**: 메일 요청은 기획 담당이 본인 확인 뒤 회원 ID를 넘기고, 서버 개발자가 3.3 API를 부른다. 관리자 대시보드 화면은 만들지 않았다.
 - **되돌릴 수 없다**: 누르는 즉시 탈퇴와 위치 기록 삭제가 일어난다.
@@ -152,6 +153,9 @@
   - 탈퇴 알림 수신자(가족 보호자 목록)를 잠금 없이 읽는다. 같은 순간 방장이 가족에서 뺀 보호자도 D01을 받을 수 있다. 직전까지 같은 가족이던 보호자이고, 막으려면 가족 구성원 추가와 삭제 경로 전체를 같은 잠금으로 묶어야 해 수용했다(2026-11-28 사용자 결정).
   - 15분 넘게 지난 위치는 `judge()`를 건너뛰어 탈퇴자의 위치도 `REJECTED`가 아니라 `SKIPPED` ACK로 끝난다. 저장하는 자료가 없어 결과는 같다.
 - **열람 기록 생략 조건**: 저장 직전의 확인은 상태가 아니라 `withdrawn_at`으로 한다. 관리자가 정지만 한 어르신은 가족 연결이 남아 보호자가 볼 수 있으므로 기록을 남긴다.
+- **열람 기록 저장과 탈퇴의 줄 세우기(2026-11-30 리뷰 대응)**: 탈퇴는 다른 잠금보다 먼저 어르신 회원 행을 쓰기 잠금하고, 열람 기록 저장도 다른 쓰기보다 먼저 같은 행을 공유 잠금한다. 두 트랜잭션 모두 이 행을 먼저 잡으므로 순환 대기가 없다. 저장이 먼저 잠그면 탈퇴는 저장 커밋을 기다린 뒤 그 행까지 지우고, 탈퇴가 먼저 잠그면 저장은 커밋된 `withdrawn_at`을 보고 기록도 통보도 남기지 않는다. 잠금 읽기는 최신 커밋 값을 읽으므로 REPEATABLE READ 스냅샷에 가려지지 않는다.
+  - 가족 연결은 다시 확인하지 않는다. 어르신 탈퇴는 `withdrawn_at`과 가족 끊기를 한 트랜잭션에서 하므로 탈퇴 판정은 `withdrawn_at`만으로 충분하다. 방장이 보호자를 가족에서 뺀 경우는 그 보호자가 이미 권한 확인을 통과해 위치를 받은 뒤라, 기록을 버리면 실제 열람이 기록과 통보에서 빠진다(위치정보법 제16조②, 제19조③).
+  - 알고 받아들인 한계: 잠금 순서는 코드로 확인했고 단위 테스트(H2, Mockito)는 탈퇴 여부에 따른 저장 여부만 본다. 실제 MySQL에서 두 트랜잭션을 동시에 돌리는 테스트는 없다.
 - `backend/CLAUDE.md` auth, fcm, location.access 절과 ERD를 갱신한다. LLD-0137은 일부 대체됨으로 표시한다.
 
 ## 9. 클라이언트 전달 사항 (위듀 어르신 앱)
