@@ -4,3 +4,7 @@ ai:
     url: ${AI_SERVER_URL:http://localhost:5000}
     connect-timeout: 5000  # 5초
     read-timeout: 10000    # 10초
+
+  # 회원별 평소 심박 기준(낮, 밤)을 /api/hr 요청에 싣고 응답의 기준을 heart_baseline에 저장한다(LLD-0208).
+  # 꺼져 있으면 요청 본문이 지금과 같다. AI가 baselines 필드를 받고 돌려주도록 배포한 뒤 켠다.
+  baseline-sync-enabled: ${AI_BASELINE_SYNC_ENABLED:false}
