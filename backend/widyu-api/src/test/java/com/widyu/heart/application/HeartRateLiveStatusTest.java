@@ -17,9 +17,12 @@ import com.widyu.member.MemberType;
 import com.widyu.member.repository.MemberRepository;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -206,8 +209,31 @@ class HeartRateLiveStatusTest {
         assertThat(response.heartRateStatus()).isEqualTo(HeartRateStatus.CAUTION);
     }
 
+    @Test
+    @DisplayName("보호자 조회 중 샘플이 30초를 넘기면 조회가 끝난 뒤 시각으로 판정해 UNKNOWN을 반환한다")
+    void 보호자_조회_중_샘플이_30초를_넘기면_UNKNOWN을_반환한다() {
+        // given: 조회를 시작할 때는 29.5초 된 샘플이고, 조회가 끝났을 때는 30.5초가 지났다.
+        Member senior = senior("01011950009");
+        Member guardian = guardian("01021950009");
+        save(senior, 176, T0, HeartRateStatus.EMERGENCY);
+        Clock clock = new SteppingClock(
+                T0.plusSeconds(29).plusNanos(500_000_000), T0.plusSeconds(30).plusNanos(500_000_000));
+
+        // when
+        HeartRateStatusResponse response = service(clock)
+                .getHeartRateStatusForViewer(guardian.getId(), senior.getId());
+
+        // then
+        assertThat(response.heartRateStatus()).isEqualTo(HeartRateStatus.UNKNOWN);
+        assertThat(response.heartRate()).isNull();
+    }
+
     /** 최신값 저장소(Redis)는 비어 있다고 본다. 기본 조회는 DB의 마지막 샘플로 대신한다. */
     private HeartRateService service(LocalDateTime now) {
+        return service(Clock.fixed(now.atZone(SEOUL).toInstant(), SEOUL));
+    }
+
+    private HeartRateService service(Clock clock) {
         HeartRateService service = new HeartRateService(
                 mock(HeartRateAnomalyDetector.class),
                 mock(HeartRatePersistenceService.class),
@@ -217,7 +243,7 @@ class HeartRateLiveStatusTest {
                 memberRepository,
                 mock(DegradedEmergencyAlertService.class),
                 mock(SensorProperties.class));
-        ReflectionTestUtils.setField(service, "clock", Clock.fixed(now.atZone(SEOUL).toInstant(), SEOUL));
+        ReflectionTestUtils.setField(service, "clock", clock);
         ReflectionTestUtils.setField(service, "liveDelay", LIVE_DELAY);
         return service;
     }
@@ -232,5 +258,35 @@ class HeartRateLiveStatusTest {
 
     private void save(Member member, int heartRate, LocalDateTime measuredAt, HeartRateStatus status) {
         heartRateEventRepository.save(HeartRateEvent.of(member, heartRate, measuredAt, status, "HIGH", "batch"));
+    }
+
+    /** 읽을 때마다 다음 시각을 주고 마지막 시각에 머무는 시계. 조회 도중 시간이 흐르는 경우를 만든다. */
+    private static final class SteppingClock extends Clock {
+
+        private final Deque<Instant> instants = new ArrayDeque<>();
+
+        private SteppingClock(LocalDateTime... times) {
+            for (LocalDateTime time : times) {
+                instants.add(time.atZone(SEOUL).toInstant());
+            }
+        }
+
+        @Override
+        public Instant instant() {
+            if (instants.size() > 1) {
+                return instants.poll();
+            }
+            return instants.peek();
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return SEOUL;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
     }
 }

@@ -181,10 +181,11 @@ public class HeartRateService {
      * (측정을 막 시작했거나 끊겼다 다시 시작함) 최신값과 같은 값을 준다(LLD-0198).
      */
     private HeartRateStatusResponse getLiveHeartRateStatus(Long memberId) {
-        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime cutoff = LocalDateTime.now(clock).minus(liveDelay);
+        // 신선도는 조회가 끝난 뒤 시각으로 본다. 조회가 늦어져 30초를 넘긴 샘플은 최신값 조회로 넘긴다.
         return heartRateEventRepository
-                .findFirstByMemberIdAndMeasuredAtLessThanEqualOrderByMeasuredAtDesc(memberId, now.minus(liveDelay))
-                .filter(event -> HeartRateFreshness.isFresh(event.getMeasuredAt(), now))
+                .findFirstByMemberIdAndMeasuredAtLessThanEqualOrderByMeasuredAtDesc(memberId, cutoff)
+                .filter(event -> HeartRateFreshness.isFresh(event.getMeasuredAt(), LocalDateTime.now(clock)))
                 .map(event -> HeartRateStatusResponse.from(memberId, event))
                 .orElseGet(() -> getHeartRateStatus(memberId));
     }
