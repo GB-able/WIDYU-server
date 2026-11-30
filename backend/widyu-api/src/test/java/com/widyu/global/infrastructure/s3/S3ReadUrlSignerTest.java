@@ -214,6 +214,9 @@ class S3ReadUrlSignerTest {
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> new S3ReadUrlSigner(uploadService, properties(Duration.ofMillis(2_500)), Clock.systemUTC()))
                 .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new S3ReadUrlSigner(
+                uploadService, properties(Duration.ofSeconds(2).plusNanos(1)), Clock.systemUTC()))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     private static S3Properties properties(Duration ttl) {

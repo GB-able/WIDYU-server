@@ -44,7 +44,7 @@ public class S3ReadUrlSigner {
         Duration configuredTtl = s3Properties.s3().privateReadUrlTtl();
         // X-Amz-Expires는 초 단위라 초 미만 값은 서명 때 잘려 재사용 기한 계산이 어긋난다.
         if (configuredTtl == null || configuredTtl.toSeconds() < 2 || configuredTtl.compareTo(MAX_TTL) > 0
-                || configuredTtl.toMillis() % 1000 != 0) {
+                || configuredTtl.getNano() != 0) {
             throw new IllegalStateException(
                     "cloud.aws.s3.private-read-url-ttl은 초 단위로 2초 이상 7일 이하여야 합니다: " + configuredTtl);
         }
