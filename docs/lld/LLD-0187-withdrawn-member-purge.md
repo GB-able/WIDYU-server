@@ -29,7 +29,7 @@
 ## 2. 범위
 
 ### In scope
-- 변경 모듈: widyu-domain(`Member.personalDataPurgedAt`, `DataPurgeLog.deleted`), widyu-api(정리 작업 서비스, 스케줄러, 대상 정의, JDBC 저장소, `S3ObjectDeletionTaskService.scheduleKeys`, 설정, Flyway V7)
+- 변경 모듈: widyu-domain(`Member.personalDataPurgedAt`, `DataPurgeLog.deleted`), widyu-api(정리 작업 서비스, 스케줄러, 대상 정의, JDBC 저장소, `S3ObjectDeletionTaskService.scheduleKeys`, 설정, Flyway V11)
 - 탈퇴 시각이 30일 지난 회원의 개인 자료 표를 지운다. 회원 행은 묘비로 남긴다.
 - 탈퇴자가 올린 앨범과 딸린 행을 지우고 S3 파일은 삭제 작업 큐로 지운다. 센서 원문과 실증 회차 내보내기 zip의 S3 객체도 같은 큐로 지운다.
 - 실증 참여 기록과 그 회원의 회차(배정, 마커, 내보내기)를 지운다.
@@ -155,7 +155,7 @@ ADR-0043 대안 3은 전체 센서 정리(약 81만 행)에 큐를 기각했다.
 
 ## 8. 영향 범위 / 마이그레이션
 
-- **Flyway V7**: `member.personal_data_purged_at` 추가. 개발 서버 배포 때 적용된다.
+- **Flyway V11**: `member.personal_data_purged_at` 추가. 개발 서버 배포 때 적용된다.
 - **배포하면 바로 지운다.** 되돌릴 수 없다. 멈출 때는 `RETENTION_WITHDRAWAL_PURGE_ENABLED=false`로 재기동한다. 지운 건수는 `data_purge_log`의 `withdrawn.*` 행으로 본다.
 - **첫 실행**: 개발 서버의 기존 탈퇴자 중 30일이 지난 회원이 한꺼번에 대상이 된다. 하룻밤 100명씩 나눠 처리한다.
 - `backend/CLAUDE.md` retention 절, ERD를 갱신한다.
