@@ -92,10 +92,24 @@ public record HeartRateBatchRequest(
         JsonNode location,
 
         /** 계약에서 삭제된 필드(검사기 E6). AI 상황값은 서버가 정한다(#477). */
-        JsonNode context
+        JsonNode context,
+
+        /** 워치의 심박 측정 가능 상태가 바뀐 기록. 선택 필드이며 원문(S3)에만 남는다(LLD-0200). */
+        List<Availability> availability
 ) {
 
-    /** 심박 샘플 1건. {@code bpm == 0}은 {@code accuracy == UNRELIABLE}일 때만 허용한다(검사기 E7). */
+    /** 심박 측정 가능 상태 변화 1건. {@code state}는 Health Services {@code DataTypeAvailability} 이름이다. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Availability(
+            @JsonProperty("ts_ms") Long tsMs,
+            String state
+    ) {
+    }
+
+    /**
+     * 심박 샘플 1건. {@code bpm == 0}은 {@code accuracy}가 {@code UNRELIABLE}·{@code NO_CONTACT}일 때만 허용한다
+     * (검사기 E7, LLD-0200).
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Sample(
             Integer bpm,

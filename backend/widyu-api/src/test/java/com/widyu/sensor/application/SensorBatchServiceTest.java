@@ -46,6 +46,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -1007,6 +1009,97 @@ class SensorBatchServiceTest {
         assertHeartRateRejected(
                 "[{\"bpm\": 0, \"ts_ms\": 1760000000123, \"accuracy\": \"HIGH\"}]",
                 ErrorCode.SENSOR_SAMPLE_INVALID);
+    }
+
+    @Test
+    @DisplayName("피부에 닿지 않은 표본은 bpm 0이어도 받아 묶음을 저장한다")
+    void 피부에_닿지_않은_표본은_bpm_0이어도_받아_저장한다() {
+        // given
+        givenMemberExists();
+        given(sensorBatchRepository.findByBatchId(SensorBatchFixture.HR_BATCH_ID)).willReturn(Optional.empty());
+        given(heartRateBatchService.storeAndAssess(any(), eq(SensorBatchFixture.HR_BATCH_ID), any(), any(), any(), any(), anyLong()))
+                .willReturn(new com.widyu.heart.application.HeartRateBatchService.BatchOutcome(1, 0, 1));
+        byte[] payload = SensorBatchFixture.heartRateBatch("""
+                [
+                          { "bpm": 71, "ts_ms": 1760000000123, "accuracy": "HIGH" },
+                          { "bpm": 0, "ts_ms": 1760000001120, "accuracy": "NO_CONTACT" }
+                        ]""").getBytes(UTF_8);
+
+        // when
+        SensorBatchResultResponse response = service().ingest(MEMBER_ID, payload, SensorIngestChannel.REST);
+
+        // then
+        assertThat(response.result()).isEqualTo(SensorBatchResult.STORED);
+        assertThat(savedBatch().getSampleCount()).isEqualTo(2);
+        then(s3Service).should().uploadBytes(anyString(), eq(payload), anyString());
+    }
+
+    @Test
+    @DisplayName("측정 가능 상태 변화가 실려 오면 기대값 밖 대문자 상태도 받아 묶음을 저장한다")
+    void 측정_가능_상태_변화가_실려_오면_묶음을_저장한다() {
+        // given
+        givenMemberExists();
+        given(sensorBatchRepository.findByBatchId(SensorBatchFixture.HR_BATCH_ID)).willReturn(Optional.empty());
+        given(heartRateBatchService.storeAndAssess(any(), eq(SensorBatchFixture.HR_BATCH_ID), any(), any(), any(), any(), anyLong()))
+                .willReturn(new com.widyu.heart.application.HeartRateBatchService.BatchOutcome(3, 0, 1));
+        String withAvailability = SensorBatchFixture.heartRateBatch(SensorBatchFixture.HR_SAMPLES)
+                .replace("\"on_body\": true", """
+                        "availability": [
+                          { "ts_ms": 1759999990000, "state": "UNAVAILABLE_DEVICE_OFF_BODY" },
+                          { "ts_ms": 1760000000000, "state": "SOME_FUTURE_STATE" }
+                        ], "on_body": true""");
+
+        // when
+        SensorBatchResultResponse response = service().ingest(MEMBER_ID, withAvailability.getBytes(UTF_8), SensorIngestChannel.REST);
+
+        // then
+        assertThat(response.result()).isEqualTo(SensorBatchResult.STORED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[{ \"ts_ms\": 1760000000000, \"state\": \"available\" }]",
+            "[{ \"ts_ms\": 1760000000000 }]",
+            "[{ \"state\": \"AVAILABLE\" }]",
+            "[{ \"ts_ms\": -1, \"state\": \"AVAILABLE\" }]",
+            "[null]"
+    })
+    @DisplayName("측정 가능 상태 변화 항목이 규칙을 어기면 필드 오류로 거부한다")
+    void 측정_가능_상태_변화_항목이_규칙을_어기면_필드_오류로_거부한다(String availability) {
+        // given
+        givenMemberExists();
+        String invalid = SensorBatchFixture.heartRateBatch(SensorBatchFixture.HR_SAMPLES)
+                .replace("\"on_body\": true", "\"availability\": " + availability + ", \"on_body\": true");
+
+        // when & then
+        assertThatThrownBy(() -> service().ingest(MEMBER_ID, invalid.getBytes(UTF_8), SensorIngestChannel.REST))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.SENSOR_BATCH_INVALID);
+        then(s3Service).should(never()).uploadBytes(anyString(), any(), anyString());
+        then(heartRateBatchService).should(never()).storeAndAssess(any(), anyString(), any(), any(), any(), any(), anyLong());
+    }
+
+    @Test
+    @DisplayName("측정 가능 상태 변화가 61개면 필드 오류로 거부한다")
+    void 측정_가능_상태_변화가_61개면_필드_오류로_거부한다() {
+        // given
+        givenMemberExists();
+        StringBuilder availability = new StringBuilder("[");
+        for (int i = 0; i < 61; i++) {
+            if (i > 0) {
+                availability.append(",");
+            }
+            availability.append("{\"ts_ms\": %d, \"state\": \"ACQUIRING\"}".formatted(1_760_000_000_000L + i));
+        }
+        availability.append("]");
+        String tooMany = SensorBatchFixture.heartRateBatch(SensorBatchFixture.HR_SAMPLES)
+                .replace("\"on_body\": true", "\"availability\": " + availability + ", \"on_body\": true");
+
+        // when & then
+        assertThatThrownBy(() -> service().ingest(MEMBER_ID, tooMany.getBytes(UTF_8), SensorIngestChannel.REST))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.SENSOR_BATCH_INVALID);
+        then(s3Service).should(never()).uploadBytes(anyString(), any(), anyString());
     }
 
     @Test
