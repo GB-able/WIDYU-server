@@ -17,8 +17,12 @@ public interface AdminPhotoLocationDocs {
             description = """
                     S3의 `prefix` 아래 사진을 키 사전순으로 최대 `limit`개 읽어 촬영 위치(EXIF GPS, XMP GPS)를 찾습니다.
                     **기본은 세기만 합니다(dry-run).** `apply=true`일 때만 위치를 지운 본문으로 같은 키에 덮어쓰고
-                    감사 로그(`PHOTO_LOCATION_STRIP`)를 남깁니다. 재인코딩하지 않아 화질, 회전, 파일 길이, Content-Type 등
-                    메타데이터는 그대로입니다. 다음 페이지는 응답의 `nextStartAfter`를 `startAfter`로 넘겨 부릅니다.
+                    감사 로그(`PHOTO_LOCATION_STRIP`)를 남깁니다. 감사 저장이 실패하면 `auditLogged=false`로 알리고
+                    덮어쓴 키는 서버 WARN 로그에 남깁니다. 재인코딩하지 않아 화질, 회전, Content-Type 등 헤더는 그대로이고
+                    파일 길이도 같습니다. 단 압축된 XMP에 위치가 있는 PNG는 그 청크를 압축 없는 iTXt로 다시 써서 길이가 달라질 수 있습니다.
+                    덮어쓰기는 읽은 본문의 ETag 조건(If-Match)으로 해 그 사이 바뀌거나 지워진 사진은 건너뜁니다. 헤더만 바뀐 경우는
+                    막지 못하므로 일괄 실행 중에는 해당 경로 객체의 Cache-Control 등 헤더를 바꾸지 않습니다.
+                    다음 페이지는 응답의 `nextStartAfter`를 `startAfter`로 넘겨 부릅니다.
                     `prefix`는 `albums/photos/`, `medication-proof/`, `profile/` 중 하나로 시작해야 합니다.
                     """
     )

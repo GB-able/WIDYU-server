@@ -200,6 +200,11 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
         return s3Properties.s3().baseUrl() + "/" + destinationKey;
     }
 
+    /**
+     * If-Match(ETag)는 본문이 바뀐 경우만 막는다. 같은 본문에서 Cache-Control 등 헤더만 바뀌면 ETag가 같아
+     * GET 당시 헤더로 덮어쓴다. 헤더 변경을 직렬화하는 장치는 두지 않았으므로 일괄 실행 중에는 해당 경로의
+     * 헤더를 바꾸지 않는다(LLD-0196 5.3).
+     */
     @Override
     public boolean overwriteIfUnchanged(String objectKey, DownloadedObject source, byte[] body) {
         try {
