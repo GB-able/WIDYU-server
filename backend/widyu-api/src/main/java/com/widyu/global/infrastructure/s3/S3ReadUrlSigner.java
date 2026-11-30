@@ -69,17 +69,19 @@ public class S3ReadUrlSigner {
     }
 
     private String signedUrl(String objectKey) {
-        long now = clock.millis();
-        // 서명 시각(X-Amz-Date)은 초 단위로 내림한 값이고 만료는 그 시각 + 유효 시간이다. 재사용 기한도 내림한
-        // 시각에서 재야 남은 유효 시간이 절반 아래로 내려가지 않는다(서명이 이 시각 뒤에 일어나므로 서명 시각 >= 내림 값).
-        long signedAtFloor = now - Math.floorMod(now, 1000L);
+        // 시각은 compute 잠금을 얻은 뒤에 읽는다. 잠금을 기다리는 동안 재사용 기한이 지날 수 있다.
         SignedUrl signed = signedUrls.compute(objectKey, (key, cached) -> {
+            long now = clock.millis();
             if (cached != null && now < cached.reuseUntilMillis()) {
                 return cached;
             }
+            // 서명 시각(X-Amz-Date)은 초 단위로 내림한 값이고 만료는 그 시각 + 유효 시간이다. 재사용 기한도 내림한
+            // 시각에서 재야 남은 유효 시간이 절반 아래로 내려가지 않는다(서명이 이 시각 뒤에 일어나므로 서명 시각 >= 내림 값).
+            long signedAtFloor = now - Math.floorMod(now, 1000L);
             return new SignedUrl(s3DirectUploadService.presignGet(key, ttl), signedAtFloor + reuseMillis);
         });
         if (signedUrls.size() > MAX_CACHED_URLS) {
+            long now = clock.millis();
             signedUrls.values().removeIf(entry -> now >= entry.reuseUntilMillis());
             if (signedUrls.size() > MAX_CACHED_URLS) {
                 signedUrls.clear();
