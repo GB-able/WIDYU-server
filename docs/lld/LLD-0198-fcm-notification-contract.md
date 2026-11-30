@@ -161,7 +161,11 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 ### 5.2 단계별 검증
 - `checkEnqueue(type, data)`: `FcmOutboxService.enqueue`가 `dataForEnqueue` 직후 부른다. 대상은 **알림 고유 필수 키**와 `ENQUEUE` 단계 봉투 키다. 전송 단계에서 붙는 공통 키는 이 단계에서 요구하지 않는다.
 - `checkTransport(type, data)`: `FcmHttpTransport`가 최종 data를 만든 뒤 부른다. 대상은 최종 전송 계약 전체(알림 고유 키와 모든 봉투 키)다.
-- 두 메서드는 내부 검사 로직을 공유한다.
+- 두 메서드는 내부 검사 로직(`NotificationContracts.violations`, 도메인 모듈의 순수 함수)을 공유한다. 검증기(`NotificationContractValidator`)는 strict 여부, 로그, 지표만 맡는다.
+- **받는 앱은 접수 단계에서만 안다.** 전송 단계에는 받는 사람 정보가 없어, 앱 전용 키(`KeyRule.only`), 받는 앱 위반(`recipient:`), 받는 앱별 빈 딥링크 판단은 접수 단계에서만 한다. 전송 단계는 앱과 무관한 필수 키와 봉투 키, 그리고 알림센터 행이 없어야 하는 알림의 `notificationId`(`unexpected:notificationId`)를 본다.
+- 전송 검증은 outbox와 저하 경로(`send(FcmDelivery)`)에만 건다. 관리자 테스트 발송은 토큰을 직접 부르는 진단 경로라 계약 대상이 아니다.
+- strict 위반 예외는 생산자 코드를 그대로 거친다. 보호자마다 접수 실패를 잡아 로그만 남기는 생산자(건강 일정 예정 등)에서는 테스트에 예외 대신 "그 보호자 알림 0건"으로 드러난다. 생산자 테스트는 발송 건수를 함께 확인해야 한다.
+- **알려진 위반**(`NotificationContracts.KNOWN_VIOLATIONS`, 키 `타입:규칙`, 값 이슈 번호)은 strict에서도 예외를 내지 않고 로그와 지표만 남긴다. 계약을 느슨하게 하는 대신 쓰는 임시 예외이고, 이슈를 고치면 지운다.
 - 동작은 환경마다 다르다.
   - `fcm.contract.strict=true`(테스트 프로필): 위반이면 예외를 던진다.
   - `false`(개발과 운영): **발송을 막지 않고** WARN 로그와 지표만 남긴다.

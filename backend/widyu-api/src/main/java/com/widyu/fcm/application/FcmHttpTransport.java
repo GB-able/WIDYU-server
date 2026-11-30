@@ -10,6 +10,7 @@ import com.widyu.fcm.dto.FcmSendDto;
 import com.widyu.fcm.DeliveryMode;
 import com.widyu.fcm.NotificationPriority;
 import com.widyu.fcm.NotificationType;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ResourceLoader;
@@ -54,6 +55,7 @@ public class FcmHttpTransport implements FcmTransport {
     private final AccessTokenProvider credentials;
     private final Duration totalTimeout;
     private final Clock clock;
+    private final NotificationContractValidator contractValidator;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private final ExecutorService executor = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
             new SynchronousQueue<>(), Thread.ofPlatform().daemon().name("fcm-http-", 0).factory(),
@@ -61,7 +63,7 @@ public class FcmHttpTransport implements FcmTransport {
 
     @Autowired
     public FcmHttpTransport(FcmMessagingUrl url, ObjectMapper mapper, ResourceLoader loader,
-            FirebaseProperties properties) {
+            FirebaseProperties properties, NotificationContractValidator contractValidator) {
         this(url.value(), mapper, () -> {
             try (var stream = loader.getResource(properties.configPath()).getInputStream()) {
                 GoogleCredentials google = GoogleCredentials.fromStream(stream, BoundedGoogleHttpTransport::new)
@@ -69,7 +71,7 @@ public class FcmHttpTransport implements FcmTransport {
                 google.refreshIfExpired();
                 return google.getAccessToken().getTokenValue();
             }
-        }, properties.http().totalTimeout());
+        }, properties.http().totalTimeout(), Clock.systemUTC(), contractValidator);
     }
 
     FcmHttpTransport(URI endpoint, ObjectMapper mapper, AccessTokenProvider credentials, Duration totalTimeout) {
@@ -77,6 +79,12 @@ public class FcmHttpTransport implements FcmTransport {
     }
 
     FcmHttpTransport(URI endpoint, ObjectMapper mapper, AccessTokenProvider credentials, Duration totalTimeout, Clock clock) {
+        this(endpoint, mapper, credentials, totalTimeout, clock,
+                new NotificationContractValidator(false, new SimpleMeterRegistry()));
+    }
+
+    FcmHttpTransport(URI endpoint, ObjectMapper mapper, AccessTokenProvider credentials, Duration totalTimeout, Clock clock,
+            NotificationContractValidator contractValidator) {
         if (totalTimeout.isZero() || totalTimeout.isNegative()) {
             throw new IllegalArgumentException("firebase.http.total-timeout은 양수여야 합니다.");
         }
@@ -85,6 +93,7 @@ public class FcmHttpTransport implements FcmTransport {
         this.credentials = credentials;
         this.totalTimeout = totalTimeout;
         this.clock = clock;
+        this.contractValidator = contractValidator;
     }
 
     @Override
@@ -99,6 +108,10 @@ public class FcmHttpTransport implements FcmTransport {
 
     @Override
     public Result send(FcmDelivery delivery, BooleanSupplier beforeSend) {
+        // 관리자 테스트 발송(토큰 직접 호출)은 계약 대상이 아니라 outbox와 저하 경로만 검사한다.
+        FcmSendDto dto = delivery.message();
+        contractValidator.checkTransport(dto.notificationType(),
+                () -> transportData(dto, dto.notificationType(), delivery.notificationId(), delivery.id()));
         return send(delivery.token(), delivery.message(), beforeSend,
                 delivery.notificationId(), delivery.expiresAt(), delivery.id());
     }
@@ -143,25 +156,7 @@ public class FcmHttpTransport implements FcmTransport {
         if (type != null && type.deliveryMode() == DeliveryMode.DATA_ONLY) {
             message.notification(null);
         }
-        HashMap<String, String> data = new HashMap<>(dto.data());
-        // 배포 전에 저장된 outbox 행의 옛 type 키를 notificationType으로 옮긴다(LLD-0109).
-        String legacyType = data.remove("type");
-        if (legacyType != null) {
-            data.putIfAbsent("notificationType", legacyType);
-        }
-        if (notificationId != null) {
-            data.put("notificationId", notificationId.toString());
-        } else {
-            data.remove("notificationId");
-        }
-        addTypeData(data, type);
-        // 긴급 알림만 이 전송 건 ID를 실어 앱이 폰 도착을 알려 올 수 있게 한다(LLD-0181).
-        if (deliveryId != null && FcmDeliveryReceiptService.tracksDeviceReceipt(type)) {
-            data.put("deliveryId", deliveryId.toString());
-        }
-        // 재시도면 다시 보내는 시각으로 바뀐다(#1167).
-        data.put("sentAt", SENT_AT.format(clock.instant()));
-        message.data(data);
+        message.data(transportData(dto, type, notificationId, deliveryId));
         if (expiresAt != null) {
             Instant now = clock.instant();
             if (!expiresAt.isAfter(now)) {
@@ -212,6 +207,30 @@ public class FcmHttpTransport implements FcmTransport {
         JsonNode error = errorOf(response.body());
         return Result.rejected(permanentToken(error), rejectionDetail(response.statusCode(), error))
                 .withSentBody(sentBody);
+    }
+
+    /** 기기로 가는 최종 data. 검증기와 실제 전송이 같은 값을 보도록 한곳에서 만든다. */
+    private Map<String, String> transportData(FcmSendDto dto, NotificationType type, Long notificationId,
+            Long deliveryId) {
+        HashMap<String, String> data = new HashMap<>(dto.data());
+        // 배포 전에 저장된 outbox 행의 옛 type 키를 notificationType으로 옮긴다(LLD-0109).
+        String legacyType = data.remove("type");
+        if (legacyType != null) {
+            data.putIfAbsent("notificationType", legacyType);
+        }
+        if (notificationId != null) {
+            data.put("notificationId", notificationId.toString());
+        } else {
+            data.remove("notificationId");
+        }
+        addTypeData(data, type);
+        // 긴급 알림만 이 전송 건 ID를 실어 앱이 폰 도착을 알려 올 수 있게 한다(LLD-0181).
+        if (deliveryId != null && FcmDeliveryReceiptService.tracksDeviceReceipt(type)) {
+            data.put("deliveryId", deliveryId.toString());
+        }
+        // 재시도면 다시 보내는 시각으로 바뀐다(#1167).
+        data.put("sentAt", SENT_AT.format(clock.instant()));
+        return data;
     }
 
     private void addTypeData(Map<String, String> data, NotificationType type) {

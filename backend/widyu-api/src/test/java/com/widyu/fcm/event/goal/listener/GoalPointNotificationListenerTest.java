@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmOutboxService;
 import com.widyu.fcm.dto.FcmSendDto;
@@ -129,6 +131,39 @@ class GoalPointNotificationListenerTest {
         assertThat(message.getAllValues().get(0).dataForEnqueue("G02:H:11:2")).containsEntry("deepLink", "/goal");
         assertThat(message.getAllValues().get(1).title()).isEqualTo("부모님 님이 목표 2개를 달성했어요!");
         assertThat(message.getAllValues().get(1).deepLink()).isEqualTo("/goal?seniorId=1");
+    }
+
+    @Test
+    @DisplayName("목표를 달성하면 시니어와 보호자 알림이 계약을 지키고 seniorId는 시니어 프로필 ID가 아닌 회원 ID다")
+    void 목표를_달성하면_알림이_계약을_지키고_seniorId는_회원_ID다() {
+        // given: 회원 ID와 시니어 프로필 ID를 다른 값으로 둔다(LLD-0198 AC4)
+        Member senior = member(1L, MemberType.SENIOR, "부모님");
+        Member guardian = member(2L, MemberType.GUARDIAN, "보호자");
+        Family family = Family.createFamily("ABC123");
+        ReflectionTestUtils.setField(family, "id", 3L);
+        SeniorProfile profile = SeniorProfile.createSeniorProfile(
+                senior, family, "서울", "INV1234", LocalDate.of(1950, 1, 1));
+        ReflectionTestUtils.setField(profile, "id", 900L);
+        given(seniorProfileRepository.findByMemberId(1L)).willReturn(Optional.of(profile));
+        given(familyMembershipRepository.findAllByFamilyIdWithGuardian(3L))
+                .willReturn(List.of(FamilyMembership.createMembership(family, guardian)));
+        ArgumentCaptor<FcmSendDto> message = ArgumentCaptor.forClass(FcmSendDto.class);
+
+        // when
+        listener.onGoalAchieved(GoalAchievedEvent.forHealthSchedule(1L, 8L, 100L));
+        listener.onGoalsAchieved(GoalsAchievedEvent.forHealthSchedules(1L, List.of(12L, 11L), 200L));
+
+        // then: 시니어, 보호자 순서로 두 번씩 접수된다
+        then(outboxService).should(org.mockito.Mockito.times(4)).enqueue(org.mockito.ArgumentMatchers.anyLong(),
+                message.capture());
+        List<FcmSendDto> sent = message.getAllValues();
+        List<Recipient> recipients = List.of(Recipient.SENIOR, Recipient.GUARDIAN, Recipient.SENIOR, Recipient.GUARDIAN);
+        for (int i = 0; i < sent.size(); i++) {
+            assertThat(FcmContractAssertions.violations(sent.get(i), recipients.get(i))).isEmpty();
+            assertThat(FcmContractAssertions.deepLinkMatches(sent.get(i), recipients.get(i))).isTrue();
+            assertThat(FcmContractAssertions.enqueued(sent.get(i))).containsEntry("seniorId", "1");
+        }
+        assertThat(FcmContractAssertions.enqueued(sent.get(0))).containsEntry("entityId", "8");
     }
 
     private Member member(Long id, MemberType type, String name) {

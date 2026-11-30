@@ -13,7 +13,9 @@ import static com.widyu.fcm.NotificationContracts.IdKind.NONE;
 import static com.widyu.fcm.NotificationContracts.Recipient.GUARDIAN;
 import static com.widyu.fcm.NotificationContracts.Recipient.SENIOR;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -65,6 +67,13 @@ public final class NotificationContracts {
             "deliveryId", new EnvelopeRule(Presence.CONDITIONAL, Stage.TRANSPORT,
                     "CRITICAL이고 DATA_ONLY가 아닌 outbox 발송일 때"),
             "sentAt", new EnvelopeRule(Presence.REQUIRED, Stage.TRANSPORT, null));
+
+    /** 이슈로 고칠 때까지 strict 모드에서도 예외를 내지 않는 알려진 위반. 키는 "타입:규칙", 값은 이슈 번호. */
+    public static final Map<String, String> KNOWN_VIOLATIONS = Map.of(
+            "SAFETY_SELF_CHECK:missing:entityId", "#1198",
+            "SAFETY_SELF_CHECK:missing:eventId", "#1198",
+            "SAFETY_SELF_CHECK:missing:deepLink", "#1198",
+            "SAFETY_SELF_CHECK:unexpected:notificationId", "#1198");
 
     private static final Map<NotificationType, NotificationContract> CONTRACTS = new EnumMap<>(NotificationType.class);
 
@@ -171,6 +180,69 @@ public final class NotificationContracts {
     /** 계약이 없는 타입이면 null. 완전성 테스트가 모든 타입에 계약이 있음을 보장한다. */
     public static NotificationContract of(NotificationType type) {
         return CONTRACTS.get(type);
+    }
+
+    /** DTO 타입이 비어도 data의 notificationType이 등록 타입이면 앱은 그 타입으로 처리하므로 그 타입으로 본다. 둘 다 아니면 null(레거시). */
+    public static NotificationType resolve(NotificationType dtoType, Map<String, String> data) {
+        if (dtoType != null) {
+            return dtoType;
+        }
+        String name = data.get("notificationType");
+        for (NotificationType type : NotificationType.values()) {
+            if (type.name().equals(name)) {
+                return type;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 런타임에 판단할 수 있는 계약 위반 규칙(missing:키, blank:deepLink, unexpected:notificationId, recipient:앱).
+     * recipient가 null이면(전송 단계) 앱 전용 키와 받는 앱 판단을 하지 않는다.
+     * 조건부 키, ID 의미, 딥링크 최종 값은 경로를 알아야 해서 생성 경로 테스트가 본다(LLD-0198 5.3).
+     */
+    public static List<String> violations(NotificationType type, Recipient recipient, Stage stage,
+                                          Map<String, String> data) {
+        NotificationContract contract = CONTRACTS.get(type);
+        List<String> rules = new ArrayList<>();
+        if (recipient != null && !contract.recipients().contains(recipient)) {
+            rules.add("recipient:" + recipient);
+        }
+        for (Map.Entry<String, EnvelopeRule> envelope : ENVELOPE.entrySet()) {
+            String key = envelope.getKey();
+            EnvelopeRule rule = envelope.getValue();
+            if (rule.presence() != Presence.REQUIRED || rule.stage().compareTo(stage) > 0) {
+                continue;
+            }
+            if (!data.containsKey(key)) {
+                rules.add("missing:" + key);
+            } else if (data.get(key).isBlank() && (!"deepLink".equals(key) || needsDeepLink(type, recipient))) {
+                rules.add("blank:" + key);
+            }
+        }
+        if (stage == Stage.TRANSPORT && data.containsKey("notificationId")
+                && type.deliveryMode() != DeliveryMode.PUSH_AND_CENTER) {
+            rules.add("unexpected:notificationId");
+        }
+        for (Map.Entry<String, KeyRule> key : contract.keys().entrySet()) {
+            KeyRule rule = key.getValue();
+            boolean appliesHere = rule.only() == null || rule.only() == recipient;
+            if (rule.presence() == Presence.REQUIRED && appliesHere && isBlank(data.get(key.getKey()))) {
+                rules.add("missing:" + key.getKey());
+            }
+        }
+        return rules;
+    }
+
+    private static boolean needsDeepLink(NotificationType type, Recipient recipient) {
+        if (recipient != null) {
+            return !deepLinks(type, recipient).isEmpty();
+        }
+        return CONTRACTS.get(type).recipients().stream().noneMatch(r -> deepLinks(type, r).isEmpty());
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /** 받는 앱이 받아야 하는 최종 딥링크 후보. 비어 있으면 목적지가 없는 알림이라 deepLink는 빈 문자열이다. */

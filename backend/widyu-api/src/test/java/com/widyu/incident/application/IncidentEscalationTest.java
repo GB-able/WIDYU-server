@@ -7,6 +7,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmOutboxService;
 import com.widyu.fcm.dto.FcmSendDto;
@@ -455,6 +457,9 @@ class IncidentEscalationTest {
                 .containsEntry("notificationType", "HEART_RATE_EMERGENCY")
                 .containsEntry("seniorName", "시니어")
                 .doesNotContainKeys("incidentRef", "type", "priority", "foregroundPresentation", "phoneNumber");
+        // 정상 경로에서는 조건부 사건 키와 이름이 모두 있어야 한다(LLD-0198 AC8).
+        assertThat(FcmContractAssertions.violations(message, Recipient.GUARDIAN)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(message, Recipient.GUARDIAN)).isTrue();
         if (decisionId != null) {
             assertThat(message.dataForEnqueue("inc-1")).containsEntry("decisionId", decisionId);
         } else {

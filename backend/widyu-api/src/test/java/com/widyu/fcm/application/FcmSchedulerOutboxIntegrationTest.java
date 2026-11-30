@@ -57,7 +57,7 @@ import static org.mockito.BDDMockito.*;
 @ActiveProfiles("test")
 @EnableConfigurationProperties({FcmDeliveryProperties.class, FirebaseProperties.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JpaAuditingConfig.class, FcmService.class, FcmOutboxService.class, FcmOutboxTransactions.class,
+@Import({JpaAuditingConfig.class, StrictContractValidatorConfig.class, FcmService.class, FcmOutboxService.class, FcmOutboxTransactions.class,
         FcmEligibility.class, NotificationSettingService.class,         WalkNotificationListener.class, HealthScheduleNotificationListener.class})
 class FcmSchedulerOutboxIntegrationTest {
     /** 14:20 회차의 조회 창은 [15:20, 15:30)이다. 실행 시각의 밀리초는 버린다(LLD-0105). */

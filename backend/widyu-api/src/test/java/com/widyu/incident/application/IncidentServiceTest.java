@@ -15,6 +15,9 @@ import static org.mockito.Mockito.never;
 
 import com.widyu.decision.DecisionRecord;
 import com.widyu.fcm.FcmCategory;
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmService;
 import com.widyu.fcm.application.FcmOutboxService;
@@ -142,6 +145,7 @@ class IncidentServiceTest {
                 .containsEntry("entityId", opened.getIncidentRef())
                 .containsEntry("deepLink", "");
         assertThat(message.getValue().emergency()).isTrue();
+        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.SENIOR)).isEmpty();
     }
 
     @Test
@@ -229,6 +233,11 @@ class IncidentServiceTest {
         then(fcmService).should().sendMessageToUser(eq(SENIOR_ID), message.capture());
         assertThat(message.getValue().title()).isEqualTo("괜찮으세요?");
         assertThat(message.getValue().notificationType()).isNull();
+        // 알려진 위반(#1198): 사건 ID가 data에 없어 위듀 앱이 본인확인 화면을 열지 못한다.
+        // 고치면 이 검사가 실패하므로 위반이 없다는 기대값으로 바꾸고 KNOWN_VIOLATIONS에서 지운다.
+        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.SENIOR))
+                .containsExactlyInAnyOrder("missing:eventId", "missing:deepLink", "missing:entityId")
+                .allMatch(rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey("SAFETY_SELF_CHECK:" + rule));
     }
 
     @Test

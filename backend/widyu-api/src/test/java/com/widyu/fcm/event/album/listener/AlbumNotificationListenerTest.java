@@ -16,6 +16,8 @@ import com.widyu.album.Album;
 import com.widyu.album.repository.AlbumRepository;
 import com.widyu.album.repository.AlbumUnlockRepository;
 import com.widyu.album.repository.AlbumViewRepository;
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.DeliveryMode;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmService;
@@ -148,7 +150,8 @@ class AlbumNotificationListenerTest {
         assertThat(captor.getValue().title()).isEqualTo("시니어 님이 새로운 소식을 전했어요!");
         assertThat(captor.getValue().seniorId()).isEqualTo(1L);
         assertThat(captor.getValue().dataForEnqueue("event-3").get("deepLink"))
-                .isEqualTo(GuardianDeepLinks.post("10"));
+                .isEqualTo(GuardianDeepLinks.post("10"));        assertThat(FcmContractAssertions.violations(captor.getValue(), Recipient.GUARDIAN)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(captor.getValue(), Recipient.GUARDIAN)).isTrue();
     }
 
     @Test
@@ -174,6 +177,11 @@ class AlbumNotificationListenerTest {
         assertThat(captor.getAllValues().get(1).dataForEnqueue("e-2").get("deepLink"))
                 .isEqualTo(GuardianDeepLinks.postComment("10", "21"));
         assertThat(captor.getAllValues().get(1).title()).isEqualTo("시니어 님이 댓글에 답글을 달았어요!");
+        assertThat(captor.getAllValues()).allSatisfy(message -> {
+            assertThat(FcmContractAssertions.violations(message, Recipient.GUARDIAN)).isEmpty();
+            assertThat(FcmContractAssertions.deepLinkMatches(message, Recipient.GUARDIAN)).isTrue();
+            assertThat(FcmContractAssertions.enqueued(message)).containsEntry("seniorId", "1");
+        });
     }
 
     @Test

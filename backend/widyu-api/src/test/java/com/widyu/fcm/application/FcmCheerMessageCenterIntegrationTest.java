@@ -40,7 +40,7 @@ import org.springframework.test.context.ActiveProfiles;
 @DataJpaTest
 @ActiveProfiles("test")
 @EnableConfigurationProperties({FcmDeliveryProperties.class, FirebaseProperties.class})
-@Import({JpaAuditingConfig.class, FcmService.class, FcmOutboxService.class, FcmEligibility.class,
+@Import({JpaAuditingConfig.class, StrictContractValidatorConfig.class, FcmService.class, FcmOutboxService.class, FcmEligibility.class,
         NotificationSettingService.class, NotificationCenterService.class, FamilyAccessService.class})
 class FcmCheerMessageCenterIntegrationTest {
     @Autowired private FcmService fcmService;

@@ -7,6 +7,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 
 import com.widyu.decision.DecisionRecord;
+import com.widyu.fcm.application.StrictContractValidatorConfig;
 import com.widyu.decision.repository.DecisionRecordRepository;
 import com.widyu.fcm.MemberFcmToken;
 import com.widyu.fcm.FcmOutbox;
@@ -68,7 +69,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
 @ActiveProfiles("test")
-@Import({JpaAuditingConfig.class, HeartRateEmergencyNotificationService.class,
+@Import({JpaAuditingConfig.class, StrictContractValidatorConfig.class, HeartRateEmergencyNotificationService.class,
         IncidentService.class, IncidentRespondTransaction.class, IncidentEscalation.class, FcmOutboxService.class})
 class HeartRateEmergencyAfterCommitOutboxTest {
     @Autowired private PlatformTransactionManager transactionManager;

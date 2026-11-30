@@ -9,6 +9,8 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.DeliveryMode;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmService;
@@ -118,6 +120,12 @@ class HealthScheduleNotificationListenerTest {
                 .containsEntry("entityId", "10");
         assertThat(guardian.relatedMemberId()).isEqualTo(1L);
         assertThat(captor.getAllValues().get(2).eventId()).isEqualTo(guardian.eventId()).isNotBlank();
+        assertThat(FcmContractAssertions.violations(captor.getAllValues().get(0), Recipient.SENIOR)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(captor.getAllValues().get(0), Recipient.SENIOR)).isTrue();
+        assertThat(FcmContractAssertions.violations(guardian, Recipient.GUARDIAN)).isEmpty();
+        // 알려진 위반(#1200): 보호자 딥링크에 seniorId가 없어 위듀케어가 일정 주인을 고르지 못한다.
+        // 고치면 이 검사가 실패하므로 isTrue로 바꾼다.
+        assertThat(FcmContractAssertions.deepLinkMatches(guardian, Recipient.GUARDIAN)).isFalse();
     }
 
     @Test
