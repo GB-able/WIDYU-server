@@ -313,6 +313,28 @@ class RunExportAssemblerTest {
     }
 
     @Test
+    @DisplayName("기압이 실린 IMU 묶음은 회차 내보내기 줄에 기압 값이 원문 그대로 실린다")
+    void 기압이_실린_IMU_묶음은_내보내기_줄에_기압이_그대로_실린다() throws IOException {
+        // given: 첫 워치 묶음 원문에 기압 축을 더한다(LLD-0212)
+        CollectionRun run = givenSyntheticRun();
+        String key = "sensor/1023/%s/imu_watch/1.json".formatted(WATCH_DEVICE);
+        ObjectNode payload = (ObjectNode) MAPPER.readTree(
+                RunExportFixture.syntheticRun().payloadsByS3Key().get(key));
+        JsonNode baro = MAPPER.readTree("""
+                {"fs_hz_requested":10,"n":2,"t0_elapsed_ns":"1000","dt_ns":[100000000],"hpa":[1013.25,1013.31]}""");
+        payload.set("baro", baro);
+        given(s3Service.downloadBytes(key))
+                .willReturn(MAPPER.writeValueAsString(payload).getBytes(StandardCharsets.UTF_8));
+
+        // when
+        assembler().build(run, workDir);
+
+        // then
+        JsonNode line = readStream("imu_watch_%s.jsonl".formatted(WATCH_DEVICE)).get(0);
+        assertThat(line.get("baro")).isEqualTo(baro);
+    }
+
+    @Test
     @DisplayName("보강 배치는 backfill_for가 배열이고 보강이 아니면 null이다")
     void 보강_배치는_backfill_for가_배열이고_보강이_아니면_null이다() throws IOException {
         // given

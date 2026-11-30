@@ -73,6 +73,7 @@ public final class SensorBatchValidator {
         if (request.gyro() != null) {
             validateAxis(request.gyro(), request.gyro().mrads());
         }
+        validateBaro(request);
         if (request.trigger() != null && request.trigger().eventElapsedNs() != null) {
             parseElapsedNs(request.trigger().eventElapsedNs());
         }
@@ -210,6 +211,32 @@ public final class SensorBatchValidator {
             }
         }
         parseElapsedNs(axis.t0ElapsedNs());
+    }
+
+    /**
+     * 기압 축(LLD-0212). 시간축 규칙은 가속도와 같고 값은 n개의 hPa다. 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1).
+     * 자이로 보강 묶음은 자이로만 싣는다.
+     */
+    private void validateBaro(SensorBatchRequest request) {
+        SensorBatchRequest.Baro baro = request.baro();
+        if (baro == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(request.gyroBackfill())) {
+            throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
+        }
+        if (baro.n() == null || baro.n() < 1 || baro.n() > MAX_SAMPLES
+                || baro.fsHzRequested() == null || baro.fsHzRequested() <= 0
+                || baro.dtNs() == null || baro.dtNs().size() != baro.n() - 1
+                || baro.hpa() == null || baro.hpa().size() != baro.n() || baro.hpa().contains(null)) {
+            throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
+        }
+        for (Long interval : baro.dtNs()) {
+            if (interval == null || interval <= 0 || interval > MAX_DT_NS) {
+                throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
+            }
+        }
+        parseElapsedNs(baro.t0ElapsedNs());
     }
 
     /** 10진 정수 문자열을 long으로. 형식이 아니거나 long 범위를 넘으면 거부한다(검사기 A3). */

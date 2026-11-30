@@ -34,6 +34,10 @@ public interface SensorBatchDocs {
                     시간축이 독립이라 샘플 수가 달라도 됩니다. `dt_ns`는 길이 `n-1`, 값 배열은 `n`행 3열입니다.
                     자이로가 없으면 `gyro: null`로 보냅니다. **0 배열로 채우지 마십시오** — 정지 상태로 읽힙니다.
 
+                    **기압(선택)**: `baro`는 `{fs_hz_requested, n, t0_elapsed_ns, dt_ns, hpa}`입니다. 시간축 규칙은
+                    가속도와 같고 `hpa`는 길이 `n`인 hPa 소수 배열입니다. 재지 않았으면 생략하거나 `null`로 보냅니다.
+                    자이로 보강 배치에는 싣지 않습니다.
+
                     **모르는 필드**는 거절하지 않습니다. 원문이 그대로 보관되므로 손실이 없습니다.
                     """,
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(

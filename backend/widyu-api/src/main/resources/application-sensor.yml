@@ -18,6 +18,9 @@ sensor:
     # 워치가 설정을 다시 읽을 권고 주기. 실제 주기는 앱 정책이다(FE F9).
     refresh-sec: 60
     default-collection-mode: ${SENSOR_DEFAULT_COLLECTION_MODE:product}
+    # 기압(LLD-0212). 낙상 때 손목 높이 변화를 본다(1 hPa ≈ 8 m). 묶음 주기는 batch-sec를 따른다.
+    baro-enabled: ${SENSOR_BARO_ENABLED:true}
+    baro-fs-hz: ${SENSOR_BARO_FS_HZ:10}
 
   # 회차 내보내기(LLD-0050). 값 집합이 미정인 상수는 여기서 바꾼다.
   export:

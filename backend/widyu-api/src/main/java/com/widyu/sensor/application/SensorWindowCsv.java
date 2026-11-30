@@ -152,7 +152,43 @@ final class SensorWindowCsv {
         List<String> rows = new ArrayList<>();
         addAxis(rows, batch, request, request.acc(), "acc", window);
         addAxis(rows, batch, request, request.gyro(), "gyro", window);
+        addBaro(rows, batch, request, window);
         return rows;
+    }
+
+    /** 기압 표본은 같은 열에 sensor=baro, x=hPa, y·z 빈칸으로 싣는다(LLD-0212). 시각 환산은 축과 같다. */
+    private static void addBaro(List<String> rows, SensorBatch batch, SensorBatchRequest request, Window window) {
+        SensorBatchRequest.Baro baro = request.baro();
+        if (baro == null) {
+            return;
+        }
+        if (baro.n() == null || baro.n() < 1 || baro.hpa() == null || baro.hpa().size() != baro.n()
+                || baro.dtNs() == null || baro.dtNs().size() != baro.n() - 1 || baro.t0ElapsedNs() == null) {
+            throw new IllegalArgumentException("기압 구조 손상");
+        }
+        try {
+            long elapsedNs = Long.parseLong(baro.t0ElapsedNs());
+            long anchorElapsedNs = Long.parseLong(request.clock().anchorElapsedNs());
+            long anchorEpochMs = request.clock().anchorEpochMs();
+            for (int index = 0; index < baro.n(); index++) {
+                if (index > 0) {
+                    elapsedNs = Math.addExact(elapsedNs, baro.dtNs().get(index - 1));
+                }
+                long ts = Math.addExact(anchorEpochMs,
+                        Math.floorDiv(Math.subtractExact(elapsedNs, anchorElapsedNs), NANOS_PER_MILLI));
+                if (!window.contains(ts)) {
+                    continue;
+                }
+                Double hpa = baro.hpa().get(index);
+                if (hpa == null) {
+                    throw new IllegalArgumentException("기압 표본 손상");
+                }
+                rows.add(line(window.phase(ts), kst(ts), ts, batch.getDeviceId(), batch.getStream(),
+                        batch.getBatchId(), "baro", hpa, null, null, "hPa"));
+            }
+        } catch (ArithmeticException | NumberFormatException | NullPointerException e) {
+            throw new IllegalArgumentException("기압 시각 환산 불가");
+        }
     }
 
     /** 표본 시각 = anchor_epoch_ms + floor((t0 + 누적 dt - anchor_elapsed) / 1e6). 닫은 PR #880과 같은 식이다. */

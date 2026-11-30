@@ -18,7 +18,9 @@ public record SensorConfigResponse(
         int locationMoveSec,
         int locationKeepaliveSec,
         int heartbeatSec,
-        int refreshSec
+        int refreshSec,
+        boolean baroEnabled,
+        int baroFsHz
 ) {
 
     public static SensorConfigResponse of(SensorProperties.Config config, String collectionMode) {
@@ -34,6 +36,8 @@ public record SensorConfigResponse(
                 config.locationMoveSec(),
                 config.locationKeepaliveSec(),
                 config.heartbeatSec(),
-                config.refreshSec());
+                config.refreshSec(),
+                config.baroEnabled(),
+                config.baroFsHz());
     }
 }

@@ -72,6 +72,8 @@ public record SensorBatchRequest(
 
         Axis gyro,
 
+        Baro baro,
+
         @Valid
         Trigger trigger,
 
@@ -186,5 +188,18 @@ public record SensorBatchRequest(
             @JsonProperty("original_run_id") String originalRunId,
             @JsonProperty("original_session_id") String originalSessionId,
             @JsonProperty("resent_at_ms") Long resentAtMs
+    ) {}
+
+    /**
+     * 기압(LLD-0212). 가속도와 같은 묶음, 같은 시계 기준으로 오되 시간축은 독립이다. 값은 hPa 소수다.
+     * 생략하거나 null이면 기압을 재지 않은 묶음이다(지금 앱 하위 호환).
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Baro(
+            @JsonProperty("fs_hz_requested") Double fsHzRequested,
+            Integer n,
+            @JsonProperty("t0_elapsed_ns") String t0ElapsedNs,
+            @JsonProperty("dt_ns") List<Long> dtNs,
+            List<Double> hpa
     ) {}
 }

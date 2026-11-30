@@ -83,7 +83,7 @@ class SensorConfigServiceTest {
     void 기본_수집_모드가_비어_있으면_product로_본다() {
         // when
         SensorProperties.Config config = new SensorProperties.Config(
-                "continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, null);
+                "continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, null, true, 10);
 
         // then
         assertThat(config.defaultCollectionMode()).isEqualTo("product");
@@ -94,7 +94,7 @@ class SensorConfigServiceTest {
     void 기본_수집_모드가_허용값이_아니면_예외가_발생한다() {
         // when & then
         assertThatThrownBy(() -> new SensorProperties.Config(
-                "continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, "experiment"))
+                "continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, "experiment", true, 10))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -120,6 +120,9 @@ class SensorConfigServiceTest {
         assertThat(response.heartbeatSec()).isEqualTo(60);
         // 워치가 다시 읽을 권고 주기다.
         assertThat(response.refreshSec()).isEqualTo(60);
+        // 기압 사용 여부와 표본율(LLD-0212).
+        assertThat(response.baroEnabled()).isTrue();
+        assertThat(response.baroFsHz()).isEqualTo(10);
     }
 
     private SensorConfigService service() {
