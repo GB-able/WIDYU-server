@@ -235,10 +235,13 @@ public final class NotificationContracts {
         }
         for (Map.Entry<String, KeyRule> key : contract.keys().entrySet()) {
             KeyRule rule = key.getValue();
-            boolean appliesHere = rule.only() == null || rule.only() == recipient;
+            // 앱 전용 키는 그 앱 수신에서만 본다. 받는 앱을 모르는 전송 단계에서는 접수 단계 검사에 맡긴다.
+            if (rule.only() != null && rule.only() != recipient) {
+                continue;
+            }
             String value = data.get(key.getKey());
             if (isBlank(value)) {
-                if (rule.presence() == Presence.REQUIRED && appliesHere) {
+                if (rule.presence() == Presence.REQUIRED) {
                     rules.add("missing:" + key.getKey());
                 }
             } else if (!formatOk(rule.idKind(), value)) {

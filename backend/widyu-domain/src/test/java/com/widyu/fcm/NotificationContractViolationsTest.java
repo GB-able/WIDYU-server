@@ -204,6 +204,29 @@ class NotificationContractViolationsTest {
     }
 
     @Test
+    @DisplayName("보호자 전용 키가 다른 앱이나 전송 단계 payload에 실리면 누락과 형식 모두 보지 않는다")
+    void 앱_전용_키는_그_앱_수신에서만_형식을_본다() {
+        // given
+        Map<String, String> data = payload(NotificationType.HEALTH_SCHEDULE_UPCOMING, Recipient.SENIOR);
+        data.put("seniorId", "unknown");
+        data.put("sentAt", "2026-11-30T00:00:00Z");
+        data.put("notificationId", "1");
+
+        // when
+        List<String> toSenior = NotificationContracts.violations(
+                NotificationType.HEALTH_SCHEDULE_UPCOMING, Recipient.SENIOR, Stage.ENQUEUE, data);
+        List<String> atTransport = NotificationContracts.violations(
+                NotificationType.HEALTH_SCHEDULE_UPCOMING, null, Stage.TRANSPORT, data);
+        List<String> toGuardian = NotificationContracts.violations(
+                NotificationType.HEALTH_SCHEDULE_UPCOMING, Recipient.GUARDIAN, Stage.ENQUEUE, data);
+
+        // then
+        assertThat(toSenior).isEmpty();
+        assertThat(atTransport).isEmpty();
+        assertThat(toGuardian).containsExactly("format:seniorId");
+    }
+
+    @Test
     @DisplayName("공통 키 값이 null이면 예외 없이 누락으로 보고 나머지 키도 계속 검사한다")
     void 공통_키_값이_null이면_누락으로_보고_계속_검사한다() {
         // given
