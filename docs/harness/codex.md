@@ -105,7 +105,7 @@ python3 scripts/harness/test-pre-edit-branch-guard.py
 | commit | 요청 범위에서 실행, 하네스 변경 파일 포함, 기존 staged 사용자 변경 보존 |
 | pr | LLD 또는 N/A 사유, 실제 diff·검증 증거, fork head/base 및 기존 PR 갱신 |
 
-Claude는 CLAUDE.md 지침을 읽는다. 필요하면 `bash scripts/harness/install-hooks.sh`로 스킬 링크를 준비한다. Claude 훅은 브랜치 가드, 위험 명령 가드, 감사 로그뿐이다. 편집 정적 검사, 종료 검수(정적·컴파일·Codex), push·PR 게이트는 #1173 실험 뒤 걷어냈다(LLD-0193). 규칙 검사는 CI가, 의미 검수는 필요할 때 `codex-review.sh --base`로 직접 한다. Codex 기본 경로에서는 이 Stop 스크립트나 codex-review.sh를 자동 호출하지 않는다. 개인 Codex 재개 기록은 gitignore된 `.codex/RESUME.md`를 사용할 수 있다.
+Claude는 CLAUDE.md 지침을 읽는다. 필요하면 `bash scripts/harness/install-hooks.sh`로 스킬 링크를 준비한다. Claude 훅은 브랜치 가드, 위험 명령 가드(push·PR 게이트 포함), 감사 로그다. 편집 정적 검사와 종료 검수(정적·컴파일·Codex)는 #1173 실험 뒤 걷어냈다(LLD-0193). push·PR 게이트는 같은 PR에서 지웠다가, 게이트 BLOCKER 99개 지적의 90%가 맞았다는 분석으로 #1190에서 되살렸다(LLD-0093). 규칙 검사는 CI가, 의미 검수는 push 전 `codex-review.sh --base`가 맡는다. Codex 기본 경로에서도 codex-review.sh를 자동 호출하지 않는다. push·PR 게이트가 검수 기록을 요구할 뿐이다. 개인 Codex 재개 기록은 gitignore된 `.codex/RESUME.md`를 사용할 수 있다.
 
 ## 참고한 문서와 공개 사례
 

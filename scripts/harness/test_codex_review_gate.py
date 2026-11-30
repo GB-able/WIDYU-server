@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""codex-review.sh 커밋 범위 검수(LLD-0093)와 push·PR 게이트 제거(LLD-0193) 회귀 테스트.
+"""LLD-0093 커밋 범위 검수·push/PR 게이트 회귀 테스트.
+
+종료 훅(on-stop.sh)은 LLD-0193으로 지워 그 위치 보정 테스트는 없다. 게이트는 #1190으로 되살렸다.
 
 실행: python3 -m unittest discover -s scripts/harness -p 'test_*.py'
 
@@ -41,7 +43,7 @@ def commit_file(repo, rel, text="x\n"):
     git(repo, "commit", "-q", "-m", f"add {rel}")
 
 
-class CodexReviewTest(unittest.TestCase):
+class GateTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
@@ -108,20 +110,80 @@ class CodexReviewTest(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout.strip()), (0, "NO_JAVA_CHANGES"))
         self.assertIsNone(self.record(self.java_wt))
 
-    # ── LLD-0193: 게이트 제거 ───────────────────────────────────────────
-    def test_push_and_pr_pass_without_review_record(self):
+    # ── AC2 ─────────────────────────────────────────────────────────────
+    def test_ac2_blocks_push_and_pr_without_record(self):
         for command, cwd in [
             (f"cd {self.java_wt} && git push -u origin feature/java", self.main),
             ("git push -u origin feature/java", self.java_wt),
             ("gh pr create --base develop --title t --body b", self.java_wt),
+            (f"cd {self.java_wt} && gh pr create --base develop", self.tmp),
             (f"git -C {self.java_wt} push origin feature/java", self.main),
         ]:
             with self.subTest(command=command):
                 p = self.guard(command, cwd)
-                self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(self.audit("codex_gate"), [])
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("codex-review.sh --base", p.stderr)
+        self.assertEqual(self.audit("codex_gate")[-1]["result"], "block")
 
-    def test_force_push_still_blocked(self):
+    def test_ac2_main_checkout_push_still_passes(self):
+        # 앞선 cd 가 없으면 hook cwd(Java 변경 없는 원본 체크아웃)를 본다.
+        p = self.guard("git push origin develop", self.main)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+
+    # ── AC3 ─────────────────────────────────────────────────────────────
+    def test_ac3_verdicts(self):
+        push = f"cd {self.java_wt} && git push -u origin feature/java"
+
+        self.assertEqual(self.review(self.java_wt, "--base", "origin/develop").returncode, 0)
+        p = self.guard(push, self.main)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+
+        p = self.review(self.java_wt, "--base", "origin/develop", FAKE_CODEX_VERDICT="BLOCKER")
+        self.assertEqual(p.returncode, 1)
+        p = self.guard(push, self.main)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("WIDYU_CODEX_ACCEPT", p.stderr)
+
+        p = self.guard(f'cd {self.java_wt} && WIDYU_CODEX_ACCEPT="오탐 확인" git push', self.main)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        accepted = [e for e in self.audit("codex_gate") if e["result"] == "accept"]
+        self.assertEqual(accepted[-1]["reason"], "오탐 확인")
+
+        p = self.review(self.java_wt, "--base", "origin/develop", FAKE_CODEX_FAIL="1")
+        self.assertEqual(p.returncode, 3)
+        self.assertEqual(self.record(self.java_wt)["verdict"], "FAILED")
+        p = self.guard(push, self.main)
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("FAILED", p.stderr)
+
+    def test_ac3_new_commit_needs_new_review(self):
+        self.review(self.java_wt, "--base", "origin/develop")
+        commit_file(self.java_wt, "backend/widyu-api/src/main/java/com/widyu/B.java", "class B {}\n")
+        self.assertEqual(self.guard("git push", self.java_wt).returncode, 2)
+
+    def test_corrupt_record_counts_as_missing(self):
+        self.review(self.java_wt, "--base", "origin/develop")
+        git_dir = Path(git(self.java_wt, "rev-parse", "--absolute-git-dir"))
+        (git_dir / "widyu-codex-review" / git(self.java_wt, "rev-parse", "HEAD")).write_text("{broken")
+        self.assertEqual(self.guard("git push", self.java_wt).returncode, 2)
+
+    # ── AC4 ─────────────────────────────────────────────────────────────
+    def test_ac4_docs_and_tests_only_branch_passes(self):
+        docs_wt = self.tmp / "wt-docs"
+        git(self.main, "worktree", "add", "-q", "-b", "feature/docs", str(docs_wt))
+        commit_file(docs_wt, "docs/lld/LLD-9999.md")
+        commit_file(docs_wt, "backend/widyu-api/src/test/java/com/widyu/ATest.java", "class ATest {}\n")
+        for command in ("git push -u origin feature/docs", "gh pr create --base develop"):
+            p = self.guard(command, docs_wt)
+            self.assertEqual((p.returncode, p.stderr), (0, ""), command)
+
+    def test_unknown_base_allows_with_warning(self):
+        git(self.main, "update-ref", "-d", "refs/remotes/origin/develop")
+        p = self.guard("git push", self.java_wt)
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("경고", p.stderr)
+
+    def test_force_push_still_blocked_before_gate(self):
         p = self.guard("git push --force", self.java_wt)
         self.assertEqual(p.returncode, 2)
         self.assertIn("force push", p.stderr)
