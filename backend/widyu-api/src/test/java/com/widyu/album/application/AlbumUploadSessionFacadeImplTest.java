@@ -25,8 +25,10 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService;
 import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.util.MemberUtil;
+import com.widyu.global.util.PhotoFixture;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
+import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
@@ -388,6 +390,64 @@ class AlbumUploadSessionFacadeImplTest {
         assertThat(response.albumId()).isEqualTo(200L);
         then(albumVideoProcessingService).shouldHaveNoInteractions();
         then(albumUploadSessionService).should().markCompleted(session, 200L);
+    }
+
+    @Test
+    @DisplayName("스테이징 사진에 촬영 위치가 있으면 지운 바이트를 최종 키에 쓰고 복사하지 않는다")
+    void 촬영_위치가_있는_사진은_지운_바이트를_최종_키에_쓴다() {
+        // given
+        Member member = memberWithId(1L);
+        givenPhotoOnlySession(member);
+        byte[] withGps = PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null);
+        given(s3Service.downloadBytes(PHOTO_STAGING_KEY)).willReturn(withGps);
+        given(s3DirectUploadService.putObjectWithMetadataOf(eq(PHOTO_STAGING_KEY), eq("albums/photos/1/final.jpg"), any()))
+                .willReturn("https://cdn/albums/photos/1/final.jpg");
+
+        // when
+        albumUploadSessionFacade.completeUpload("session-1", completeRequest(null));
+
+        // then
+        ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
+        then(s3DirectUploadService).should()
+                .putObjectWithMetadataOf(eq(PHOTO_STAGING_KEY), eq("albums/photos/1/final.jpg"), body.capture());
+        then(s3DirectUploadService).should(never()).copyObject(anyString(), anyString());
+        assertThat(body.getValue()).hasSameSizeAs(withGps);
+        assertThat(PhotoFixture.ifd0(body.getValue(), PhotoFixture.jpegTiffStart())).doesNotContainKey(0x8825);
+        then(s3DirectUploadService).should().deleteObject(PHOTO_STAGING_KEY);
+        then(albumService).should().saveAlbum(eq(member), any(),
+                eq(List.of("https://cdn/albums/photos/1/final.jpg")), anyList(), anyList(), eq(false));
+    }
+
+    @Test
+    @DisplayName("스테이징 사진에 촬영 위치가 없으면 서버 측 복사로 최종 키를 만든다")
+    void 촬영_위치가_없는_사진은_복사한다() {
+        // given
+        Member member = memberWithId(1L);
+        givenPhotoOnlySession(member);
+        given(s3Service.downloadBytes(PHOTO_STAGING_KEY))
+                .willReturn(PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null));
+        given(s3DirectUploadService.copyObject(PHOTO_STAGING_KEY, "albums/photos/1/final.jpg"))
+                .willReturn("https://cdn/albums/photos/1/final.jpg");
+
+        // when
+        albumUploadSessionFacade.completeUpload("session-1", completeRequest(null));
+
+        // then
+        then(s3DirectUploadService).should(never()).putObjectWithMetadataOf(anyString(), anyString(), any());
+        then(albumService).should().saveAlbum(eq(member), any(),
+                eq(List.of("https://cdn/albums/photos/1/final.jpg")), anyList(), anyList(), eq(false));
+    }
+
+    private void givenPhotoOnlySession(Member member) {
+        given(memberUtil.getCurrentMember()).willReturn(member);
+        AlbumUploadSession session = AlbumUploadSession.createWaiting("session-1", 1L, List.of(photoSessionFile()));
+        given(albumUploadSessionService.getSession("session-1")).willReturn(session);
+        given(albumUploadSessionService.tryAcquireCompletionLock("session-1")).willReturn(true);
+        given(s3DirectUploadService.headObject(PHOTO_STAGING_KEY))
+                .willReturn(Optional.of(new S3DirectUploadService.ObjectMetadata(1024L, "image/jpeg")));
+        given(s3Service.generateFilePath("albums/photos/1", "photo.jpg")).willReturn("albums/photos/1/final.jpg");
+        given(albumService.saveAlbum(eq(member), any(), anyList(), anyList(), anyList(), eq(false)))
+                .willReturn(200L);
     }
 
     private Member memberWithId(Long id) {

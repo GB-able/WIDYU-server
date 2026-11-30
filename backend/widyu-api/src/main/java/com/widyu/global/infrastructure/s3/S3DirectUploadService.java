@@ -16,6 +16,13 @@ public interface S3DirectUploadService {
     record ObjectMetadata(long contentLength, String contentType) {
     }
 
+    record StoredObject(String key, long size, String eTag) {
+    }
+
+    /** nextStartAfter는 더 읽을 객체가 없으면 null이다. */
+    record ObjectPage(List<StoredObject> objects, String nextStartAfter) {
+    }
+
     String presignPut(String objectKey, String contentType, long contentLength, Duration expiry);
 
     /** 내보내기 zip 다운로드용 presigned GET(LLD-0050 5.8). */
@@ -32,6 +39,15 @@ public interface S3DirectUploadService {
     Optional<ObjectMetadata> headObject(String objectKey);
 
     String copyObject(String sourceKey, String destinationKey);
+
+    /** copyObject처럼 원본의 Content-Type, Cache-Control 등 메타데이터를 그대로 두고 본문만 바꿔 쓴다(LLD-0196). */
+    String putObjectWithMetadataOf(String sourceKey, String destinationKey, byte[] body);
+
+    /** 같은 키를 바꾼 본문으로 덮어쓴다. 목록에서 본 ETag와 지금 ETag가 다르거나 객체가 없으면 쓰지 않고 false다. */
+    boolean overwriteIfUnchanged(String objectKey, String expectedETag, byte[] body);
+
+    /** 키 사전순으로 startAfter 다음부터 최대 maxKeys개를 돌려준다. */
+    ObjectPage listObjects(String prefix, String startAfter, int maxKeys);
 
     void deleteObject(String objectKey);
 

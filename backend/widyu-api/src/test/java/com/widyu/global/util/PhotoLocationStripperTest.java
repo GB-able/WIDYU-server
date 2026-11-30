@@ -1,0 +1,222 @@
+package com.widyu.global.util;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.widyu.global.util.PhotoLocationStripper.Outcome;
+import com.widyu.global.util.PhotoLocationStripper.Result;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("PhotoLocationStripper 단위 테스트")
+class PhotoLocationStripperTest {
+
+    private static final int GPS_POINTER = 0x8825;
+    private static final int ORIENTATION = 0x0112;
+
+    @Test
+    @DisplayName("JPEG의 EXIF GPS를 지우면 GPS 포인터가 없고 Orientation, 다른 태그, 파일 길이, 이미지 데이터가 그대로다")
+    void JPEG의_EXIF_GPS를_지운다() {
+        // given
+        byte[] original = PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null);
+        int tiffStart = PhotoFixture.jpegTiffStart();
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "albums/photos/1/a.jpg");
+
+        // then
+        byte[] stripped = result.bytes();
+        assertThat(result.outcome()).isEqualTo(Outcome.STRIPPED);
+        assertThat(stripped).hasSameSizeAs(original);
+        Map<Integer, Long> tags = PhotoFixture.ifd0(stripped, tiffStart);
+        assertThat(tags).doesNotContainKey(GPS_POINTER);
+        assertThat(tags).containsEntry(ORIENTATION, (long) PhotoFixture.ORIENTATION);
+        assertThat(tags).containsKeys(0x0110, 0xA401);
+        assertThat(Arrays.copyOfRange(stripped, tiffStart + PhotoFixture.GPS_START, tiffStart + PhotoFixture.GPS_END))
+                .containsOnly(0);
+        int tiffEnd = tiffStart + PhotoFixture.GPS_END;
+        assertThat(Arrays.copyOfRange(stripped, tiffEnd, stripped.length))
+                .isEqualTo(Arrays.copyOfRange(original, tiffEnd, original.length));
+        assertThat(Arrays.copyOfRange(stripped, 0, tiffStart)).isEqualTo(Arrays.copyOfRange(original, 0, tiffStart));
+    }
+
+    @Test
+    @DisplayName("리틀 엔디언 TIFF도 GPS를 지우고 Orientation을 유지한다")
+    void 리틀_엔디언_TIFF의_GPS를_지운다() {
+        // given
+        byte[] original = PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.LITTLE_ENDIAN), null);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        Map<Integer, Long> tags = PhotoFixture.ifd0(result.bytes(), PhotoFixture.jpegTiffStart());
+        assertThat(result.stripped()).isTrue();
+        assertThat(tags).doesNotContainKey(GPS_POINTER);
+        assertThat(tags).containsEntry(ORIENTATION, (long) PhotoFixture.ORIENTATION);
+    }
+
+    @Test
+    @DisplayName("HEIC의 Exif 항목이 Exif 표시로 시작하면 GPS를 지우고 Exif 항목 밖 바이트는 바꾸지 않는다")
+    void HEIC_Exif_항목의_GPS를_지운다() {
+        // given
+        byte[] original = PhotoFixture.heic(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 6);
+        int itemStart = PhotoFixture.heicExifItemStart(original);
+        int tiffStart = itemStart + 4 + 6;
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "albums/photos/1/a.heic");
+
+        // then
+        byte[] stripped = result.bytes();
+        assertThat(result.outcome()).isEqualTo(Outcome.STRIPPED);
+        assertThat(result.format()).isEqualTo("heif");
+        assertThat(stripped).hasSameSizeAs(original);
+        Map<Integer, Long> tags = PhotoFixture.ifd0(stripped, tiffStart);
+        assertThat(tags).doesNotContainKey(GPS_POINTER);
+        assertThat(tags).containsEntry(ORIENTATION, (long) PhotoFixture.ORIENTATION);
+        assertThat(Arrays.copyOfRange(stripped, 0, itemStart)).isEqualTo(Arrays.copyOfRange(original, 0, itemStart));
+    }
+
+    @Test
+    @DisplayName("HEIC의 Exif 항목이 TIFF 헤더로 바로 시작해도 GPS를 지운다")
+    void HEIC_Exif_항목이_TIFF_헤더로_시작해도_GPS를_지운다() {
+        // given
+        byte[] original = PhotoFixture.heic(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 0);
+        int tiffStart = PhotoFixture.heicExifItemStart(original) + 4;
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        Map<Integer, Long> tags = PhotoFixture.ifd0(result.bytes(), tiffStart);
+        assertThat(result.stripped()).isTrue();
+        assertThat(tags).doesNotContainKey(GPS_POINTER);
+        assertThat(tags).containsEntry(ORIENTATION, (long) PhotoFixture.ORIENTATION);
+    }
+
+    @Test
+    @DisplayName("PNG eXIf의 GPS를 지우면 그 청크의 CRC를 다시 계산하고 다른 청크는 그대로 둔다")
+    void PNG_eXIf의_GPS를_지우고_CRC를_다시_계산한다() {
+        // given
+        byte[] original = PhotoFixture.png(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN));
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "profile/a.png");
+
+        // then
+        byte[] stripped = result.bytes();
+        Map<String, long[]> chunks = PhotoFixture.pngChunks(stripped);
+        long[] exif = chunks.get("eXIf");
+        long[] idat = chunks.get("IDAT");
+        assertThat(result.stripped()).isTrue();
+        assertThat(stripped).hasSameSizeAs(original);
+        assertThat(PhotoFixture.ifd0(stripped, (int) exif[0])).doesNotContainKey(GPS_POINTER);
+        assertThat(PhotoFixture.crcOf(stripped, exif)).isEqualTo(exif[2]);
+        assertThat(PhotoFixture.crcOf(stripped, exif)).isNotEqualTo(PhotoFixture.pngChunks(original).get("eXIf")[2]);
+        assertThat(Arrays.copyOfRange(stripped, (int) idat[0], stripped.length))
+                .isEqualTo(Arrays.copyOfRange(original, (int) idat[0], original.length));
+    }
+
+    @Test
+    @DisplayName("WebP EXIF 청크의 GPS를 지운다")
+    void WebP_EXIF_청크의_GPS를_지운다() {
+        // given
+        byte[] original = PhotoFixture.webp(PhotoFixture.tiff(true, ByteOrder.LITTLE_ENDIAN));
+        int tiffStart = PhotoFixture.indexOf(original, "EXIF") + 8;
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.stripped()).isTrue();
+        assertThat(PhotoFixture.ifd0(result.bytes(), tiffStart)).doesNotContainKey(GPS_POINTER);
+        assertThat(result.bytes()).hasSameSizeAs(original);
+    }
+
+    @Test
+    @DisplayName("XMP의 GPS 속성과 요소를 같은 길이의 공백으로 덮고 다른 XMP 값은 남긴다")
+    void XMP의_GPS_값을_공백으로_덮는다() {
+        // given
+        String xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description"
+                + " exif:GPSLatitude=\"37,33.12N\" exif:GPSLongitude='126,58.56E' tiff:Orientation=\"6\">"
+                + "<exif:GPSAltitude>12/1</exif:GPSAltitude></rdf:Description></rdf:RDF></x:xmpmeta>";
+        byte[] original = PhotoFixture.jpeg(null, xmp);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        String text = new String(result.bytes(), StandardCharsets.ISO_8859_1);
+        assertThat(result.stripped()).isTrue();
+        assertThat(result.bytes()).hasSameSizeAs(original);
+        assertThat(text).doesNotContain("GPS").doesNotContain("37,33").doesNotContain("126,58");
+        assertThat(text).contains("tiff:Orientation=\"6\"").contains("</rdf:Description>");
+    }
+
+    @Test
+    @DisplayName("GPS가 없는 사진은 원본 배열을 그대로 돌려준다")
+    void GPS가_없으면_원본을_그대로_돌려준다() {
+        // given
+        byte[] original = PhotoFixture.jpeg(PhotoFixture.tiff(false, ByteOrder.BIG_ENDIAN), null);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.NO_LOCATION);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("TIFF의 IFD 위치가 범위를 벗어난 손상 파일은 원본을 그대로 돌려준다")
+    void 손상된_EXIF는_원본을_그대로_돌려준다() {
+        // given
+        byte[] tiff = PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN);
+        tiff[4] = 0x7F; // IFD0 오프셋을 TIFF 블록 밖으로
+        byte[] original = PhotoFixture.jpeg(tiff, null);
+        byte[] snapshot = original.clone();
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(result.bytes()).isSameAs(original);
+        assertThat(original).isEqualTo(snapshot);
+    }
+
+    @Test
+    @DisplayName("중간이 잘린 HEIC는 원본을 그대로 돌려준다")
+    void 잘린_HEIC는_원본을_그대로_돌려준다() {
+        // given
+        byte[] full = PhotoFixture.heic(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 6);
+        byte[] original = Arrays.copyOf(full, PhotoFixture.heicExifItemStart(full) + 20);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.stripped()).isFalse();
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("지원하지 않는 형식(GIF)과 null은 그대로 돌려준다")
+    void 지원하지_않는_형식은_그대로_돌려준다() {
+        // given
+        byte[] gif = "GIF89a-not-a-real-image".getBytes(StandardCharsets.US_ASCII);
+
+        // when
+        Result gifResult = PhotoLocationStripper.strip(gif, "key");
+        Result nullResult = PhotoLocationStripper.strip(null, "key");
+
+        // then
+        assertThat(gifResult.outcome()).isEqualTo(Outcome.UNSUPPORTED);
+        assertThat(gifResult.bytes()).isSameAs(gif);
+        assertThat(nullResult.outcome()).isEqualTo(Outcome.UNSUPPORTED);
+    }
+}

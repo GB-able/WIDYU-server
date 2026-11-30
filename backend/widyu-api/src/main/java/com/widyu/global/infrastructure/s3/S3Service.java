@@ -3,6 +3,7 @@ package com.widyu.global.infrastructure.s3;
 import org.springframework.web.multipart.MultipartFile;
 
 public interface S3Service {
+    /** Content-Type이 image/로 시작하면 촬영 위치(EXIF GPS, XMP GPS)를 지운 바이트로 올린다(LLD-0196). */
     String uploadFile(MultipartFile file, String filePath);
     /** 클라이언트 Content-Type 대신 서버가 검증한 형식으로 저장한다(LLD-0150). */
     String uploadFile(MultipartFile file, String filePath, String contentType);

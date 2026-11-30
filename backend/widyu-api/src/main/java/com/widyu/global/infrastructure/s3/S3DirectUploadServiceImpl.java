@@ -15,6 +15,7 @@ import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
@@ -26,11 +27,12 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
-import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
@@ -175,6 +177,75 @@ public class S3DirectUploadServiceImpl implements S3DirectUploadService {
 
         s3Client.copyObject(request);
         return s3Properties.s3().baseUrl() + "/" + destinationKey;
+    }
+
+    @Override
+    public String putObjectWithMetadataOf(String sourceKey, String destinationKey, byte[] body) {
+        putWithMetadata(headRaw(sourceKey), destinationKey, body);
+        return s3Properties.s3().baseUrl() + "/" + destinationKey;
+    }
+
+    @Override
+    public boolean overwriteIfUnchanged(String objectKey, String expectedETag, byte[] body) {
+        HeadObjectResponse current;
+        try {
+            current = headRaw(objectKey);
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw e;
+        }
+        // ponytail: HEAD와 PUT 사이의 짧은 틈은 남는다. SDK를 조건부 쓰기(If-Match) 지원 버전으로 올리면 PUT 조건으로 옮긴다
+        if (!current.eTag().equals(expectedETag)) {
+            return false;
+        }
+        putWithMetadata(current, objectKey, body);
+        return true;
+    }
+
+    @Override
+    public ObjectPage listObjects(String prefix, String startAfter, int maxKeys) {
+        ListObjectsV2Request request = ListObjectsV2Request.builder()
+                .bucket(bucketName())
+                .prefix(prefix)
+                .startAfter(startAfter)
+                .maxKeys(maxKeys)
+                .build();
+
+        ListObjectsV2Response response = s3Client.listObjectsV2(request);
+        List<StoredObject> objects = response.contents().stream()
+                .map(object -> new StoredObject(object.key(), object.size(), object.eTag()))
+                .toList();
+        String nextStartAfter = null;
+        if (Boolean.TRUE.equals(response.isTruncated()) && !objects.isEmpty()) {
+            nextStartAfter = objects.get(objects.size() - 1).key();
+        }
+        return new ObjectPage(objects, nextStartAfter);
+    }
+
+    private HeadObjectResponse headRaw(String objectKey) {
+        return s3Client.headObject(HeadObjectRequest.builder()
+                .bucket(bucketName())
+                .key(objectKey)
+                .build());
+    }
+
+    private void putWithMetadata(HeadObjectResponse source, String destinationKey, byte[] body) {
+        PutObjectRequest request = PutObjectRequest.builder()
+                .bucket(bucketName())
+                .key(destinationKey)
+                .contentType(source.contentType())
+                .cacheControl(source.cacheControl())
+                .contentDisposition(source.contentDisposition())
+                .contentEncoding(source.contentEncoding())
+                .contentLanguage(source.contentLanguage())
+                .metadata(source.metadata())
+                .build();
+
+        s3Client.putObject(request, RequestBody.fromBytes(body));
     }
 
     @Override

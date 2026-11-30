@@ -11,6 +11,7 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService;
 import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.util.MemberUtil;
+import com.widyu.global.util.PhotoLocationStripper;
 import com.widyu.member.Member;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -263,7 +264,7 @@ public class AlbumUploadSessionFacadeImpl implements AlbumUploadSessionFacade {
 
             String finalKey = s3Service.generateFilePath(
                     ALBUM_PHOTO_PREFIX + "/" + session.getMemberId(), file.getFileName());
-            String photoUrl = s3DirectUploadService.copyObject(file.getObjectKey(), finalKey);
+            String photoUrl = moveStagedPhoto(file.getObjectKey(), finalKey);
             copiedPhotoUrls.add(photoUrl);
             s3DirectUploadService.deleteObject(file.getObjectKey());
 
@@ -272,6 +273,19 @@ public class AlbumUploadSessionFacadeImpl implements AlbumUploadSessionFacade {
             durations.add(null);
         }
         return new AlbumMediaLists(mediaUrls, thumbnailUrls, durations);
+    }
+
+    /**
+     * 촬영 위치가 있으면 지운 바이트로 최종 키에 올리고, 없으면 지금처럼 서버 측 복사로 전송을 아낀다(LLD-0196).
+     * 사진은 10MB 상한이라 메모리로 읽고, 한 장씩 처리한다.
+     */
+    private String moveStagedPhoto(String stagingKey, String finalKey) {
+        PhotoLocationStripper.Result result = PhotoLocationStripper.strip(s3Service.downloadBytes(stagingKey), stagingKey);
+        if (result.stripped()) {
+            log.info("앨범 사진 촬영 위치 제거: key={}, format={}", finalKey, result.format());
+            return s3DirectUploadService.putObjectWithMetadataOf(stagingKey, finalKey, result.bytes());
+        }
+        return s3DirectUploadService.copyObject(stagingKey, finalKey);
     }
 
     private List<AlbumVideoProcessingService.StagedVideoEntry> toStagedEntries(AlbumUploadSession session) {
