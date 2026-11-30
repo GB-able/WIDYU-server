@@ -1,0 +1,865 @@
+{
+  "version" : 1,
+  "envelope" : {
+    "deepLink" : {
+      "condition" : "딥링크 템플릿이 없는 알림만 빈 문자열. 자리표시자를 못 채워 빈 문자열이 되면 위반",
+      "presence" : "REQUIRED",
+      "stage" : "ENQUEUE"
+    },
+    "deliveryId" : {
+      "condition" : "CRITICAL이고 DATA_ONLY가 아닌 outbox 발송일 때",
+      "presence" : "CONDITIONAL",
+      "stage" : "TRANSPORT"
+    },
+    "eventId" : {
+      "presence" : "REQUIRED",
+      "stage" : "ENQUEUE"
+    },
+    "notificationId" : {
+      "condition" : "PUSH_AND_CENTER 알림에만 있고 다른 전달 방식에는 없어야 한다. DB 장애 저하 경로는 행이 없어 생략",
+      "presence" : "CONDITIONAL",
+      "stage" : "TRANSPORT"
+    },
+    "notificationType" : {
+      "presence" : "REQUIRED",
+      "stage" : "ENQUEUE"
+    },
+    "sentAt" : {
+      "presence" : "REQUIRED",
+      "stage" : "TRANSPORT"
+    }
+  },
+  "types" : {
+    "ALBUM_ALL_VIEWED" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/album" ]
+      },
+      "keys" : {
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "ALBUM_COMMENTED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/post?postId={entityId}&commentId={commentId}" ],
+        "SENIOR" : [ "/album/post?postId={entityId}&commentId={commentId}" ]
+      },
+      "keys" : {
+        "commentId" : {
+          "idKind" : "COMMENT_ID",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "ALBUM_ID",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "condition" : "행위자가 시니어일 때만(행위자 Member.id)",
+          "idKind" : "MEMBER_ID",
+          "only" : "GUARDIAN",
+          "presence" : "CONDITIONAL"
+        }
+      }
+    },
+    "ALBUM_CREATED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/post?postId={entityId}" ],
+        "SENIOR" : [ "/album/post?postId={entityId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "ALBUM_ID",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "condition" : "행위자가 시니어일 때만(행위자 Member.id)",
+          "idKind" : "MEMBER_ID",
+          "only" : "GUARDIAN",
+          "presence" : "CONDITIONAL"
+        }
+      }
+    },
+    "ALBUM_LIKED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/post?postId={entityId}" ],
+        "SENIOR" : [ "/album/post?postId={entityId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "ALBUM_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "ALBUM_OPENED_BY_SENIOR" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/album/post?postId={entityId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "ALBUM_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "ALBUM_REPLIED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/post?postId={entityId}&commentId={commentId}" ],
+        "SENIOR" : [ "/album/post?postId={entityId}&commentId={commentId}" ]
+      },
+      "keys" : {
+        "commentId" : {
+          "idKind" : "COMMENT_ID",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "ALBUM_ID",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "condition" : "행위자가 시니어일 때만(행위자 Member.id)",
+          "idKind" : "MEMBER_ID",
+          "only" : "GUARDIAN",
+          "presence" : "CONDITIONAL"
+        }
+      }
+    },
+    "ALBUM_UNLOCKED" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/post?postId={entityId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "ALBUM_ID",
+          "presence" : "REQUIRED"
+        },
+        "remainingLockedCount" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "seniorDisplayName" : {
+          "condition" : "시니어 이름이 있을 때만. 없으면 대체 문구로 보내고 키를 뺀다(LLD-0066 6절)",
+          "idKind" : "NONE",
+          "presence" : "CONDITIONAL"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "ALBUM_UPLOAD_COMPLETE" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "PASSIVE",
+      "presentation" : "NONE",
+      "channel" : "widyu_quiet_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/post?postId={entityId}" ],
+        "SENIOR" : [ "/album/post?postId={entityId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "ALBUM_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "CHEER_MESSAGE_RECEIVED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ ],
+        "SENIOR" : [ ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "inAppBody" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "inAppTitle" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "FAMILY_LEADER_CHANGED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/family-manage" ],
+        "SENIOR" : [ "/my/management" ]
+      },
+      "keys" : { }
+    },
+    "FOLLOWUP_SURVEY_REQUESTED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/survey" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "FOLLOWUP_CARD_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "GOALS_ACHIEVED_GROUPED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/goal?seniorId={seniorId}" ],
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "GOAL_ACHIEVED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/goal/hospital?seniorId={seniorId}", "/goal/medicine?seniorId={seniorId}", "/goal/walk?seniorId={seniorId}" ],
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "condition" : "걷기 walk.id, 건강 일정 health_schedule.id, 복약 medication_proof.id. eventId 접두사 G01:W/H/M로 구분",
+          "idKind" : "MIXED",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "HEALTH_SCHEDULE_CREATED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "HEALTH_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "HEALTH_SCHEDULE_DELETED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "HEALTH_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "HEALTH_SCHEDULE_UPCOMING" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/goal?seniorId={seniorId}" ],
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "HEALTH_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        },
+        "inAppBody" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "inAppTitle" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "only" : "GUARDIAN",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "HEALTH_SCHEDULE_UPDATED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "HEALTH_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "HEART_MESSAGE_RECEIVED" : {
+      "recipients" : [ "SENIOR", "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ ],
+        "SENIOR" : [ ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "inAppBody" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "inAppTitle" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "HEART_RATE_EMERGENCY" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "CRITICAL",
+      "presentation" : "MODAL",
+      "channel" : "widyu_safety_channel",
+      "appMustHandle" : true,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/location?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "decisionId" : {
+          "condition" : "정상 경로이고 배치 판정으로 만든 사건일 때만",
+          "idKind" : "DECISION_ID",
+          "presence" : "CONDITIONAL"
+        },
+        "deliveryStage" : {
+          "condition" : "정상 경로에만. DB 장애 저하 경로는 사건 행이 없어 싣지 못한다. INITIAL_ALERT 또는 SECOND_ALERT",
+          "idKind" : "NONE",
+          "presence" : "CONDITIONAL"
+        },
+        "entityId" : {
+          "condition" : "정상 경로에만. DB 장애 저하 경로는 사건 행이 없어 싣지 못한다",
+          "idKind" : "INCIDENT_REF",
+          "presence" : "CONDITIONAL"
+        },
+        "safetyEventId" : {
+          "condition" : "정상 경로에만. DB 장애 저하 경로는 사건 행이 없어 싣지 못한다",
+          "idKind" : "INCIDENT_REF",
+          "presence" : "CONDITIONAL"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        },
+        "seniorName" : {
+          "condition" : "정상 경로와 이름이 있는 저하 스냅샷에는 항상. 이름 없는 스냅샷에서만 생략하고 앱은 '어르신'으로 표시",
+          "idKind" : "NONE",
+          "presence" : "CONDITIONAL"
+        }
+      }
+    },
+    "LOCATION_ACCESS_DIGEST" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ ]
+      },
+      "keys" : { }
+    },
+    "LOCATION_ACCESS_NOTICE" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ ]
+      },
+      "keys" : { }
+    },
+    "MEDICATION_PROOF_MISSING" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "TIME_SENSITIVE",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/goal/medicine?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "MEDICINE_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        },
+        "revision" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "MEDICATION_REMINDER_10" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "MEDICINE_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        },
+        "revision" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "MEDICATION_REMINDER_20" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "MEDICINE_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        },
+        "revision" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "MEDICATION_SCHEDULE_CHANGED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "effectiveFromDate" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "MEDICINE_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        },
+        "revision" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "MEDICATION_SCHEDULE_CREATED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "effectiveFromDate" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "MEDICINE_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        },
+        "revision" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "MEDICATION_SCHEDULE_DELETED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "effectiveFromDate" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "MEDICINE_SCHEDULE_ID",
+          "presence" : "REQUIRED"
+        },
+        "revision" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "MEDICATION_SCHEDULE_SYNC" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "DATA_ONLY",
+      "priority" : "PASSIVE",
+      "presentation" : "NONE",
+      "channel" : null,
+      "appMustHandle" : true,
+      "deepLinks" : {
+        "SENIOR" : [ ]
+      },
+      "keys" : {
+        "revision" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "POINT_EARNED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "CENTER_ONLY",
+      "priority" : "PASSIVE",
+      "presentation" : "NONE",
+      "channel" : "widyu_quiet_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/my/point" ]
+      },
+      "keys" : { }
+    },
+    "POINT_USED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "CENTER_ONLY",
+      "priority" : "PASSIVE",
+      "presentation" : "NONE",
+      "channel" : "widyu_quiet_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/my/point" ]
+      },
+      "keys" : { }
+    },
+    "SAFETY_SELF_CHECK" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_ONLY",
+      "priority" : "CRITICAL",
+      "presentation" : "BANNER",
+      "channel" : "widyu_safety_channel",
+      "appMustHandle" : true,
+      "deepLinks" : {
+        "SENIOR" : [ ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "INCIDENT_REF",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "SAFETY_SENIOR_OK_NOTICE_HEART" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/location?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "INCIDENT_REF",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "SAFE_ZONE_ENTERED" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/location?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "SAFE_ZONE_EXITED" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/location?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "SELF_HELP_REQUESTED" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "CRITICAL",
+      "presentation" : "MODAL",
+      "channel" : "widyu_safety_channel",
+      "appMustHandle" : true,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/location?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "deliveryStage" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "INCIDENT_REF",
+          "presence" : "REQUIRED"
+        },
+        "safetyEventId" : {
+          "idKind" : "INCIDENT_REF",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        },
+        "seniorName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "SELF_HELP_REQUEST_CANCELLED" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/location?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "entityId" : {
+          "idKind" : "INCIDENT_REF",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "WALK_DATA_SYNC" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "DATA_ONLY",
+      "priority" : "CRITICAL",
+      "presentation" : "NONE",
+      "channel" : null,
+      "appMustHandle" : true,
+      "deepLinks" : {
+        "SENIOR" : [ ]
+      },
+      "keys" : { }
+    },
+    "WALK_GOAL_CHANGED" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : {
+        "actorDisplayName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
+    "WALK_GOAL_UNMET" : {
+      "recipients" : [ "SENIOR" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "PASSIVE",
+      "presentation" : "BANNER",
+      "channel" : "widyu_quiet_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "SENIOR" : [ "/goal" ]
+      },
+      "keys" : { }
+    }
+  },
+  "knownViolations" : {
+    "untyped:SAFETY_SELF_CHECK:missing:deepLink" : "#1198",
+    "untyped:SAFETY_SELF_CHECK:missing:entityId" : "#1198",
+    "untyped:SAFETY_SELF_CHECK:missing:eventId" : "#1198",
+    "untyped:SAFETY_SELF_CHECK:unexpected:notificationId" : "#1198"
+  }
+}

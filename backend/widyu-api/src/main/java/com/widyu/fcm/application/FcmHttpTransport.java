@@ -179,10 +179,6 @@ public class FcmHttpTransport implements FcmTransport {
         if (expiresAt == null && type != null) {
             message.android(android(null, type)).apns(apns(null, type));
         }
-        // 전송 자격 재확인과 만료 판정을 통과해 실제로 보낼 건만, 보낼 data 그대로 검사한다.
-        if (checkContract) {
-            contractValidator.checkTransport(type, () -> data);
-        }
         FcmMessageDto body = FcmMessageDto.builder().validateOnly(false).message(message.build()).build();
         ObjectNode sentBody = mapper.valueToTree(body);
         HttpRequest request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofNanos(remaining))
@@ -195,6 +191,10 @@ public class FcmHttpTransport implements FcmTransport {
         }
         if (deadline - System.nanoTime() <= 0 || Thread.currentThread().isInterrupted()) {
             return Result.retry(Duration.ZERO);
+        }
+        // 전송 자격 재확인, 만료, 시간 제한을 모두 통과해 실제로 보낼 건만, 보낼 data 그대로 검사한다.
+        if (checkContract) {
+            contractValidator.checkTransport(type, () -> data);
         }
         CompletableFuture<HttpResponse<String>> pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         HttpResponse<String> response;
