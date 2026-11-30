@@ -301,6 +301,79 @@ class PhotoLocationStripperTest {
     }
 
     @Test
+    @DisplayName("밑줄로 시작하는 XML 접두사를 쓴 GPS 속성과 요소도 지운다")
+    void 밑줄_접두사의_XMP_GPS도_지운다() {
+        // given
+        String xmp = "<x:xmpmeta><rdf:Description xmlns:_exif=\"http://ns.adobe.com/exif/1.0/\" _exif:GPSLatitude=\"37,33.12N\">"
+                + "<_exif:GPSLongitude>126,58.56E</_exif:GPSLongitude></rdf:Description></x:xmpmeta>";
+        byte[] original = PhotoFixture.jpeg(null, xmp);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        String text = new String(result.bytes(), StandardCharsets.ISO_8859_1);
+        assertThat(result.stripped()).isTrue();
+        assertThat(text).doesNotContain("37,33").doesNotContain("126,58").contains("xmlns:_exif=");
+    }
+
+    @Test
+    @DisplayName("XMP 설명 본문과 CDATA 안의 GPS 글자는 태그가 아니므로 건드리지 않는다")
+    void XMP_본문과_CDATA의_글자는_남긴다() {
+        // given
+        String xmp = "<x:xmpmeta><rdf:Description><dc:description>see GPSLatitude=\"1\" <![CDATA[<GPSLatitude>2</GPSLatitude>]]>"
+                + "</dc:description></rdf:Description></x:xmpmeta>";
+        byte[] original = PhotoFixture.jpeg(null, xmp);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.NO_LOCATION);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("GPS 값 위치가 Exif IFD의 촬영 시각 문자열을 가리키면 원본을 그대로 돌려주고, 정상 위치면 지운다")
+    void GPS_값이_하위_IFD_값과_겹치면_원본을_그대로_돌려준다() {
+        // given
+        byte[] overlapping = PhotoFixture.jpeg(PhotoFixture.tiffWithExifIfd(56), null);
+        byte[] valid = PhotoFixture.jpeg(PhotoFixture.tiffWithExifIfd(94), null);
+
+        // when
+        Result overlappingResult = PhotoLocationStripper.strip(overlapping, "key");
+        Result validResult = PhotoLocationStripper.strip(valid, "key");
+
+        // then
+        assertThat(overlappingResult.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(overlappingResult.bytes()).isSameAs(overlapping);
+        assertThat(validResult.stripped()).isTrue();
+        assertThat(new String(validResult.bytes(), StandardCharsets.US_ASCII)).contains("2026:11:30 10:00:00");
+    }
+
+    @Test
+    @DisplayName("HEIC에 Exif 항목이 있는데 iloc가 없거나 구간 수가 iloc 크기를 넘으면 원본을 그대로 돌려준다")
+    void HEIC_iloc가_없거나_구간_수가_손상되면_원본을_그대로_돌려준다() {
+        // given
+        byte[] withoutIloc = PhotoFixture.heic(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 6);
+        int ilocType = PhotoFixture.indexOf(withoutIloc, "iloc");
+        withoutIloc[ilocType] = 'x';
+        byte[] hugeExtentCount = PhotoFixture.heic(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 6);
+        int exifExtentCount = PhotoFixture.indexOf(hugeExtentCount, "iloc") + 4 + 4 + 4 + 16 + 6;
+        hugeExtentCount[exifExtentCount] = (byte) 0xFF;
+        hugeExtentCount[exifExtentCount + 1] = (byte) 0xFF;
+
+        // when
+        Result withoutIlocResult = PhotoLocationStripper.strip(withoutIloc, "key");
+        Result hugeResult = PhotoLocationStripper.strip(hugeExtentCount, "key");
+
+        // then
+        assertThat(withoutIlocResult.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(hugeResult.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(hugeResult.bytes()).isSameAs(hugeExtentCount);
+    }
+
+    @Test
     @DisplayName("GPS가 없는 사진은 원본 배열을 그대로 돌려준다")
     void GPS가_없으면_원본을_그대로_돌려준다() {
         // given

@@ -10,8 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -39,6 +37,9 @@ public final class PhotoLocationStripper {
 
     private static final int GPS_IFD_POINTER_TAG = 0x8825;
     private static final int EXIF_IFD_POINTER_TAG = 0x8769;
+    private static final int INTEROP_IFD_POINTER_TAG = 0xA005;
+    private static final int THUMBNAIL_OFFSET_TAG = 0x0201;
+    private static final int THUMBNAIL_LENGTH_TAG = 0x0202;
     /** 사진 한 장에서 풀어 볼 압축 XMP의 합계 상한. */
     private static final int MAX_INFLATED_XMP_BYTES = 4 * 1024 * 1024;
     /** TIFF 자료형 번호(1~13)별 값 하나의 바이트 수. 0은 모르는 형식이다. */
@@ -47,10 +48,6 @@ public final class PhotoLocationStripper {
     private static final byte[] JPEG_XMP_HEADER = "http://ns.adobe.com/xap/1.0/\0".getBytes(StandardCharsets.ISO_8859_1);
     private static final byte[] PNG_XMP_KEYWORD = "XML:com.adobe.xmp\0".getBytes(StandardCharsets.ISO_8859_1);
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    private static final Pattern XMP_GPS_ATTRIBUTE = Pattern.compile(
-            "\\s(?!xmlns:)(?:[A-Za-z][\\w.-]*:)?(?i:gps)\\w*\\s*=\\s*(\"[^\"]*\"|'[^']*')");
-    private static final Pattern XMP_GPS_ELEMENT = Pattern.compile(
-            "<((?:[A-Za-z][\\w.-]*:)?(?i:gps)\\w*)(?![\\w.:-])[^>]*?(/>|>.*?</\\1\\s*>)", Pattern.DOTALL);
 
     private PhotoLocationStripper() {
     }
@@ -280,8 +277,7 @@ public final class PhotoLocationStripper {
         }
         int childrenStart = meta[1] + 4;
         int[] iinf = findBox(d, childrenStart, meta[2], "iinf");
-        int[] iloc = findBox(d, childrenStart, meta[2], "iloc");
-        if (iinf == null || iloc == null) {
+        if (iinf == null) {
             return false;
         }
         Set<Long> exifItems = new HashSet<>();
@@ -290,9 +286,14 @@ public final class PhotoLocationStripper {
         if (exifItems.isEmpty() && xmpItems.isEmpty()) {
             return false;
         }
+        // 위치 메타데이터 항목이 있는데 위치를 구할 수 없으면 검사하지 못한 것이다
+        int[] iloc = findBox(d, childrenStart, meta[2], "iloc");
+        require(iloc != null);
 
         int[] idat = findBox(d, childrenStart, meta[2], "idat");
-        Map<Long, List<long[]>> extents = readItemExtents(d, iloc, idat);
+        Set<Long> targets = new HashSet<>(exifItems);
+        targets.addAll(xmpItems);
+        Map<Long, List<long[]>> extents = readItemExtents(d, iloc, idat, targets);
         // 구간이 겹치면 이어 붙인 크기가 입력보다 커질 수 있어, 모든 항목을 합쳐 입력 크기를 넘지 않게 막는다
         long gathered = 0;
         for (Long itemId : exifItems) {
@@ -413,8 +414,11 @@ public final class PhotoLocationStripper {
         }
     }
 
-    /** 항목 번호별 구간 [시작, 끝) 절대 위치 목록. 다른 항목을 참조하는 방식(구성 방식 2)은 담지 않는다. */
-    private static Map<Long, List<long[]>> readItemExtents(byte[] d, int[] iloc, int[] idat) {
+    /**
+     * targets 항목의 구간 [시작, 끝) 절대 위치 목록. 다른 항목을 참조하는 방식(구성 방식 2)은 담지 않는다.
+     * 구간 수는 할당 전에 남은 iloc 바이트로 검사해, 손상된 구간 수가 큰 할당과 반복을 만들지 못하게 한다.
+     */
+    private static Map<Long, List<long[]>> readItemExtents(byte[] d, int[] iloc, int[] idat, Set<Long> targets) {
         int version = u8(d, iloc[1]);
         int p = iloc[1] + 4;
         int offsetSize = u8(d, p) >> 4;
@@ -454,7 +458,13 @@ public final class PhotoLocationStripper {
             p += baseOffsetSize;
             int extentCount = u16be(d, p);
             p += 2;
-            List<long[]> extents = new ArrayList<>();
+            int extentBytes = indexSize + offsetSize + lengthSize;
+            require(p + (long) extentCount * extentBytes <= iloc[2]);
+            if (!targets.contains(itemId)) {
+                p += extentCount * extentBytes;
+                continue;
+            }
+            List<long[]> extents = new ArrayList<>(extentCount);
             for (int e = 0; e < extentCount; e++) {
                 p += indexSize;
                 long extentOffset = readSized(d, p, offsetSize);
@@ -508,7 +518,7 @@ public final class PhotoLocationStripper {
     /**
      * GPS IFD의 바깥 데이터, 항목, 다음 IFD 포인터를 0으로 채우고 IFD0에서 GPS 포인터(0x8825) 항목을 뺀다.
      * 포인터를 0으로 바꾸면 TIFF 헤더를 IFD로 읽는 해석기가 생기므로 항목 자체를 지우고 뒤 항목을 당긴다.
-     * 지울 구간이 헤더, IFD0, IFD0 값, Exif IFD, IFD1과 겹치면 손상으로 보고 아무것도 쓰지 않는다.
+     * 지울 구간이 남길 구간(keptRanges)과 겹치면 손상으로 보고 아무것도 쓰지 않는다.
      */
     private static boolean stripTiff(byte[] d, int start, int end) {
         require(isTiffHeader(d, start, end));
@@ -524,7 +534,7 @@ public final class PhotoLocationStripper {
                 continue;
             }
             List<long[]> gpsRanges = gpsRanges(tiff, tiff.u32(entry + 8));
-            for (long[] kept : keptRanges(tiff, ifd0, entryCount, k)) {
+            for (long[] kept : keptRanges(tiff, ifd0, k)) {
                 for (long[] gps : gpsRanges) {
                     require(gps[1] <= kept[0] || kept[1] <= gps[0]);
                 }
@@ -562,39 +572,54 @@ public final class PhotoLocationStripper {
         return ranges;
     }
 
-    /** 남겨야 할 구간: TIFF 헤더, IFD0, GPS 외 IFD0 값, Exif IFD, IFD1(썸네일). */
-    private static List<long[]> keptRanges(Tiff tiff, long ifd0, int entryCount, int gpsIndex) {
+    /**
+     * 남겨야 할 구간: TIFF 헤더, IFD0, Exif IFD, Interop IFD, IFD1(썸네일)의 항목 표와 4바이트를 넘는 값, 썸네일 본문.
+     * 손상된 GPS 오프셋이 이 구간을 가리키면 지우지 않고 손상으로 본다.
+     */
+    private static List<long[]> keptRanges(Tiff tiff, long ifd0, int gpsIndex) {
         List<long[]> ranges = new ArrayList<>();
         ranges.add(new long[] {0, 8});
-        ranges.add(new long[] {ifd0, ifd0 + 2 + 12L * entryCount + 4});
-        for (int k = 0; k < entryCount; k++) {
-            long entry = ifd0 + 2 + 12L * k;
-            if (k == gpsIndex) {
-                continue;
-            }
-            long size = valueSize(tiff, entry);
-            long valueOffset = tiff.u32(entry + 8);
-            if (size > 4 && tiff.contains(valueOffset, size)) {
-                ranges.add(new long[] {valueOffset, valueOffset + size});
-            }
-            if (tiff.u16(entry) == EXIF_IFD_POINTER_TAG) {
-                addIfdBlock(tiff, valueOffset, ranges);
-            }
-        }
-        long nextIfd = tiff.u32(ifd0 + 2 + 12L * entryCount);
+        keepIfd(tiff, ifd0, gpsIndex, ranges, 0);
+        long nextIfd = tiff.u32(ifd0 + 2 + 12L * tiff.u16(ifd0));
         if (nextIfd != 0) {
-            addIfdBlock(tiff, nextIfd, ranges);
+            keepIfd(tiff, nextIfd, -1, ranges, 1);
         }
         return ranges;
     }
 
-    private static void addIfdBlock(Tiff tiff, long offset, List<long[]> ranges) {
-        if (!tiff.contains(offset, 2)) {
+    private static void keepIfd(Tiff tiff, long ifd, int skipIndex, List<long[]> ranges, int depth) {
+        if (depth > 3 || !tiff.contains(ifd, 2)) {
+            return; // 하위 IFD 순환을 끊는다
+        }
+        int count = tiff.u16(ifd);
+        long length = 2 + 12L * count + 4;
+        if (!tiff.contains(ifd, length)) {
             return;
         }
-        long length = 2 + 12L * tiff.u16(offset) + 4;
-        if (tiff.contains(offset, length)) {
-            ranges.add(new long[] {offset, offset + length});
+        ranges.add(new long[] {ifd, ifd + length});
+        long thumbnailOffset = -1;
+        long thumbnailLength = -1;
+        for (int k = 0; k < count; k++) {
+            if (k == skipIndex) {
+                continue;
+            }
+            long entry = ifd + 2 + 12L * k;
+            int tag = tiff.u16(entry);
+            long size = valueSize(tiff, entry);
+            long value = tiff.u32(entry + 8);
+            if (size > 4 && tiff.contains(value, size)) {
+                ranges.add(new long[] {value, value + size});
+            }
+            if (tag == EXIF_IFD_POINTER_TAG || tag == INTEROP_IFD_POINTER_TAG) {
+                keepIfd(tiff, value, -1, ranges, depth + 1);
+            } else if (tag == THUMBNAIL_OFFSET_TAG) {
+                thumbnailOffset = value;
+            } else if (tag == THUMBNAIL_LENGTH_TAG) {
+                thumbnailLength = value;
+            }
+        }
+        if (thumbnailOffset >= 0 && thumbnailLength > 0 && tiff.contains(thumbnailOffset, thumbnailLength)) {
+            ranges.add(new long[] {thumbnailOffset, thumbnailOffset + thumbnailLength});
         }
     }
 
@@ -670,23 +695,147 @@ public final class PhotoLocationStripper {
         }
     }
 
-    // ── XMP: GPS 속성과 요소를 같은 길이의 공백으로 덮는다 ─────────────────────
+    // ── XMP: 태그를 읽어 GPS 요소와 속성을 같은 길이의 공백으로 덮는다 ─────────────
 
+    /**
+     * 이름(접두사를 뗀 로컬 이름)이 GPS로 시작하는 요소는 시작 태그부터 끝 태그까지, 시작 태그 안 속성은 이름부터 값까지 덮는다.
+     * 텍스트, 주석, CDATA, 처리 지시는 건드리지 않는다. 네임스페이스 선언(xmlns)은 남긴다. 태그가 닫히지 않으면 손상이다.
+     * ponytail: DTD, 엔터티를 해석하지 않는 최소 토크나이저다. XMP 사양은 DTD를 쓰지 않는다
+     */
     private static boolean blankXmpGps(byte[] d, int start, int end) {
         // ISO-8859-1은 바이트와 문자가 1:1이라 찾은 위치가 그대로 바이트 위치다
-        String text = new String(d, start, end - start, StandardCharsets.ISO_8859_1);
-        boolean changed = blank(d, start, XMP_GPS_ELEMENT.matcher(text));
-        changed |= blank(d, start, XMP_GPS_ATTRIBUTE.matcher(text));
+        String x = new String(d, start, end - start, StandardCharsets.ISO_8859_1);
+        boolean changed = false;
+        int depth = 0;
+        int gpsDepth = -1;
+        int gpsStart = -1;
+        String gpsName = null;
+        int i = x.indexOf('<');
+        while (i >= 0) {
+            int afterMarkup = skipMarkup(x, i);
+            if (afterMarkup >= 0) {
+                i = x.indexOf('<', afterMarkup);
+                continue;
+            }
+            int tagEnd = tagEnd(x, i);
+            boolean closing = x.charAt(i + 1) == '/';
+            int nameStart = i + 1;
+            if (closing) {
+                nameStart++;
+            }
+            int nameEnd = nameEnd(x, nameStart, tagEnd);
+            String name = x.substring(nameStart, nameEnd);
+            require(!name.isEmpty());
+            boolean selfClosing = !closing && x.charAt(tagEnd - 1) == '/';
+
+            if (closing) {
+                depth--;
+                if (depth == gpsDepth && name.equals(gpsName)) {
+                    Arrays.fill(d, start + gpsStart, start + tagEnd + 1, (byte) ' ');
+                    changed = true;
+                    gpsDepth = -1;
+                }
+            } else if (gpsDepth < 0 && isGpsName(name) && selfClosing) {
+                Arrays.fill(d, start + i, start + tagEnd + 1, (byte) ' ');
+                changed = true;
+            } else if (gpsDepth < 0 && isGpsName(name)) {
+                gpsDepth = depth;
+                gpsStart = i;
+                gpsName = name;
+            } else if (gpsDepth < 0) {
+                changed |= blankGpsAttributes(d, start, x, nameEnd, tagEnd);
+            }
+            if (!closing && !selfClosing) {
+                depth++;
+            }
+            i = x.indexOf('<', tagEnd + 1);
+        }
+        require(gpsDepth < 0);
         return changed;
     }
 
-    private static boolean blank(byte[] d, int start, Matcher matcher) {
+    /** 주석, CDATA, 처리 지시, 선언이면 그 끝 다음 위치, 아니면 -1. */
+    private static int skipMarkup(String x, int i) {
+        if (x.startsWith("<!--", i)) {
+            return afterToken(x, "-->", i + 4);
+        }
+        if (x.startsWith("<![CDATA[", i)) {
+            return afterToken(x, "]]>", i + 9);
+        }
+        if (x.startsWith("<?", i)) {
+            return afterToken(x, "?>", i + 2);
+        }
+        if (x.startsWith("<!", i)) {
+            return afterToken(x, ">", i + 2);
+        }
+        return -1;
+    }
+
+    private static int afterToken(String x, String token, int from) {
+        int at = x.indexOf(token, from);
+        require(at >= 0);
+        return at + token.length();
+    }
+
+    /** 따옴표 안의 '>'는 건너뛰고 태그를 닫는 '>' 위치. */
+    private static int tagEnd(String x, int i) {
+        char quote = 0;
+        for (int k = i + 1; k < x.length(); k++) {
+            char c = x.charAt(k);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '>') {
+                return k;
+            }
+        }
+        throw new MalformedPhotoException();
+    }
+
+    private static int nameEnd(String x, int from, int limit) {
+        int k = from;
+        while (k < limit && !Character.isWhitespace(x.charAt(k)) && "/>=".indexOf(x.charAt(k)) < 0) {
+            k++;
+        }
+        return k;
+    }
+
+    private static int skipSpaces(String x, int k, int limit) {
+        while (k < limit && Character.isWhitespace(x.charAt(k))) {
+            k++;
+        }
+        return k;
+    }
+
+    private static boolean blankGpsAttributes(byte[] d, int start, String x, int from, int tagEnd) {
         boolean changed = false;
-        while (matcher.find()) {
-            Arrays.fill(d, start + matcher.start(), start + matcher.end(), (byte) ' ');
-            changed = true;
+        int k = skipSpaces(x, from, tagEnd);
+        while (k < tagEnd && x.charAt(k) != '/') {
+            int attrStart = k;
+            int attrNameEnd = nameEnd(x, k, tagEnd);
+            String attr = x.substring(attrStart, attrNameEnd);
+            k = skipSpaces(x, attrNameEnd, tagEnd);
+            require(!attr.isEmpty() && k < tagEnd && x.charAt(k) == '=');
+            k = skipSpaces(x, k + 1, tagEnd);
+            require(k < tagEnd && (x.charAt(k) == '"' || x.charAt(k) == '\''));
+            int valueEnd = x.indexOf(x.charAt(k), k + 1);
+            require(valueEnd > k && valueEnd < tagEnd);
+            boolean namespaceDeclaration = attr.equals("xmlns") || attr.startsWith("xmlns:");
+            if (!namespaceDeclaration && isGpsName(attr)) {
+                Arrays.fill(d, start + attrStart, start + valueEnd + 1, (byte) ' ');
+                changed = true;
+            }
+            k = skipSpaces(x, valueEnd + 1, tagEnd);
         }
         return changed;
+    }
+
+    private static boolean isGpsName(String qualifiedName) {
+        String local = qualifiedName.substring(qualifiedName.indexOf(':') + 1);
+        return local.regionMatches(true, 0, "gps", 0, 3);
     }
 
     // ── 바이트 도우미 ─────────────────────────────────────────────────────

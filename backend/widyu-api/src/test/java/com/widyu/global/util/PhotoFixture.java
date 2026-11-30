@@ -66,6 +66,28 @@ public final class PhotoFixture {
         return b.array();
     }
 
+    /**
+     * IFD0(Exif IFD 포인터, GPS 포인터) → Exif IFD(DateTimeOriginal 20바이트, 56~76) → GPS IFD(76, 위도 RATIONAL 3개).
+     * gpsValueOffset에 위도 값 위치를 정한다. 94면 정상, 56이면 촬영 시각 문자열을 가리키는 손상 파일이다.
+     */
+    public static byte[] tiffWithExifIfd(int gpsValueOffset) {
+        ByteBuffer b = ByteBuffer.allocate(118);
+        b.put("MM".getBytes(StandardCharsets.US_ASCII)).putShort((short) 42).putInt(8);
+        b.putShort((short) 2);
+        entry(b, 0x8769, 4, 1, 38);
+        entry(b, 0x8825, 4, 1, 76);
+        b.putInt(0);
+        b.putShort((short) 1);
+        entry(b, 0x9003, 2, 20, 56);
+        b.putInt(0);
+        b.put("2026:11:30 10:00:00\0".getBytes(StandardCharsets.US_ASCII));
+        b.putShort((short) 1);
+        entry(b, 0x0002, 5, 3, gpsValueOffset);
+        b.putInt(0);
+        b.putInt(37).putInt(1).putInt(33).putInt(1).putInt(1234).putInt(100);
+        return b.array();
+    }
+
     private static void entry(ByteBuffer b, int tag, int type, int count, int value) {
         b.putShort((short) tag).putShort((short) type).putInt(count).putInt(value);
     }
