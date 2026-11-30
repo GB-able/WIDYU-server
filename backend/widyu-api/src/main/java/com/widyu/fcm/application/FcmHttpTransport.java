@@ -159,11 +159,7 @@ public class FcmHttpTransport implements FcmTransport {
         if (type != null && type.deliveryMode() == DeliveryMode.DATA_ONLY) {
             message.notification(null);
         }
-        // 전송 자격 재확인(beforeSend)을 통과한 건만, 실제로 보낼 data 그대로 검사한다.
         Map<String, String> data = transportData(dto, type, notificationId, deliveryId);
-        if (checkContract) {
-            contractValidator.checkTransport(type, () -> data);
-        }
         message.data(data);
         if (expiresAt != null) {
             Instant now = clock.instant();
@@ -182,6 +178,10 @@ public class FcmHttpTransport implements FcmTransport {
         }
         if (expiresAt == null && type != null) {
             message.android(android(null, type)).apns(apns(null, type));
+        }
+        // 전송 자격 재확인과 만료 판정을 통과해 실제로 보낼 건만, 보낼 data 그대로 검사한다.
+        if (checkContract) {
+            contractValidator.checkTransport(type, () -> data);
         }
         FcmMessageDto body = FcmMessageDto.builder().validateOnly(false).message(message.build()).build();
         ObjectNode sentBody = mapper.valueToTree(body);

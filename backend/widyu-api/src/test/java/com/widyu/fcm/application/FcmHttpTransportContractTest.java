@@ -18,11 +18,15 @@ class FcmHttpTransportContractTest {
 
     /** 앨범 등록 알림에서 필수 키 entityId가 빠진 outbox 전송 건. HTTP 호출 전에 끝나므로 주소는 쓰이지 않는다. */
     private static FcmDelivery deliveryWithoutEntity() {
+        return deliveryWithoutEntity(null);
+    }
+
+    private static FcmDelivery deliveryWithoutEntity(java.time.Instant expiresAt) {
         FcmSendDto message = FcmSendDto.builder().title("새 게시물").content("새 소식이 있어요.")
                 .notificationType(NotificationType.ALBUM_CREATED)
                 .data(Map.of("eventId", "album-91", "deepLink", "/album/post?postId=91"))
                 .build();
-        return new FcmDelivery(4072L, 1, "loopback-token", message, null, 8111L);
+        return new FcmDelivery(4072L, 1, "loopback-token", message, expiresAt, 8111L);
     }
 
     private static FcmHttpTransport strictTransport(SimpleMeterRegistry registry) {
@@ -43,6 +47,22 @@ class FcmHttpTransportContractTest {
 
         // then
         assertThat(result.detail()).isEqualTo(FcmTransport.Result.PREFLIGHT);
+        assertThat(registry.find(NotificationContractValidator.METRIC).counters()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("전송 전에 만료된 건은 계약 위반으로 세지 않고 만료로 돌려준다")
+    void 전송_전에_만료되면_계약을_검사하지_않는다() {
+        // given
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        FcmHttpTransport transport = strictTransport(registry);
+
+        // when
+        FcmTransport.Result result = transport.send(
+                deliveryWithoutEntity(java.time.Instant.now().minusSeconds(1)), () -> true);
+
+        // then
+        assertThat(result.detail()).isEqualTo(FcmTransport.Result.EXPIRED_BEFORE_SEND);
         assertThat(registry.find(NotificationContractValidator.METRIC).counters()).isEmpty();
     }
 
