@@ -26,14 +26,14 @@ public class AdminPhotoLocationService {
     /** 사진만 있는 경로. 영상(albums/videos/)은 크기가 커서 읽지 않는다. */
     static final List<String> ALLOWED_PREFIXES = List.of("albums/photos/", "medication-proof/", "profile/");
     private static final String AUDIT_TARGET_TYPE = "S3_PREFIX";
-    /** 감사 로그 상세(500자)에 prefix와 startAfter를 함께 담을 수 있는 길이. S3 키는 1024바이트까지라 따로 막는다. */
-    private static final int MAX_KEY_PARAM_LENGTH = 200;
+    /** 감사 로그 상세(500자)에 담을 prefix, startAfter 길이. S3 키는 1024바이트까지라 상세에서만 자른다. */
+    private static final int AUDIT_KEY_LENGTH = 150;
 
     private final S3DirectUploadService s3DirectUploadService;
     private final AdminAuditLogService adminAuditLogService;
 
     public AdminPhotoLocationStripResponse stripLocations(String prefix, String startAfter, int limit, boolean apply) {
-        validate(prefix, startAfter);
+        validatePrefix(prefix);
         ObjectPage page = s3DirectUploadService.listObjects(prefix, startAfter, limit);
 
         Tally tally = new Tally();
@@ -82,22 +82,24 @@ public class AdminPhotoLocationService {
         }
     }
 
-    private void validate(String prefix, String startAfter) {
+    private void validatePrefix(String prefix) {
         if (prefix == null || ALLOWED_PREFIXES.stream().noneMatch(prefix::startsWith)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "prefix는 " + String.join(", ", ALLOWED_PREFIXES) + " 중 하나로 시작해야 합니다.");
-        }
-        if (prefix.length() > MAX_KEY_PARAM_LENGTH
-                || (startAfter != null && startAfter.length() > MAX_KEY_PARAM_LENGTH)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST,
-                    "prefix와 startAfter는 " + MAX_KEY_PARAM_LENGTH + "자 이하여야 합니다.");
         }
     }
 
     private String describe(String prefix, String startAfter, AdminPhotoLocationStripResponse response) {
         return String.format("prefix=%s, startAfter=%s, scanned=%d, withLocation=%d, overwritten=%d, failed=%d",
-                prefix, startAfter, response.scanned(), response.withLocation(), response.overwritten(),
+                abbreviate(prefix), abbreviate(startAfter), response.scanned(), response.withLocation(), response.overwritten(),
                 response.failed());
+    }
+
+    private String abbreviate(String key) {
+        if (key == null || key.length() <= AUDIT_KEY_LENGTH) {
+            return key;
+        }
+        return key.substring(0, AUDIT_KEY_LENGTH) + "...";
     }
 
     private static final class Tally {

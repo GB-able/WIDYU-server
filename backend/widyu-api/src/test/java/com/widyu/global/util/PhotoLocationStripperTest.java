@@ -180,7 +180,7 @@ class PhotoLocationStripperTest {
     void PNG_압축_XMP의_GPS를_지운다() {
         // given
         String xmp = "<x:xmpmeta><rdf:Description exif:GPSLatitude=\"37,33.12N\" tiff:Orientation=\"6\"/></x:xmpmeta>";
-        byte[] original = PhotoFixture.pngWithCompressedXmp(xmp);
+        byte[] original = PhotoFixture.pngWithCompressedXmp(xmp, 1);
 
         // when
         Result result = PhotoLocationStripper.strip(original, "key");
@@ -223,6 +223,74 @@ class PhotoLocationStripperTest {
         byte[] tiff = PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN);
         tiff[PhotoFixture.GPS_START + 2 + 12 + 8] = 0x7F; // 위도 값 오프셋을 블록 밖으로
         byte[] original = PhotoFixture.jpeg(tiff, null);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("EXIF를 기본 네임스페이스로 선언해 접두사 없는 GPS 요소도 지운다")
+    void 접두사_없는_XMP_GPS_요소도_지운다() {
+        // given
+        String xmp = "<x:xmpmeta><rdf:Description><exif xmlns=\"http://ns.adobe.com/exif/1.0/\">"
+                + "<GPSLatitude>37,33.12N</GPSLatitude><GPSLongitude>126,58.56E</GPSLongitude>"
+                + "<gps:ExposureTime xmlns:gps=\"http://example.com/gps/\"/></exif></rdf:Description></x:xmpmeta>";
+        byte[] original = PhotoFixture.jpeg(null, xmp);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        String text = new String(result.bytes(), StandardCharsets.ISO_8859_1);
+        assertThat(result.stripped()).isTrue();
+        assertThat(text).doesNotContain("GPSLatitude").doesNotContain("37,33").doesNotContain("126,58");
+        assertThat(text).contains("<gps:ExposureTime xmlns:gps=\"http://example.com/gps/\"/>");
+    }
+
+    @Test
+    @DisplayName("GPS 포인터가 IFD0를 가리키는 손상 파일은 IFD0를 지우지 않고 원본을 그대로 돌려준다")
+    void GPS_포인터가_IFD0를_가리키면_원본을_그대로_돌려준다() {
+        // given
+        byte[] tiff = PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN);
+        int gpsEntryValue = 8 + 2 + 12 * 2 + 8;
+        tiff[gpsEntryValue] = 0;
+        tiff[gpsEntryValue + 1] = 0;
+        tiff[gpsEntryValue + 2] = 0;
+        tiff[gpsEntryValue + 3] = 8; // GPS IFD 위치를 IFD0로
+        byte[] original = PhotoFixture.jpeg(tiff, null);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("HEIC 구간이 겹쳐 이어 붙인 크기가 파일보다 커지면 할당하지 않고 원본을 그대로 돌려준다")
+    void 겹친_HEIC_구간으로_커지는_항목은_거절한다() {
+        // given
+        byte[] original = PhotoFixture.heicWithRepeatedExifExtent(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 8);
+
+        // when
+        Result result = PhotoLocationStripper.strip(original, "key");
+
+        // then
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(result.bytes()).isSameAs(original);
+    }
+
+    @Test
+    @DisplayName("PNG 압축 XMP를 푼 크기의 합이 상한(4MB)을 넘으면 원본을 그대로 돌려준다")
+    void PNG_압축_해제량_합계가_상한을_넘으면_원본을_그대로_돌려준다() {
+        // given
+        String xmp = "<x:xmpmeta exif:GPSLatitude=\"37,33.12N\">" + " ".repeat(3 * 1024 * 1024) + "</x:xmpmeta>";
+        byte[] original = PhotoFixture.pngWithCompressedXmp(xmp, 2);
 
         // when
         Result result = PhotoLocationStripper.strip(original, "key");

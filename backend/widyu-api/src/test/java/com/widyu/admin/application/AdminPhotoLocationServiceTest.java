@@ -112,16 +112,22 @@ class AdminPhotoLocationServiceTest {
     }
 
     @Test
-    @DisplayName("startAfter가 200자를 넘으면 감사 로그에 담을 수 없어 BAD_REQUEST 예외가 발생한다")
-    void startAfter가_너무_길면_예외가_발생한다() {
+    @DisplayName("S3 키가 길어도 이어 읽을 수 있고 감사 로그 상세는 500자를 넘지 않는다")
+    void 긴_키도_이어_읽고_감사_로그는_500자_안에_남긴다() {
         // given
-        String startAfter = PREFIX + "x".repeat(200);
+        String startAfter = PREFIX + "x".repeat(900);
+        given(s3DirectUploadService.listObjects(PREFIX, startAfter, 20)).willReturn(new ObjectPage(List.of(), null));
 
-        // when & then
-        assertThatThrownBy(() -> adminPhotoLocationService.stripLocations(PREFIX, startAfter, 20, true))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BAD_REQUEST);
-        then(s3DirectUploadService).shouldHaveNoInteractions();
+        // when
+        AdminPhotoLocationStripResponse response =
+                adminPhotoLocationService.stripLocations(PREFIX, startAfter, 20, true);
+
+        // then
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        then(adminAuditLogService).should().log(eq(AdminAction.PHOTO_LOCATION_STRIP), eq("S3_PREFIX"), isNull(),
+                detail.capture());
+        assertThat(response.scanned()).isZero();
+        assertThat(detail.getValue().length()).isLessThanOrEqualTo(500);
     }
 
     private void givenPage() {

@@ -54,8 +54,8 @@ POST /api/v1/admin/photos/location-strip?prefix=albums/photos/&startAfter=&limit
 
 | 파라미터 | 필수 | 설명 |
 | --- | --- | --- |
-| `prefix` | 예 | `albums/photos/`, `medication-proof/`, `profile/` 중 하나로 시작, 200자 이하. 아니면 400 `REQ_4000` |
-| `startAfter` | 아니오 | 이 키 다음부터 사전순으로 읽는다. 앞 응답의 `nextStartAfter`. 200자 이하(감사 로그 상세 500자에 함께 담기 위해) |
+| `prefix` | 예 | `albums/photos/`, `medication-proof/`, `profile/` 중 하나로 시작. 아니면 400 `REQ_4000` |
+| `startAfter` | 아니오 | 이 키 다음부터 사전순으로 읽는다. 앞 응답의 `nextStartAfter`. S3 키는 1024바이트까지라 길이를 막지 않고, 감사 로그 상세(500자)에는 앞 150자만 남긴다 |
 | `limit` | 아니오(20) | 1~100 |
 | `apply` | 아니오(false) | true일 때만 덮어쓴다 |
 
@@ -88,18 +88,18 @@ POST /api/v1/admin/photos/location-strip?prefix=albums/photos/&startAfter=&limit
 
 1. 컨테이너 구조로 TIFF(EXIF) 블록과 XMP 패킷 위치를 찾는다. 문자열 검색으로 찾지 않는다.
    - JPEG: SOS(`FFDA`) 전까지 세그먼트를 돈다. APP1이 `Exif\0\0`로 시작하면 그 뒤가 TIFF, `http://ns.adobe.com/xap/1.0/\0`이면 XMP다.
-   - HEIC/HEIF: 최상위 `meta` 상자의 `iinf`에서 `Exif` 항목과 `mime`(`application/rdf+xml`) 항목을 찾고 `iloc`로 위치를 구한다(구성 방식 0 파일 오프셋, 1 `idat` 오프셋). 항목이 여러 구간(extent)에 나뉘어 있으면 `iloc` 순서대로 이어 붙여 처리한 뒤 바뀐 바이트를 각 구간에 되돌려 쓴다. 다른 항목을 참조하는 구성 방식 2나 길이 0 구간은 위치를 구하지 못한 것으로 보고 `MALFORMED`다. Exif 항목은 앞 4바이트가 TIFF 헤더까지의 거리다. 적힌 거리 → 바로 뒤 → `Exif\0\0` 뒤 순서로 TIFF 헤더를 찾는다. 개발 서버 아이폰 HEIC 3장은 거리 6과 `Exif\0\0`였고, 이슈 조사 때 TIFF 헤더(`MM\0*`)로 바로 시작하는 항목도 봤다.
+   - HEIC/HEIF: 최상위 `meta` 상자의 `iinf`에서 `Exif` 항목과 `mime`(`application/rdf+xml`) 항목을 찾고 `iloc`로 위치를 구한다(구성 방식 0 파일 오프셋, 1 `idat` 오프셋). 항목이 여러 구간(extent)에 나뉘어 있으면 `iloc` 순서대로 이어 붙여 처리한 뒤 바뀐 바이트를 각 구간에 되돌려 쓴다. 다른 항목을 참조하는 구성 방식 2나 길이 0 구간은 위치를 구하지 못한 것으로 보고 `MALFORMED`다. 구간이 겹치면 이어 붙인 크기가 입력보다 커질 수 있어, 모든 Exif·XMP 항목 구간 길이의 합이 파일 크기를 넘으면 할당하지 않고 `MALFORMED`다. Exif 항목은 앞 4바이트가 TIFF 헤더까지의 거리다. 적힌 거리 → 바로 뒤 → `Exif\0\0` 뒤 순서로 TIFF 헤더를 찾는다. 개발 서버 아이폰 HEIC 3장은 거리 6과 `Exif\0\0`였고, 이슈 조사 때 TIFF 헤더(`MM\0*`)로 바로 시작하는 항목도 봤다.
    - PNG: `eXIf` 청크가 TIFF다(`Exif\0\0`를 붙인 파일도 받는다). 키워드가 `XML:com.adobe.xmp`인 `iTXt`가 XMP다. 압축 플래그, 언어 태그, 번역 키워드 뒤의 본문만 본다.
    - WebP: `EXIF` 청크가 TIFF, `XMP ` 청크가 XMP다.
 2. TIFF 헤더를 검증한다(바이트 순서 `II`/`MM`, 42, IFD 오프셋과 항목 수가 블록 안). 실패하면 `MALFORMED`다.
 3. IFD0에서 GPS 포인터(tag `0x8825`)를 찾는다. 없으면 TIFF는 그대로다.
-4. GPS IFD의 각 항목에 대해 값이 4바이트를 넘어 바깥에 있으면 그 데이터를 0으로 채운다(위도·경도 RATIONAL 3개 = 24바이트). 그 뒤 항목 수, 항목, 다음 IFD 포인터를 0으로 채운다. 값 위치가 TIFF 블록 밖이거나 자료형 번호를 모르면 `MALFORMED`로 원본을 둔다. 일부만 지우고 `STRIPPED`로 돌려주면 일괄 처리가 덜 지운 본문으로 원본을 덮기 때문이다.
+4. GPS IFD의 각 항목에 대해 값이 4바이트를 넘어 바깥에 있으면 그 데이터를 0으로 채운다(위도·경도 RATIONAL 3개 = 24바이트). 그 뒤 항목 수, 항목, 다음 IFD 포인터를 0으로 채운다. 값 위치가 TIFF 블록 밖이거나 자료형 번호를 모르면 `MALFORMED`로 원본을 둔다. 지울 구간(GPS IFD와 그 값)이 남길 구간(TIFF 헤더, IFD0, GPS 외 IFD0 값, Exif IFD, IFD1)과 겹쳐도 `MALFORMED`다. 손상된 GPS 포인터가 IFD0를 가리키면 Orientation까지 지우게 되기 때문이다. 일부만 지우고 `STRIPPED`로 돌려주면 일괄 처리가 덜 지운 본문으로 원본을 덮기 때문이다.
 5. **IFD0에서 `0x8825` 항목 자체를 뺀다.** 뒤 항목과 다음 IFD(썸네일 IFD1) 포인터를 12바이트 당기고, 끝에 남는 12바이트를 0으로 채운 뒤 항목 수를 하나 줄인다. 다른 데이터는 TIFF 시작 기준 절대 오프셋이라 당겨도 깨지지 않는다.
    - 포인터 값을 0으로 바꾸는 방식은 쓰지 않는다. 오프셋 0은 TIFF 헤더 자체라, 그대로 IFD로 읽는 해석기가 `MM`(0x4D4D)을 항목 수로 읽는다.
    - 항목 수 0인 GPS IFD를 가리키게 두는 방식도 쓰지 않는다. TIFF 6.0은 IFD에 항목이 하나 이상 있어야 한다고 정한다.
-6. XMP에서 `<접두사>:GPS*` 속성(`exif:GPSLatitude="…"`)과 요소(`<exif:GPSAltitude>…</exif:GPSAltitude>`)를 같은 길이의 공백(0x20)으로 덮는다. `xmlns:gps="…"` 같은 네임스페이스 선언은 남긴다. 지우면 같은 접두사를 쓰는 다른 속성을 읽을 수 없게 된다. 공백은 XML에서 의미가 없어 패킷이 계속 올바르다. ISO-8859-1로 읽어 문자 위치가 곧 바이트 위치다.
+6. XMP에서 `<접두사>:GPS*` 속성(`exif:GPSLatitude="…"`)과 요소(`<exif:GPSAltitude>…</exif:GPSAltitude>`)를 같은 길이의 공백(0x20)으로 덮는다. EXIF를 기본 네임스페이스로 선언해 접두사가 없는 `<GPSLatitude>`도 지운다. 이름은 정확히 끝나야 해서 `gps:ExposureTime`처럼 접두사가 gps인 다른 값은 건드리지 않는다. `xmlns:gps="…"` 같은 네임스페이스 선언은 남긴다. 지우면 같은 접두사를 쓰는 다른 속성을 읽을 수 없게 된다. 공백은 XML에서 의미가 없어 패킷이 계속 올바르다. ISO-8859-1로 읽어 문자 위치가 곧 바이트 위치다.
 7. PNG는 바뀐 청크의 CRC를 다시 계산한다. JPEG, HEIC, WebP는 길이가 같아 다른 구조를 고칠 필요가 없다.
-   - **예외: PNG의 압축된 XMP(`iTXt` 압축 플래그 1).** 압축 본문은 같은 길이로 다시 압축할 수 없다. 본문을 풀어(4MB 상한, 넘으면 `MALFORMED`) GPS를 덮고, GPS가 있었으면 그 청크만 압축 플래그 0인 `iTXt`로 다시 쓴다. 파일 길이가 달라지지만 PNG 청크는 절대 오프셋으로 서로를 가리키지 않아 다른 청크는 그대로다. GPS가 없으면 손대지 않는다.
+   - **예외: PNG의 압축된 XMP(`iTXt` 압축 플래그 1).** 압축 본문은 같은 길이로 다시 압축할 수 없다. 본문을 풀어(사진 한 장의 압축 해제 합계 4MB 상한, 넘으면 `MALFORMED`) GPS를 덮고, GPS가 있었으면 그 청크만 압축 플래그 0인 `iTXt`로 다시 쓴다. 파일 길이가 달라지지만 PNG 청크는 절대 오프셋으로 서로를 가리키지 않아 다른 청크는 그대로다. GPS가 없으면 손대지 않는다.
 8. 작업은 복사본에서 한다. 중간에 예외가 나면 복사본을 버리고 원본을 돌려준다.
 
 **재인코딩하지 않는 이유**: 디코딩 후 다시 쓰면 화질이 떨어지고, Java 표준 ImageIO는 HEIC를 읽지 못하며, 회전(EXIF Orientation, HEIC `irot`)과 다른 메타데이터를 따로 옮겨야 한다. 제자리 수정은 GPS 구간 밖의 바이트를 하나도 바꾸지 않는다. metadata-extractor, Apache Commons Imaging은 읽기 중심이거나 HEIC 쓰기를 지원하지 않아 라이브러리를 더하지 않았다.
@@ -154,11 +154,11 @@ DB 트랜잭션과 무관하다. 앨범 마무리는 기존 흐름(S3 작업 →
 - [x] PNG 압축 XMP(`iTXt`)의 GPS는 그 청크만 압축 없이 다시 써서 지우고, CRC와 이미지 데이터가 맞다.
 - [x] HEIC Exif 항목이 여러 구간에 나뉘어 있어도 GPS를 지우고 길이와 이미지 데이터 위치가 그대로다.
 - [x] WebP `EXIF` 청크의 GPS를 지운다.
-- [x] XMP의 GPS 속성과 요소를 같은 길이의 공백으로 덮고 다른 XMP 값과 네임스페이스 선언은 남긴다.
-- [x] GPS가 없는 사진, 손상된 EXIF(IFD 위치나 GPS 값 위치가 블록 밖), 잘린 HEIC, 모르는 형식은 원본 배열을 그대로 돌려주고 입력을 바꾸지 않는다.
+- [x] XMP의 GPS 속성과 요소(기본 네임스페이스의 접두사 없는 요소 포함)를 같은 길이의 공백으로 덮고 다른 XMP 값과 네임스페이스 선언은 남긴다.
+- [x] GPS가 없는 사진, 손상된 EXIF(IFD 위치나 GPS 값 위치가 블록 밖, GPS 포인터가 IFD0를 가리킴), 잘린 HEIC, 겹친 구간으로 커지는 HEIC 항목, 압축 해제 합계가 상한을 넘는 PNG, 모르는 형식은 원본 배열을 그대로 돌려주고 입력을 바꾸지 않는다.
 - [x] 앨범 마무리는 GPS가 있으면 지운 바이트를 PUT하고 copy하지 않으며, 없으면 검사한 본문의 ETag 조건으로 copy한다. 조건부 복사가 거절되면 업로드가 실패하고 staging을 지운다. (`AlbumUploadSessionFacadeImplTest`)
 - [x] multipart 사진 업로드는 지운 바이트를 저장하고, 사진이 아닌 파일은 그대로 저장한다. (`S3ServiceImplTest`)
-- [x] 일괄 처리는 기본이 dry-run이고, `apply=true`일 때만 위치가 있는 사진을 검사한 본문의 ETag 조건으로 덮어쓰고 감사 로그를 남긴다. 허용하지 않는 prefix, 200자를 넘는 prefix나 startAfter는 400이다. (`AdminPhotoLocationServiceTest`)
+- [x] 일괄 처리는 기본이 dry-run이고, `apply=true`일 때만 위치가 있는 사진을 검사한 본문의 ETag 조건으로 덮어쓰고 감사 로그를 남긴다. 허용하지 않는 prefix는 400이다. 긴 키도 이어 읽을 수 있고 감사 로그 상세는 500자를 넘지 않는다. (`AdminPhotoLocationServiceTest`)
 - [x] 덮어쓰기는 `If-Match` 헤더와 원래 메타데이터를 실어 PUT하고, 412나 404면 쓰지 않은 것으로 돌려준다. (`S3DirectUploadServiceImplTest`)
 - [x] 개발 서버 아이폰 HEIC 3장을 로컬에서 함수에 넣어 GPS 포인터 제거, 길이 동일, EXIF Orientation과 다른 IFD0 태그 동일, 바뀐 바이트가 모두 Exif 항목 안임을 확인한다(독립 Python 해석기로 대조, macOS `sips`로 디코딩과 크기 확인). 좌표는 출력하지 않았고 파일은 확인 뒤 지웠다.
 - [x] Swagger에 일괄 처리 API의 성공, 400 응답이 반영된다.

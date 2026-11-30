@@ -38,6 +38,8 @@ public final class PhotoLocationStripper {
     }
 
     private static final int GPS_IFD_POINTER_TAG = 0x8825;
+    private static final int EXIF_IFD_POINTER_TAG = 0x8769;
+    /** 사진 한 장에서 풀어 볼 압축 XMP의 합계 상한. */
     private static final int MAX_INFLATED_XMP_BYTES = 4 * 1024 * 1024;
     /** TIFF 자료형 번호(1~13)별 값 하나의 바이트 수. 0은 모르는 형식이다. */
     private static final int[] TIFF_TYPE_SIZES = {0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4};
@@ -46,9 +48,9 @@ public final class PhotoLocationStripper {
     private static final byte[] PNG_XMP_KEYWORD = "XML:com.adobe.xmp\0".getBytes(StandardCharsets.ISO_8859_1);
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     private static final Pattern XMP_GPS_ATTRIBUTE = Pattern.compile(
-            "\\s(?!xmlns:)[A-Za-z][\\w.-]*:(?i:gps)\\w*\\s*=\\s*(\"[^\"]*\"|'[^']*')");
+            "\\s(?!xmlns:)(?:[A-Za-z][\\w.-]*:)?(?i:gps)\\w*\\s*=\\s*(\"[^\"]*\"|'[^']*')");
     private static final Pattern XMP_GPS_ELEMENT = Pattern.compile(
-            "<([A-Za-z][\\w.-]*:(?i:gps)\\w*)\\b[^>]*?(/>|>.*?</\\1\\s*>)", Pattern.DOTALL);
+            "<((?:[A-Za-z][\\w.-]*:)?(?i:gps)\\w*)(?![\\w.:-])[^>]*?(/>|>.*?</\\1\\s*>)", Pattern.DOTALL);
 
     private PhotoLocationStripper() {
     }
@@ -147,6 +149,7 @@ public final class PhotoLocationStripper {
     private static byte[] stripPng(byte[] d) {
         boolean changed = false;
         Map<Integer, byte[]> replacements = new TreeMap<>();
+        int inflated = 0;
         int i = PNG_SIGNATURE.length;
         while (i + 12 <= d.length) {
             long length = u32be(d, i);
@@ -166,7 +169,11 @@ public final class PhotoLocationStripper {
                 if (d[flag] == 0) {
                     chunkChanged = blankXmpGps(d, text, end);
                 } else {
-                    byte[] replacement = uncompressedXmpWithoutGps(d, data, flag, text, end);
+                    // 압축 해제량은 사진 한 장 전체로 제한한다
+                    require(u8(d, flag + 1) == 0); // 압축 방식 0(zlib)만 정의되어 있다
+                    byte[] xmp = inflate(d, text, end, MAX_INFLATED_XMP_BYTES - inflated);
+                    inflated += xmp.length;
+                    byte[] replacement = uncompressedXmpWithoutGps(d, data, flag, text, xmp);
                     if (replacement != null) {
                         replacements.put(i, replacement);
                     }
@@ -187,10 +194,8 @@ public final class PhotoLocationStripper {
         return rebuildPng(d, replacements);
     }
 
-    /** 압축된 iTXt 본문을 풀어 GPS를 덮는다. GPS가 없으면 null, 있으면 압축 플래그를 0으로 바꾼 새 청크 데이터다. */
-    private static byte[] uncompressedXmpWithoutGps(byte[] d, int data, int flag, int text, int end) {
-        require(u8(d, flag + 1) == 0); // 압축 방식 0(zlib)만 정의되어 있다
-        byte[] xmp = inflate(d, text, end);
+    /** 풀어 둔 iTXt 본문의 GPS를 덮는다. GPS가 없으면 null, 있으면 압축 플래그를 0으로 바꾼 새 청크 데이터다. */
+    private static byte[] uncompressedXmpWithoutGps(byte[] d, int data, int flag, int text, byte[] xmp) {
         if (!blankXmpGps(xmp, 0, xmp.length)) {
             return null;
         }
@@ -199,7 +204,7 @@ public final class PhotoLocationStripper {
         return concat(header, xmp);
     }
 
-    private static byte[] inflate(byte[] d, int start, int end) {
+    private static byte[] inflate(byte[] d, int start, int end, int limit) {
         Inflater inflater = new Inflater();
         try {
             inflater.setInput(d, start, end - start);
@@ -209,7 +214,7 @@ public final class PhotoLocationStripper {
                 int n = inflater.inflate(buffer);
                 require(n > 0 || !(inflater.needsInput() || inflater.needsDictionary()));
                 out.write(buffer, 0, n);
-                require(out.size() <= MAX_INFLATED_XMP_BYTES);
+                require(out.size() <= limit);
             }
             return out.toByteArray();
         } catch (DataFormatException e) {
@@ -288,6 +293,15 @@ public final class PhotoLocationStripper {
 
         int[] idat = findBox(d, childrenStart, meta[2], "idat");
         Map<Long, List<long[]>> extents = readItemExtents(d, iloc, idat);
+        // 구간이 겹치면 이어 붙인 크기가 입력보다 커질 수 있어, 모든 항목을 합쳐 입력 크기를 넘지 않게 막는다
+        long gathered = 0;
+        for (Long itemId : exifItems) {
+            gathered += totalLength(extents.get(itemId));
+        }
+        for (Long itemId : xmpItems) {
+            gathered += totalLength(extents.get(itemId));
+        }
+        require(gathered <= d.length);
         boolean changed = false;
         for (Long itemId : exifItems) {
             byte[] item = gather(d, extents.get(itemId));
@@ -304,6 +318,15 @@ public final class PhotoLocationStripper {
             }
         }
         return changed;
+    }
+
+    private static long totalLength(List<long[]> extents) {
+        require(extents != null);
+        long total = 0;
+        for (long[] extent : extents) {
+            total += extent[1] - extent[0];
+        }
+        return total;
     }
 
     /** 항목이 여러 구간(extent)에 나뉘어 있으면 iloc 순서대로 이어 붙인다. 위치를 구하지 못한 항목은 해석 실패다. */
@@ -485,6 +508,7 @@ public final class PhotoLocationStripper {
     /**
      * GPS IFD의 바깥 데이터, 항목, 다음 IFD 포인터를 0으로 채우고 IFD0에서 GPS 포인터(0x8825) 항목을 뺀다.
      * 포인터를 0으로 바꾸면 TIFF 헤더를 IFD로 읽는 해석기가 생기므로 항목 자체를 지우고 뒤 항목을 당긴다.
+     * 지울 구간이 헤더, IFD0, IFD0 값, Exif IFD, IFD1과 겹치면 손상으로 보고 아무것도 쓰지 않는다.
      */
     private static boolean stripTiff(byte[] d, int start, int end) {
         require(isTiffHeader(d, start, end));
@@ -499,35 +523,88 @@ public final class PhotoLocationStripper {
             if (tiff.u16(entry) != GPS_IFD_POINTER_TAG) {
                 continue;
             }
-            clearGpsIfd(tiff, tiff.u32(entry + 8));
+            List<long[]> gpsRanges = gpsRanges(tiff, tiff.u32(entry + 8));
+            for (long[] kept : keptRanges(tiff, ifd0, entryCount, k)) {
+                for (long[] gps : gpsRanges) {
+                    require(gps[1] <= kept[0] || kept[1] <= gps[0]);
+                }
+            }
+            for (long[] gps : gpsRanges) {
+                tiff.zero(gps[0], gps[1] - gps[0]);
+            }
             tiff.removeEntry(ifd0, entryCount, k);
             return true;
         }
         return false;
     }
 
-    private static void clearGpsIfd(Tiff tiff, long gpsIfd) {
+    /** 지울 구간: GPS IFD(항목 수, 항목, 다음 IFD 포인터)와 4바이트를 넘는 값. 값 위치를 모르거나 블록 밖이면 손상이다. */
+    private static List<long[]> gpsRanges(Tiff tiff, long gpsIfd) {
         tiff.require(gpsIfd, 2);
         int count = tiff.u16(gpsIfd);
         tiff.require(gpsIfd + 2, 12L * count);
+        List<long[]> ranges = new ArrayList<>();
+        long length = 2 + 12L * count;
+        if (tiff.contains(gpsIfd, length + 4)) {
+            length += 4;
+        }
+        ranges.add(new long[] {gpsIfd, gpsIfd + length});
         for (int k = 0; k < count; k++) {
             long entry = gpsIfd + 2 + 12L * k;
-            int type = tiff.u16(entry + 2);
-            long valueCount = tiff.u32(entry + 4);
-            // 값 위치를 알 수 없거나 블록 밖이면 손상으로 보고 원본을 그대로 둔다
-            require(type > 0 && type < TIFF_TYPE_SIZES.length);
-            long size = TIFF_TYPE_SIZES[type] * valueCount;
+            long size = valueSize(tiff, entry);
+            require(size >= 0);
             if (size > 4) {
                 long valueOffset = tiff.u32(entry + 8);
                 tiff.require(valueOffset, size);
-                tiff.zero(valueOffset, size);
+                ranges.add(new long[] {valueOffset, valueOffset + size});
             }
         }
-        long clearLength = 2 + 12L * count;
-        if (tiff.contains(gpsIfd, clearLength + 4)) {
-            clearLength += 4; // 다음 IFD 포인터
+        return ranges;
+    }
+
+    /** 남겨야 할 구간: TIFF 헤더, IFD0, GPS 외 IFD0 값, Exif IFD, IFD1(썸네일). */
+    private static List<long[]> keptRanges(Tiff tiff, long ifd0, int entryCount, int gpsIndex) {
+        List<long[]> ranges = new ArrayList<>();
+        ranges.add(new long[] {0, 8});
+        ranges.add(new long[] {ifd0, ifd0 + 2 + 12L * entryCount + 4});
+        for (int k = 0; k < entryCount; k++) {
+            long entry = ifd0 + 2 + 12L * k;
+            if (k == gpsIndex) {
+                continue;
+            }
+            long size = valueSize(tiff, entry);
+            long valueOffset = tiff.u32(entry + 8);
+            if (size > 4 && tiff.contains(valueOffset, size)) {
+                ranges.add(new long[] {valueOffset, valueOffset + size});
+            }
+            if (tiff.u16(entry) == EXIF_IFD_POINTER_TAG) {
+                addIfdBlock(tiff, valueOffset, ranges);
+            }
         }
-        tiff.zero(gpsIfd, clearLength);
+        long nextIfd = tiff.u32(ifd0 + 2 + 12L * entryCount);
+        if (nextIfd != 0) {
+            addIfdBlock(tiff, nextIfd, ranges);
+        }
+        return ranges;
+    }
+
+    private static void addIfdBlock(Tiff tiff, long offset, List<long[]> ranges) {
+        if (!tiff.contains(offset, 2)) {
+            return;
+        }
+        long length = 2 + 12L * tiff.u16(offset) + 4;
+        if (tiff.contains(offset, length)) {
+            ranges.add(new long[] {offset, offset + length});
+        }
+    }
+
+    /** 값의 바이트 수. 자료형 번호를 모르면 -1이다. */
+    private static long valueSize(Tiff tiff, long entry) {
+        int type = tiff.u16(entry + 2);
+        if (type <= 0 || type >= TIFF_TYPE_SIZES.length) {
+            return -1;
+        }
+        return TIFF_TYPE_SIZES[type] * tiff.u32(entry + 4);
     }
 
     private static final class Tiff {

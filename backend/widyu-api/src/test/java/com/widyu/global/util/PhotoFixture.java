@@ -113,20 +113,25 @@ public final class PhotoFixture {
         return out.toByteArray();
     }
 
-    /** eXIf 없이 압축된(flag 1) XMP iTXt 하나를 가진 PNG. */
-    public static byte[] pngWithCompressedXmp(String xmp) {
+    /** eXIf 없이 압축된(flag 1) XMP iTXt를 copies개 가진 PNG. */
+    public static byte[] pngWithCompressedXmp(String xmp, int copies) {
         Deflater deflater = new Deflater();
         deflater.setInput(xmp.getBytes(StandardCharsets.UTF_8));
         deflater.finish();
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
-        int compressedLength = deflater.deflate(buffer);
+        while (!deflater.finished()) {
+            compressed.write(buffer, 0, deflater.deflate(buffer));
+        }
         deflater.end();
         byte[] header = concat("XML:com.adobe.xmp\0".getBytes(StandardCharsets.ISO_8859_1), new byte[] {1, 0, 0, 0});
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.writeBytes(new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'});
         pngChunk(out, "IHDR", new byte[13]);
-        pngChunk(out, "iTXt", concat(header, Arrays.copyOf(buffer, compressedLength)));
+        for (int i = 0; i < copies; i++) {
+            pngChunk(out, "iTXt", concat(header, compressed.toByteArray()));
+        }
         pngChunk(out, "IDAT", IMAGE_DATA);
         pngChunk(out, "IEND", new byte[0]);
         return out.toByteArray();
@@ -207,6 +212,24 @@ public final class PhotoFixture {
         byte[] meta = meta(imageStart, IMAGE_DATA.length,
                 List.of(new int[] {headStart, head.length}, new int[] {mdatData, tail.length}));
         return concat(ftyp, meta, box("mdat", concat(tail, IMAGE_DATA, head)));
+    }
+
+    /** 같은 Exif 구간을 iloc에 repeat번 적어, 이어 붙인 크기가 파일보다 커지게 한다. */
+    public static byte[] heicWithRepeatedExifExtent(byte[] tiff, int repeat) {
+        byte[] exifItem = exifItem(tiff, 6);
+        byte[] ftyp = ftyp();
+        List<int[]> placeholder = new java.util.ArrayList<>();
+        for (int i = 0; i < repeat; i++) {
+            placeholder.add(new int[2]);
+        }
+        int imageStart = ftyp.length + meta(0, 0, placeholder).length + 8;
+        int exifStart = imageStart + IMAGE_DATA.length;
+        List<int[]> extents = new java.util.ArrayList<>();
+        for (int i = 0; i < repeat; i++) {
+            extents.add(new int[] {exifStart, exifItem.length});
+        }
+        byte[] meta = meta(imageStart, IMAGE_DATA.length, extents);
+        return concat(ftyp, meta, box("mdat", concat(IMAGE_DATA, exifItem)));
     }
 
     /** heic()가 만든 파일에서 Exif 항목이 시작하는 위치. */
