@@ -118,6 +118,66 @@ public final class PhotoFixture {
         return b.array();
     }
 
+    /**
+     * Exif IFD에 바깥 값(8바이트)을 가진 항목 n개, GPS IFD에 RATIONAL 항목 n개를 두어 겹침 검사 구간이 각각 n개쯤 되는 TIFF.
+     * 모든 구간은 서로 겹치지 않는다.
+     */
+    public static byte[] tiffWithManyRanges(int n) {
+        int exifIfd = 38;
+        int gpsIfd = exifIfd + 2 + 12 * n + 4;
+        int exifData = gpsIfd + 2 + 12 * n + 4;
+        int gpsData = exifData + 8 * n;
+        ByteBuffer b = ByteBuffer.allocate(gpsData + 8 * n);
+        b.put("MM".getBytes(StandardCharsets.US_ASCII)).putShort((short) 42).putInt(8);
+        b.putShort((short) 2);
+        entry(b, 0x8769, 4, 1, exifIfd);
+        entry(b, 0x8825, 4, 1, gpsIfd);
+        b.putInt(0);
+        b.putShort((short) n);
+        for (int i = 0; i < n; i++) {
+            entry(b, 0x927C, 7, 8, exifData + 8 * i);
+        }
+        b.putInt(0);
+        b.putShort((short) n);
+        for (int i = 0; i < n; i++) {
+            entry(b, 0x0002, 5, 1, gpsData + 8 * i);
+        }
+        b.putInt(0);
+        return b.array();
+    }
+
+    /**
+     * Exif 항목을 mdat이 아니라 meta 안 idat에 두는(iloc 구성 방식 1) HEIC. iloc는 기준 오프셋 8바이트를 쓴다.
+     * 정상은 baseOffset=0, extentOffset=0, extentLength=Exif 항목 길이다.
+     */
+    public static byte[] heicWithIdatExif(byte[] tiff, long baseOffset, int extentOffset, int extentLength) {
+        byte[] exifItem = exifItem(tiff, 6);
+        byte[] ftyp = ftyp();
+        int metaLength = idatMeta(0, 0L, 0, 0, exifItem).length;
+        int imageStart = ftyp.length + metaLength + 8;
+        byte[] meta = idatMeta(imageStart, baseOffset, extentOffset, extentLength, exifItem);
+        return concat(ftyp, meta, box("mdat", IMAGE_DATA));
+    }
+
+    /** idat Exif 항목의 정상 길이. */
+    public static int idatExifLength(byte[] tiff) {
+        return exifItem(tiff, 6).length;
+    }
+
+    private static byte[] idatMeta(int imageStart, long baseOffset, int extentOffset, int extentLength, byte[] exifItem) {
+        byte[] infe1 = fullBox("infe", 2, concat(shortBytes(1), shortBytes(0), "hvc1".getBytes(StandardCharsets.US_ASCII), new byte[1]));
+        byte[] infe2 = fullBox("infe", 2, concat(shortBytes(2), shortBytes(0), "Exif".getBytes(StandardCharsets.US_ASCII), new byte[1]));
+        byte[] iinf = fullBox("iinf", 0, concat(shortBytes(2), infe1, infe2));
+        ByteBuffer loc = ByteBuffer.allocate(4 + 24 * 2);
+        loc.put((byte) 0x44).put((byte) 0x80).putShort((short) 2);
+        loc.putShort((short) 1).putShort((short) 0).putShort((short) 0).putLong(0).putShort((short) 1)
+                .putInt(imageStart).putInt(IMAGE_DATA.length);
+        loc.putShort((short) 2).putShort((short) 1).putShort((short) 0).putLong(baseOffset).putShort((short) 1)
+                .putInt(extentOffset).putInt(extentLength);
+        byte[] iloc = fullBox("iloc", 1, loc.array());
+        return fullBox("meta", 0, concat(iinf, iloc, box("idat", exifItem)));
+    }
+
     private static void entry(ByteBuffer b, int tag, int type, int count, int value) {
         b.putShort((short) tag).putShort((short) type).putInt(count).putInt(value);
     }

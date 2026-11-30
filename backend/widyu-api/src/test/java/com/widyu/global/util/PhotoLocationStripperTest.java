@@ -1,11 +1,13 @@
 package com.widyu.global.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.widyu.global.util.PhotoLocationStripper.Outcome;
 import com.widyu.global.util.PhotoLocationStripper.Result;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -34,7 +36,13 @@ class PhotoLocationStripperTest {
         Map<Integer, Long> tags = PhotoFixture.ifd0(stripped, tiffStart);
         assertThat(tags).doesNotContainKey(GPS_POINTER);
         assertThat(tags).containsEntry(ORIENTATION, (long) PhotoFixture.ORIENTATION);
-        assertThat(tags).containsKeys(0x0110, 0xA401);
+        Map<Integer, Long> before = PhotoFixture.ifd0(original, tiffStart);
+        before.remove(GPS_POINTER);
+        assertThat(tags).isEqualTo(before);
+        int model = tiffStart + tags.get(0x0110).intValue();
+        assertThat(Arrays.copyOfRange(stripped, model, model + 6))
+                .isEqualTo(Arrays.copyOfRange(original, model, model + 6))
+                .isEqualTo("WIDYU\0".getBytes(StandardCharsets.US_ASCII));
         assertThat(Arrays.copyOfRange(stripped, tiffStart + PhotoFixture.GPS_START, tiffStart + PhotoFixture.GPS_END))
                 .containsOnly(0);
         int tiffEnd = tiffStart + PhotoFixture.GPS_END;
@@ -78,12 +86,12 @@ class PhotoLocationStripperTest {
         Map<Integer, Long> tags = PhotoFixture.ifd0(stripped, tiffStart);
         assertThat(tags).doesNotContainKey(GPS_POINTER);
         assertThat(tags).containsEntry(ORIENTATION, (long) PhotoFixture.ORIENTATION);
-        assertThat(Arrays.copyOfRange(stripped, 0, itemStart)).isEqualTo(Arrays.copyOfRange(original, 0, itemStart));
+        assertThat(Arrays.copyOfRange(stripped, 0, tiffStart)).isEqualTo(Arrays.copyOfRange(original, 0, tiffStart));
     }
 
     @Test
-    @DisplayName("HEIC의 Exif 항목이 TIFF 헤더로 바로 시작해도 GPS를 지운다")
-    void HEIC_Exif_항목이_TIFF_헤더로_시작해도_GPS를_지운다() {
+    @DisplayName("HEIC Exif 항목의 4바이트 오프셋이 0이고 TIFF 헤더가 바로 이어져도 GPS를 지우고 그 앞 바이트는 그대로 둔다")
+    void HEIC_Exif_4바이트_오프셋이_0이고_TIFF_헤더가_바로_이어져도_GPS를_지운다() {
         // given
         byte[] original = PhotoFixture.heic(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), 0);
         int tiffStart = PhotoFixture.heicExifItemStart(original) + 4;
@@ -94,6 +102,7 @@ class PhotoLocationStripperTest {
         // then
         Map<Integer, Long> tags = PhotoFixture.ifd0(result.bytes(), tiffStart);
         assertThat(result.stripped()).isTrue();
+        assertThat(Arrays.copyOfRange(result.bytes(), 0, tiffStart)).isEqualTo(Arrays.copyOfRange(original, 0, tiffStart));
         assertThat(tags).doesNotContainKey(GPS_POINTER);
         assertThat(tags).containsEntry(ORIENTATION, (long) PhotoFixture.ORIENTATION);
     }
@@ -458,6 +467,48 @@ class PhotoLocationStripperTest {
     }
 
     @Test
+    @DisplayName("겹침 검사 구간이 상한을 넘는 조작 파일은 비교 전에 손상으로 보고, 상한 안의 많은 구간은 시간 안에 지운다")
+    void 겹침_검사_구간이_많아도_시간_안에_끝난다() {
+        // given
+        // JPEG APP1은 64KB까지라 큰 TIFF는 길이 제한이 없는 PNG eXIf에 담는다
+        byte[] tooMany = PhotoFixture.png(PhotoFixture.tiffWithManyRanges(60000));
+        byte[] many = PhotoFixture.png(PhotoFixture.tiffWithManyRanges(3000));
+
+        // when
+        Result[] results = assertTimeoutPreemptively(Duration.ofSeconds(3), () -> new Result[] {
+                PhotoLocationStripper.strip(tooMany, "key"), PhotoLocationStripper.strip(many, "key")});
+
+        // then
+        assertThat(results[0].outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(results[0].bytes()).isSameAs(tooMany);
+        assertThat(results[1].stripped()).isTrue();
+    }
+
+    @Test
+    @DisplayName("idat에 둔 HEIC Exif 항목(구성 방식 1)은 idat 안에서 GPS를 지우고, 오프셋 합이 넘치거나 idat을 벗어나면 원본을 그대로 돌려준다")
+    void idat_Exif_항목은_idat_범위와_오프셋_넘침을_검사한다() {
+        // given
+        byte[] tiff = PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN);
+        int length = PhotoFixture.idatExifLength(tiff);
+        byte[] valid = PhotoFixture.heicWithIdatExif(tiff, 0, 0, length);
+        byte[] overflow = PhotoFixture.heicWithIdatExif(tiff, Long.MAX_VALUE - 15, 32, length);
+        byte[] beyondIdat = PhotoFixture.heicWithIdatExif(tiff, 0, 0, length + 8);
+
+        // when
+        Result validResult = PhotoLocationStripper.strip(valid, "key");
+        Result overflowResult = PhotoLocationStripper.strip(overflow, "key");
+        Result beyondIdatResult = PhotoLocationStripper.strip(beyondIdat, "key");
+
+        // then
+        assertThat(validResult.stripped()).isTrue();
+        assertThat(PhotoLocationStripper.strip(validResult.bytes(), "key").outcome()).isEqualTo(Outcome.NO_LOCATION);
+        assertThat(overflowResult.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(overflowResult.bytes()).isSameAs(overflow);
+        assertThat(beyondIdatResult.outcome()).isEqualTo(Outcome.MALFORMED);
+        assertThat(beyondIdatResult.bytes()).isSameAs(beyondIdat);
+    }
+
+    @Test
     @DisplayName("GPS가 없는 사진은 원본 배열을 그대로 돌려준다")
     void GPS가_없으면_원본을_그대로_돌려준다() {
         // given
@@ -500,7 +551,7 @@ class PhotoLocationStripperTest {
         Result result = PhotoLocationStripper.strip(original, "key");
 
         // then
-        assertThat(result.stripped()).isFalse();
+        assertThat(result.outcome()).isEqualTo(Outcome.MALFORMED);
         assertThat(result.bytes()).isSameAs(original);
     }
 

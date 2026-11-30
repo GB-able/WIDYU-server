@@ -40,6 +40,8 @@ public final class PhotoLocationStripper {
     private static final int GPS_IFD_POINTER_TAG = 0x8825;
     private static final int EXIF_IFD_POINTER_TAG = 0x8769;
     private static final int MAX_SUB_IFD_DEPTH = 4;
+    /** TIFF 한 블록에서 겹침을 검사할 구간 수 상한. 정상 사진은 수십~수백 개다. */
+    private static final int MAX_TIFF_RANGES = 4096;
     private static final int INTEROP_IFD_POINTER_TAG = 0xA005;
     private static final int THUMBNAIL_OFFSET_TAG = 0x0201;
     private static final int THUMBNAIL_LENGTH_TAG = 0x0202;
@@ -487,14 +489,25 @@ public final class PhotoLocationStripper {
                 p += offsetSize;
                 long extentLength = readSized(d, p, lengthSize);
                 p += lengthSize;
-                long start = baseOffset + extentOffset;
+                // 조작된 큰 오프셋의 합이 long을 넘어 음수로 감기지 않게 한다(넘치면 ArithmeticException → MALFORMED)
+                long start = Math.addExact(baseOffset, extentOffset);
                 if (constructionMethod == 1 && idat != null) {
-                    start += idat[1];
+                    start = Math.addExact(start, idat[1]);
                 }
-                extents.add(new long[] {start, start + extentLength});
+                extents.add(new long[] {start, Math.addExact(start, extentLength)});
             }
             require(p <= iloc[2]);
-            if (constructionMethod > 1 || (constructionMethod == 1 && idat == null) || !validExtents(d, extents)) {
+            if (constructionMethod > 1 || (constructionMethod == 1 && idat == null)) {
+                continue;
+            }
+            // 구성 방식 1은 idat 본문 안, 방식 0은 파일 안이어야 한다. 벗어나면 다른 상자의 바이트를 고칠 수 있다
+            long lower = 0;
+            long upper = d.length;
+            if (constructionMethod == 1) {
+                lower = idat[1];
+                upper = idat[2];
+            }
+            if (!validExtents(extents, lower, upper)) {
                 continue;
             }
             items.put(itemId, extents);
@@ -503,12 +516,12 @@ public final class PhotoLocationStripper {
     }
 
     /** 길이 0(파일 끝까지)은 이미지 항목에서만 쓰여 메타데이터 항목으로 받지 않는다. */
-    private static boolean validExtents(byte[] d, List<long[]> extents) {
+    private static boolean validExtents(List<long[]> extents, long lower, long upper) {
         if (extents.isEmpty()) {
             return false;
         }
         for (long[] extent : extents) {
-            if (extent[0] < 0 || extent[1] <= extent[0] || extent[1] > d.length) {
+            if (extent[0] < lower || extent[1] <= extent[0] || extent[1] > upper) {
                 return false;
             }
         }
@@ -556,16 +569,35 @@ public final class PhotoLocationStripper {
         }
 
         List<long[]> gpsRanges = gpsRanges(tiff, tiff.u32(ifd0 + 2 + 12L * gpsIndex + 8));
-        for (long[] kept : keptRanges(tiff, ifd0, gpsIndex)) {
-            for (long[] gps : gpsRanges) {
-                require(gps[1] <= kept[0] || kept[1] <= gps[0]);
-            }
-        }
+        requireNoOverlap(gpsRanges, keptRanges(tiff, ifd0, gpsIndex));
         for (long[] gps : gpsRanges) {
             tiff.zero(gps[0], gps[1] - gps[0]);
         }
         tiff.removeEntry(ifd0, entryCount, gpsIndex);
         return true;
+    }
+
+    /**
+     * 두 구간 목록이 겹치지 않는지 시작 위치로 정렬한 뒤 한 번에 훑어 확인한다(O(n log n)).
+     * 정상 파일은 각 수십 개다. 상한을 넘는 조작 파일은 비교하기 전에 손상으로 본다.
+     */
+    private static void requireNoOverlap(List<long[]> removed, List<long[]> kept) {
+        require(removed.size() <= MAX_TIFF_RANGES && kept.size() <= MAX_TIFF_RANGES);
+        removed.sort((a, b) -> Long.compare(a[0], b[0]));
+        kept.sort((a, b) -> Long.compare(a[0], b[0]));
+        int i = 0;
+        int j = 0;
+        while (i < removed.size() && j < kept.size()) {
+            long[] r = removed.get(i);
+            long[] k = kept.get(j);
+            if (r[1] <= k[0]) {
+                i++;
+            } else if (k[1] <= r[0]) {
+                j++;
+            } else {
+                throw new MalformedPhotoException();
+            }
+        }
     }
 
     /** 지울 구간: GPS IFD(항목 수, 항목, 다음 IFD 포인터)와 4바이트를 넘는 값. 값 위치를 모르거나 블록 밖이면 손상이다. */

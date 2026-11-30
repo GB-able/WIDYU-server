@@ -9,6 +9,7 @@ import com.widyu.global.infrastructure.s3.S3DirectUploadService;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService.ObjectPage;
 import com.widyu.global.infrastructure.s3.S3DirectUploadService.StoredObject;
 import com.widyu.global.util.PhotoLocationStripper;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,14 +42,29 @@ public class AdminPhotoLocationService {
             process(object, apply, tally);
         }
 
-        AdminPhotoLocationStripResponse response = AdminPhotoLocationStripResponse.of(
-                apply, page.objects().size(), tally.skippedTooLarge, tally.withLocation, tally.overwritten,
-                tally.failed, tally.malformed, page.nextStartAfter());
+        boolean auditLogged = false;
         if (apply) {
-            adminAuditLogService.log(AdminAction.PHOTO_LOCATION_STRIP, AUDIT_TARGET_TYPE, null, describe(prefix,
-                    startAfter, response));
+            auditLogged = auditQuietly(prefix, startAfter, page.objects().size(), tally);
         }
-        return response;
+        return AdminPhotoLocationStripResponse.of(
+                apply, page.objects().size(), tally.skippedTooLarge, tally.withLocation, tally.overwritten,
+                tally.failed, tally.malformed, page.nextStartAfter(), auditLogged);
+    }
+
+    /**
+     * 사진은 이미 덮어썼으므로 감사 저장이 실패해도 응답은 돌려준다. 대신 이 페이지에서 덮어쓴 키를 WARN에 남겨
+     * 운영자가 확인할 수 있게 하고, 응답의 auditLogged=false로 알린다. 키에는 좌표나 파일 내용이 없다.
+     */
+    private boolean auditQuietly(String prefix, String startAfter, int scanned, Tally tally) {
+        try {
+            adminAuditLogService.log(AdminAction.PHOTO_LOCATION_STRIP, AUDIT_TARGET_TYPE, null,
+                    describe(prefix, startAfter, scanned, tally));
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("사진 촬영 위치 일괄 제거 감사 로그 저장 실패: prefix={}, overwritten={}, keys={}, errorType={}",
+                    prefix, tally.overwritten, tally.overwrittenKeys, e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private void process(StoredObject object, boolean apply, Tally tally) {
@@ -72,6 +88,7 @@ public class AdminPhotoLocationService {
             // 검사한 본문의 ETag로 조건부 쓰기를 해, 그 사이 지워지거나 바뀐 사진을 되살리거나 덮지 않는다
             if (s3DirectUploadService.overwriteIfUnchanged(object.key(), current, result.bytes())) {
                 tally.overwritten++;
+                tally.overwrittenKeys.add(object.key());
                 return;
             }
             log.warn("처리 중 바뀌거나 지워진 사진이라 덮어쓰지 않음: key={}", object.key());
@@ -89,10 +106,10 @@ public class AdminPhotoLocationService {
         }
     }
 
-    private String describe(String prefix, String startAfter, AdminPhotoLocationStripResponse response) {
+    private String describe(String prefix, String startAfter, int scanned, Tally tally) {
         return String.format("prefix=%s, startAfter=%s, scanned=%d, withLocation=%d, overwritten=%d, failed=%d",
-                abbreviate(prefix), abbreviate(startAfter), response.scanned(), response.withLocation(), response.overwritten(),
-                response.failed());
+                abbreviate(prefix), abbreviate(startAfter), scanned, tally.withLocation, tally.overwritten,
+                tally.failed);
     }
 
     private String abbreviate(String key) {
@@ -108,5 +125,6 @@ public class AdminPhotoLocationService {
         private int overwritten;
         private int failed;
         private int malformed;
+        private final List<String> overwrittenKeys = new ArrayList<>();
     }
 }

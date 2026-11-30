@@ -19,13 +19,16 @@ public record AdminPhotoLocationStripResponse(
         @Schema(description = "구조를 해석하지 못해 그대로 둔 사진 수")
         int malformed,
         @Schema(description = "다음 호출의 startAfter. 더 읽을 객체가 없으면 null", nullable = true)
-        String nextStartAfter
+        String nextStartAfter,
+        @Schema(description = "apply=true 페이지의 감사 로그를 남겼으면 true. 덮어쓴 뒤 감사 저장이 실패했으면 false이고 "
+                + "덮어쓴 키는 서버 WARN 로그에 남는다. dry-run은 기록하지 않아 false")
+        boolean auditLogged
 ) {
 
     public static AdminPhotoLocationStripResponse of(boolean applied, int scanned, int skippedTooLarge,
                                                      int withLocation, int overwritten, int failed,
-                                                     int malformed, String nextStartAfter) {
+                                                     int malformed, String nextStartAfter, boolean auditLogged) {
         return new AdminPhotoLocationStripResponse(applied, scanned, skippedTooLarge, withLocation,
-                overwritten, failed, malformed, nextStartAfter);
+                overwritten, failed, malformed, nextStartAfter, auditLogged);
     }
 }

@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 
 import com.widyu.admin.AdminAction;
@@ -87,6 +88,7 @@ class AdminPhotoLocationServiceTest {
         assertThat(PhotoFixture.ifd0(body.getValue(), PhotoFixture.jpegTiffStart())).doesNotContainKey(0x8825);
         assertThat(response.overwritten()).isEqualTo(1);
         assertThat(response.failed()).isZero();
+        assertThat(response.auditLogged()).isTrue();
         then(adminAuditLogService).should().log(eq(AdminAction.PHOTO_LOCATION_STRIP), eq("S3_PREFIX"), isNull(),
                 anyString());
     }
@@ -134,6 +136,24 @@ class AdminPhotoLocationServiceTest {
                 detail.capture());
         assertThat(response.scanned()).isZero();
         assertThat(detail.getValue().length()).isLessThanOrEqualTo(500);
+    }
+
+    @Test
+    @DisplayName("덮어쓴 뒤 감사 로그 저장이 실패해도 결과를 돌려주고 auditLogged=false로 알린다")
+    void 감사_로그_저장이_실패해도_결과를_돌려준다() {
+        // given
+        givenPage();
+        given(s3DirectUploadService.overwriteIfUnchanged(eq(WITH_GPS.key()), eq(WITH_GPS_BODY), any()))
+                .willReturn(true);
+        willThrow(new IllegalStateException("db down")).given(adminAuditLogService)
+                .log(eq(AdminAction.PHOTO_LOCATION_STRIP), anyString(), isNull(), anyString());
+
+        // when
+        AdminPhotoLocationStripResponse response = adminPhotoLocationService.stripLocations(PREFIX, null, 20, true);
+
+        // then
+        assertThat(response.overwritten()).isEqualTo(1);
+        assertThat(response.auditLogged()).isFalse();
     }
 
     private void givenPage() {
