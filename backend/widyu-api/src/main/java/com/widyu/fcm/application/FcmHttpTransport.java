@@ -263,14 +263,21 @@ public class FcmHttpTransport implements FcmTransport {
             case CRITICAL, TIME_SENSITIVE -> "HIGH";
             case INTERACTION, PASSIVE -> "NORMAL";
         };
-        return new FcmMessageDto.Android(ttl, priority, new FcmMessageDto.AndroidNotification(channelOf(type)));
+        return new FcmMessageDto.Android(ttl, priority, new FcmMessageDto.AndroidNotification(priorityChannel(type)));
     }
 
-    /** 이 타입 푸시가 쓰는 안드로이드 채널. 표시하지 않는 DATA_ONLY와 푸시가 없는 CENTER_ONLY는 null이다. 계약 내보내기(LLD-0198)도 이 값을 쓴다. */
+    /**
+     * 계약 내보내기(LLD-0198)가 싣는 안드로이드 채널. 표시하지 않는 DATA_ONLY와 푸시가 없는 CENTER_ONLY는 null이다.
+     * 실제 전송은 우선순위 채널을 그대로 쓴다(관리자 테스트 발송은 CENTER_ONLY 타입도 보낼 수 있다).
+     */
     static String channelOf(NotificationType type) {
         if (type.deliveryMode() == DeliveryMode.DATA_ONLY || type.deliveryMode() == DeliveryMode.CENTER_ONLY) {
             return null;
         }
+        return priorityChannel(type);
+    }
+
+    private static String priorityChannel(NotificationType type) {
         return switch (type.priority()) {
             case CRITICAL -> SAFETY_CHANNEL;
             case TIME_SENSITIVE, INTERACTION -> DEFAULT_CHANNEL;

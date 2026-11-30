@@ -282,7 +282,8 @@ class FcmHttpTransportTest {
 
     @ParameterizedTest
     @EnumSource(value = NotificationType.class,
-            names = {"HEART_RATE_EMERGENCY", "MEDICATION_PROOF_MISSING", "ALBUM_CREATED", "WALK_GOAL_UNMET"})
+            names = {"HEART_RATE_EMERGENCY", "MEDICATION_PROOF_MISSING", "ALBUM_CREATED", "WALK_GOAL_UNMET",
+                    "POINT_EARNED"})
     @DisplayName("표시 알림을 전송하면 우선순위별 채널과 APNs 우선순위·소리를 규격대로 보낸다")
     void 표시_알림을_전송하면_우선순위별_채널과_소리를_보낸다(NotificationType type) throws Exception {
         // given
@@ -308,6 +309,11 @@ class FcmHttpTransportTest {
                         "{\"headers\":{\"apns-priority\":\"10\",\"apns-push-type\":\"alert\"},\"payload\":{\"aps\":"
                                 + "{\"interruption-level\":\"active\",\"sound\":\"default\"}}}"),
                 NotificationType.WALK_GOAL_UNMET, List.of(
+                        "{\"priority\":\"NORMAL\",\"notification\":{\"channel_id\":\"widyu_quiet_channel\"}}",
+                        "{\"headers\":{\"apns-priority\":\"5\",\"apns-push-type\":\"alert\"},\"payload\":{\"aps\":"
+                                + "{\"interruption-level\":\"passive\"}}}"),
+                // 알림센터 전용 타입도 관리자 테스트 발송으로는 보낼 수 있어 우선순위 채널을 유지한다.
+                NotificationType.POINT_EARNED, List.of(
                         "{\"priority\":\"NORMAL\",\"notification\":{\"channel_id\":\"widyu_quiet_channel\"}}",
                         "{\"headers\":{\"apns-priority\":\"5\",\"apns-push-type\":\"alert\"},\"payload\":{\"aps\":"
                                 + "{\"interruption-level\":\"passive\"}}}"));
