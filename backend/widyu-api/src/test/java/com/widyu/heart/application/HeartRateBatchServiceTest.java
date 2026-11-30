@@ -304,7 +304,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 null,
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
 
         // when
@@ -860,7 +860,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", false, true),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
     }
 
@@ -870,7 +870,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", true, false),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
     }
 
@@ -898,7 +898,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", false, false),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
     }
 

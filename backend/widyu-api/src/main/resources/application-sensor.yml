@@ -86,6 +86,8 @@ sensor:
   followup:
     enabled: ${SENSOR_FOLLOWUP_ENABLED:false}
     reward-enabled: ${SENSOR_FOLLOWUP_REWARD_ENABLED:false}
+    # 어르신이 설문을 닫을 수 있는지. 실증 기간에는 false(닫기 막음), 정식 배포 때 true. 카드 응답 closeAllowed로 내려간다(LLD-0209).
+    close-allowed: ${SENSOR_FOLLOWUP_CLOSE_ALLOWED:false}
 
   fall-ai:
     enabled: ${SENSOR_FALL_AI_ENABLED:false}
