@@ -185,7 +185,10 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 대상은 계약에 `CONDITIONAL` 키나 `idKind`가 NONE이 아닌 키가 있는 알림 종류다. 테스트가 없는 알림 종류 목록을 완전성 테스트가 출력한다.
 
 ### 5.4 내보내기와 앱 비교
-**내보내기.** `NotificationContractExportTest`가 계약을 JSON으로 만들어 `docs/contracts/fcm-contract.json`과 비교한다. 다르면 실패하고 갱신 명령(`-Dcontract.update=true`)을 안내한다.
+**내보내기.** `NotificationContractExportTest`(widyu-api)가 계약을 JSON으로 만들어 `docs/contracts/fcm-contract.json`과 비교한다. 다르면 실패하고 갱신 방법을 안내한다. 갱신은 `CONTRACT_UPDATE=1 ./gradlew :backend:widyu-api:test --tests '*NotificationContractExportTest'`다. Gradle이 시스템 속성을 테스트 JVM에 넘기지 않아 환경변수를 쓴다.
+- 타입마다 받는 앱, 전달 방식, 우선순위, 표시, 안드로이드 채널, `appMustHandle`(기본 규칙 반영값), 받는 앱별 딥링크 후보, 키 규칙을 싣는다. 채널은 `FcmHttpTransport.channelOf`(실제 전송이 쓰는 같은 함수)에서 읽어 값을 두 곳에 적지 않는다.
+- 알려진 위반(`knownViolations`)도 싣는다. 앱 팀이 어떤 위반이 이슈로 추적 중인지 볼 수 있다.
+- `legacy` 목록은 싣지 않는다. 지금 등록 타입 없이 나가는 푸시는 낙상 본인확인(계약 대상, #1198)과 관리자 테스트 발송(진단 경로)뿐이다.
 
 **앱 비교.** `scripts/contract/check_app_contract.py --contract <json> --widyu <앱 경로> --care <앱 경로>`로 비교한다.
 - 비교 단위는 **받는 앱 × 전달 방식 × 알림 종류**다. 그 앱이 받지 않는 알림, 알림센터 전용 알림은 푸시 비교에서 뺀다.
@@ -234,19 +237,19 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 
 ## 7. 인수조건 (Acceptance Criteria)
 
-- [ ] AC1: 모든 `NotificationType`에 계약이 있고, 하나라도 빠지면 테스트가 실패한다.
-- [ ] AC2: 필수 키가 빠진 payload는 strict 모드에서 예외가 난다. strict=false에서는 발송이 그대로 진행되고 지표가 오른다.
-- [ ] AC3: 계약을 바꾸고 JSON을 갱신하지 않으면 `NotificationContractExportTest`가 실패한다.
-- [ ] AC4: 테스트 픽스처는 회원 ID와 시니어 프로필 ID를 서로 다른 값으로 둔다.
+- [x] AC1: 모든 `NotificationType`에 계약이 있고, 하나라도 빠지면 테스트가 실패한다. (`NotificationContractsTest`, 계약 하나를 지우는 변조로 확인)
+- [x] AC2: 필수 키가 빠진 payload는 strict 모드에서 예외가 난다. strict=false에서는 발송이 그대로 진행되고 지표가 오른다. (`NotificationContractValidatorTest`, `FcmHttpTransportContractTest`)
+- [x] AC3: 계약을 바꾸고 JSON을 갱신하지 않으면 `NotificationContractExportTest`가 실패한다. (SAFE_ZONE_ENTERED에 키 하나를 더하는 변조로 확인)
+- [x] AC4: 테스트 픽스처는 회원 ID와 시니어 프로필 ID를 서로 다른 값으로 둔다. (`GoalPointNotificationListenerTest` 프로필 ID 900, 회원 ID 1)
 - [ ] AC5: `check_app_contract.py`를 현재 develop과 두 앱 HEAD에 돌린 결과를 PR에 첨부한다. 알려진 열린 틈인 위듀 앱의 `/survey` 라우트 없음이 `VIOLATION`으로 나와야 한다.
 - [ ] AC6: `diff_contract.py`가 5.5의 표대로 분류한다(단위 테스트).
 - [ ] AC7: 8절 평가를 돌려 회귀용과 평가용 결과를 따로 기록한다.
-- [ ] AC8: 조건부 키가 정상 경로에서 빠지면 테스트가 실패하고, 허용된 저하 경로에서는 통과한다.
-- [ ] AC9: 접수 시점에 아직 만들어지지 않은 전송 단계 봉투 키 때문에 `checkEnqueue`가 위반을 내지 않는다.
-- [ ] AC10: payload의 `seniorId`에 회원 ID 대신 시니어 프로필 ID를 넣도록 바꾸면 생성 경로 테스트가 실패한다.
+- [x] AC8: 조건부 키가 정상 경로에서 빠지면 테스트가 실패하고, 허용된 저하 경로에서는 통과한다. (`IncidentEscalationTest`의 정상 경로 키 확인, `DegradedEmergencyAlertConsumerTest`의 이름 있는, 없는 스냅샷)
+- [x] AC9: 접수 시점에 아직 만들어지지 않은 전송 단계 봉투 키 때문에 `checkEnqueue`가 위반을 내지 않는다. (`NotificationContractViolationsTest`)
+- [x] AC10: payload의 `seniorId`에 회원 ID 대신 시니어 프로필 ID를 넣도록 바꾸면 생성 경로 테스트가 실패한다. (보호자 목표 알림 변조로 확인)
 - [ ] AC11: 알림센터 전용 알림이나 다른 앱 대상 알림을 그 앱의 푸시 계약 위반으로 판단하지 않는다.
 - [ ] AC12: 다른 알림에 있는 키를 해당 알림의 유효한 키로 판단하지 않는다(추적 불가면 `UNKNOWN`).
-- [ ] AC13: strict=false에서 검증기 내부 예외가 나도 발송 흐름이 유지된다(테스트).
+- [x] AC13: strict=false에서 검증기 내부 예외가 나도 발송 흐름이 유지된다(테스트). (`NotificationContractValidatorTest`)
 - [ ] AC14: 앱 저장소 접근 실패(`SKIPPED`)와 분석 불가(`UNKNOWN`)를 정상 통과(`OK`)와 구분해 출력한다.
 - [ ] `./gradlew :backend:widyu-domain:test :backend:widyu-api:test`가 통과한다.
 

@@ -255,11 +255,22 @@ public class FcmHttpTransport implements FcmTransport {
             return new FcmMessageDto.Android(ttl, "HIGH", null);
         }
         // FCM HTTP v1 AndroidMessagePriority 표기(HIGH/NORMAL)를 그대로 쓴다. 소리·중요도는 앱 채널이 정한다.
+        String priority = switch (type.priority()) {
+            case CRITICAL, TIME_SENSITIVE -> "HIGH";
+            case INTERACTION, PASSIVE -> "NORMAL";
+        };
+        return new FcmMessageDto.Android(ttl, priority, new FcmMessageDto.AndroidNotification(channelOf(type)));
+    }
+
+    /** 이 타입 푸시가 쓰는 안드로이드 채널. DATA_ONLY는 표시하지 않아 null이다. 계약 내보내기(LLD-0198)도 이 값을 쓴다. */
+    static String channelOf(NotificationType type) {
+        if (type.deliveryMode() == DeliveryMode.DATA_ONLY) {
+            return null;
+        }
         return switch (type.priority()) {
-            case CRITICAL -> new FcmMessageDto.Android(ttl, "HIGH", new FcmMessageDto.AndroidNotification(SAFETY_CHANNEL));
-            case TIME_SENSITIVE -> new FcmMessageDto.Android(ttl, "HIGH", new FcmMessageDto.AndroidNotification(DEFAULT_CHANNEL));
-            case INTERACTION -> new FcmMessageDto.Android(ttl, "NORMAL", new FcmMessageDto.AndroidNotification(DEFAULT_CHANNEL));
-            case PASSIVE -> new FcmMessageDto.Android(ttl, "NORMAL", new FcmMessageDto.AndroidNotification(QUIET_CHANNEL));
+            case CRITICAL -> SAFETY_CHANNEL;
+            case TIME_SENSITIVE, INTERACTION -> DEFAULT_CHANNEL;
+            case PASSIVE -> QUIET_CHANNEL;
         };
     }
 
