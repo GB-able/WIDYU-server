@@ -63,7 +63,7 @@
 
 `state`를 값 집합으로 좁히지 않는 이유: Health Services가 값을 더하면 진단용 필드 하나 때문에 묶음 전체가 거절된다. 이번 이슈 1이 바로 그 문제다.
 
-`availability` 위반은 `SENSOR_BATCH_INVALID`(400)다. 표본이 아니라 묶음 메타이기 때문이다.
+`availability` 위반은 `SENSOR_BATCH_INVALID`(400)다. 표본이 아니라 묶음 메타이기 때문이다. 타입이 틀려 본문을 읽지 못하면(`ts_ms`가 문자열, 항목이 객체가 아님 등) 다른 필드와 같이 `SENSOR_PAYLOAD_INVALID`다(LLD-0047 5절 1단계). 숫자 변환은 `samples[].ts_ms`와 같은 Jackson 기본 규칙을 따른다.
 
 시간대 센서 내보내기(`GET /api/v1/admin/members/{memberId}/sensor-exports`)의 zip에 `hr_availability.csv`가 더해진다.
 
@@ -114,7 +114,7 @@ during,2026-10-30 09:11:00.000,1761783060000,gw-1,h1,UNAVAILABLE_DEVICE_OFF_BODY
 
 ### 5.4 내보내기(`SensorWindowExportService`)
 
-`hr.csv`를 펼치려고 내려받은 원문에서 `availability`도 함께 읽는다. 구간 안 항목을 `hr_availability.csv` 행으로 모아 `hr.csv` 뒤에 쓴다. S3를 두 번 받지 않는다. 원문이 손상된 묶음은 지금처럼 요약의 `skipped_batch`에 남고 두 파일 모두에서 빠진다. `summary.csv`에 `rows:hr_availability.csv`가 더해진다.
+`hr.csv`를 펼치려고 내려받은 원문에서 `availability`도 함께 읽는다. 구간 안 항목을 `hr_availability.csv` 행으로 모아 `hr.csv` 뒤에 쓴다. S3를 두 번 받지 않는다. 원문이 손상된 묶음(표본 손상, 또는 상태 변화 항목에 `ts_ms`나 `state`가 없음)은 지금처럼 요약의 `skipped_batch`에 남고 두 파일 모두에서 빠진다. `summary.csv`에 `rows:hr_availability.csv`가 더해진다.
 
 내보내기는 측정 범위(`measured_at_start_ms`~`measured_at_end_ms`, 표본 기준)가 구간과 겹치는 묶음만 고른다. 상태 변화가 표본보다 한참 앞서 일어나 늦게 온 묶음에 실리면, 그 묶음의 표본이 구간 밖일 때 상태 변화도 빠진다. 앱은 상태가 바뀐 뒤 처음 보내는 묶음에 싣는다.
 

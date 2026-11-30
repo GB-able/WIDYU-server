@@ -153,7 +153,7 @@ final class SensorWindowCsv {
         }
         List<String> rows = new ArrayList<>();
         for (HeartRateBatchRequest.Availability change : request.availability()) {
-            if (change == null || change.tsMs() == null) {
+            if (change == null || change.tsMs() == null || change.state() == null) {
                 throw new IllegalArgumentException("심박 측정 가능 상태 손상");
             }
             long ts = change.tsMs();
