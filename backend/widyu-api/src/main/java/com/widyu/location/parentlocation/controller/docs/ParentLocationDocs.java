@@ -20,7 +20,7 @@ public interface ParentLocationDocs {
 
     @Operation(
             summary = "부모님 장소 등록",
-            description = "시니어 회원의 자주 가는 장소를 등록합니다. 장소 타입은 HOME(집) 또는 OTHER(기타)로 구분됩니다."
+            description = "시니어 회원의 자주 가는 장소를 등록합니다. 장소 타입은 HOME(집) 또는 OTHER(기타)로 구분됩니다. 대상 시니어 가족의 방장만 호출할 수 있고, 방장이 아닌 보호자는 403입니다."
     )
     @RequestBody(
             description = "부모님 장소 등록 정보",
@@ -61,7 +61,7 @@ public interface ParentLocationDocs {
 
     @Operation(
             summary = "부모님 장소 삭제",
-            description = "등록된 부모님 장소를 삭제합니다. 소프트 삭제 방식으로 상태만 변경됩니다."
+            description = "등록된 부모님 장소를 삭제합니다. 소프트 삭제 방식으로 상태만 변경됩니다. 대상 시니어 가족의 방장만 호출할 수 있고, 방장이 아닌 보호자는 403입니다."
     )
     @ApiResponse(
             responseCode = "200",
@@ -148,7 +148,7 @@ public interface ParentLocationDocs {
 
     @Operation(
             summary = "부모님 장소 수정",
-            description = "등록된 부모님 장소 정보를 수정합니다."
+            description = "등록된 부모님 장소 정보를 수정합니다. 대상 시니어 가족의 방장만 호출할 수 있고, 방장이 아닌 보호자는 403입니다."
     )
     @RequestBody(
             description = "부모님 장소 수정 정보",

@@ -22,6 +22,7 @@
   - `SeniorProfile`: 시니어 프로필, `Family` FK, `inviteCode`(7자)
   - **핵심 불변식**: 회원 1명 = 가족 1개 (시니어 `SeniorProfile.family` FK / 보호자 `FamilyMembership` unique). 가족 1개에 시니어·보호자 다수 가능
 - `PointHistory`: 적립(EARN)/사용(USE) 내역. → ADR-0003
+- **보호자 쓰기 권한**: 부모님 추가, 수정, 삭제와 안심구역 추가, 편집, 삭제는 방장만(`verifyGuardianLeader`, `verifyLeaderAccess`). 약 복용, 걷기, 건강 일정 쓰기는 가족 보호자 모두(`verifyFamilyAccess`). 방장 여부는 캐시 없이 요청마다 `is_leader`를 읽는다 → LLD-0197
 
 ### `album` — 앨범
 - 사진/영상 CRUD + S3. `AlbumLike`·`AlbumComment`(댓글+답글 2단계)·`AlbumView`·`AlbumUnlock`

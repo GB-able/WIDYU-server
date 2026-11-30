@@ -135,8 +135,8 @@ class ParentLocationServiceTest {
     }
 
     @Test
-    @DisplayName("가족으로 연결되지 않은 보호자가 안전구역 생성 시 FORBIDDEN 예외가 발생한다")
-    void 연결되지_않은_보호자가_안전구역_생성_시_FORBIDDEN_예외가_발생한다() {
+    @DisplayName("방장이 아니거나 가족이 아닌 보호자가 안전구역 생성 시 FORBIDDEN 예외가 발생한다")
+    void 방장이_아닌_보호자가_안전구역_생성_시_FORBIDDEN_예외가_발생한다() {
         // given
         Member guardian = mock(Member.class);
         given(guardian.getId()).willReturn(100L);
@@ -145,8 +145,8 @@ class ParentLocationServiceTest {
         ParentLocationCreateRequest request = new ParentLocationCreateRequest(
                 1L, LocationType.OTHER, "서울시 강남구", 37.5, 127.0, "병원");
 
-        willThrow(new BusinessException(ErrorCode.FORBIDDEN, "가족으로 연결된 시니어만 접근할 수 있습니다."))
-                .given(familyAccessService).verifyFamilyAccess(anyLong(), anyLong());
+        willThrow(new BusinessException(ErrorCode.FORBIDDEN, "방장만 수정할 수 있습니다."))
+                .given(familyAccessService).verifyLeaderAccess(anyLong(), anyLong());
 
         // when & then
         assertThatThrownBy(() -> parentLocationService.create(request))
@@ -156,15 +156,15 @@ class ParentLocationServiceTest {
     }
 
     @Test
-    @DisplayName("가족으로 연결되지 않은 보호자가 안전구역 삭제 시 FORBIDDEN 예외가 발생한다")
-    void 연결되지_않은_보호자가_안전구역_삭제_시_FORBIDDEN_예외가_발생한다() {
+    @DisplayName("방장이 아니거나 가족이 아닌 보호자가 안전구역 삭제 시 FORBIDDEN 예외가 발생한다")
+    void 방장이_아닌_보호자가_안전구역_삭제_시_FORBIDDEN_예외가_발생한다() {
         // given
         Member guardian = mock(Member.class);
         given(guardian.getId()).willReturn(100L);
         given(memberUtil.getCurrentMember()).willReturn(guardian);
 
-        willThrow(new BusinessException(ErrorCode.FORBIDDEN, "가족으로 연결된 시니어만 접근할 수 있습니다."))
-                .given(familyAccessService).verifyFamilyAccess(anyLong(), anyLong());
+        willThrow(new BusinessException(ErrorCode.FORBIDDEN, "방장만 수정할 수 있습니다."))
+                .given(familyAccessService).verifyLeaderAccess(anyLong(), anyLong());
 
         // when & then
         assertThatThrownBy(() -> parentLocationService.delete(1L, 10L))
@@ -174,8 +174,8 @@ class ParentLocationServiceTest {
     }
 
     @Test
-    @DisplayName("가족으로 연결되지 않은 보호자가 안전구역 수정 시 FORBIDDEN 예외가 발생한다")
-    void 연결되지_않은_보호자가_안전구역_수정_시_FORBIDDEN_예외가_발생한다() {
+    @DisplayName("방장이 아니거나 가족이 아닌 보호자가 안전구역 수정 시 FORBIDDEN 예외가 발생한다")
+    void 방장이_아닌_보호자가_안전구역_수정_시_FORBIDDEN_예외가_발생한다() {
         // given
         Member guardian = mock(Member.class);
         given(guardian.getId()).willReturn(100L);
@@ -184,8 +184,8 @@ class ParentLocationServiceTest {
         ParentLocationUpdateRequest request = new ParentLocationUpdateRequest(
                 1L, LocationType.OTHER, "서울시 강남구", 37.5, 127.0, "병원");
 
-        willThrow(new BusinessException(ErrorCode.FORBIDDEN, "가족으로 연결된 시니어만 접근할 수 있습니다."))
-                .given(familyAccessService).verifyFamilyAccess(anyLong(), anyLong());
+        willThrow(new BusinessException(ErrorCode.FORBIDDEN, "방장만 수정할 수 있습니다."))
+                .given(familyAccessService).verifyLeaderAccess(anyLong(), anyLong());
 
         // when & then
         assertThatThrownBy(() -> parentLocationService.update(10L, request))
@@ -194,8 +194,8 @@ class ParentLocationServiceTest {
     }
 
     @Test
-    @DisplayName("가족으로 연결된 보호자가 안전구역 생성 시 정상 저장된다")
-    void 연결된_보호자가_안전구역_생성_시_정상_저장된다() {
+    @DisplayName("방장이 안전구역 생성 시 정상 저장된다")
+    void 방장이_안전구역_생성_시_정상_저장된다() {
         // given
         Member guardian = mock(Member.class);
         given(guardian.getId()).willReturn(100L);

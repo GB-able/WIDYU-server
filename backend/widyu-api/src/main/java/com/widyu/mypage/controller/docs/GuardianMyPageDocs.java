@@ -40,11 +40,11 @@ public interface GuardianMyPageDocs {
     @ApiResponses({@ApiResponse(responseCode = "200", description = "수정 성공")})
     ApiResponseTemplate<Void> updateName(UpdateNameRequest request);
 
-    @Operation(summary = "부모님(시니어) 추가", description = "기존 가족에 시니어 1명을 추가 등록합니다. 이름·출생연도·연락처·주소·초대코드(7자리 숫자)를 입력받습니다. 위도(`latitude`)·경도(`longitude`)는 선택이며, 함께 보내면 서버의 주소 좌표 변환 대신 이 값으로 집(HOME) 안심구역 좌표를 저장합니다. 하나만 보내거나 범위를 벗어나면 400입니다.")
+    @Operation(summary = "부모님(시니어) 추가", description = "방장만 호출 가능. 기존 가족에 시니어 1명을 추가 등록합니다. 이름·출생연도·연락처·주소·초대코드(7자리 숫자)를 입력받습니다. 위도(`latitude`)·경도(`longitude`)는 선택이며, 함께 보내면 서버의 주소 좌표 변환 대신 이 값으로 집(HOME) 안심구역 좌표를 저장합니다. 하나만 보내거나 범위를 벗어나면 400입니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "추가 성공"),
             @ApiResponse(responseCode = "400", description = "AUTH_4021: 다른 회원이 이미 쓰는 전화번호"),
-            @ApiResponse(responseCode = "404", description = "연결된 가족 없음")
+            @ApiResponse(responseCode = "403", description = "방장이 아니거나 연결된 가족 없음")
     })
     ApiResponseTemplate<Void> addSenior(SeniorSignUpRequest request);
 

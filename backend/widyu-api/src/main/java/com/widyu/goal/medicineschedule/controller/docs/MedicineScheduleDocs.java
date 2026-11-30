@@ -391,8 +391,8 @@ public interface MedicineScheduleDocs {
                     - 같은 시각의 종료되지 않은 알람(내일부터 시작하는 알람 포함)이 이미 있으면 409(`MEDICINE_SCHEDULE_4090`)입니다. 지웠거나 시각을 바꾼 옛 알람과 같은 시각은 등록할 수 있습니다.
 
                     **권한:**
-                    - 현재 가족 방장만 등록할 수 있습니다. 대상 시니어 memberId는 필수입니다.
-                    - 비방장 보호자와 시니어 본인은 403입니다.
+                    - 대상 시니어와 같은 가족인 보호자는 방장이 아니어도 등록할 수 있습니다. 대상 시니어 memberId는 필수입니다.
+                    - 다른 가족의 보호자와 시니어 본인은 403입니다.
                     """,
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(
                     content = @Content(
@@ -452,7 +452,7 @@ public interface MedicineScheduleDocs {
     })
     ApiResponseTemplate<MedicineScheduleIdResponse> createSchedule(
             @Valid @RequestBody CreateMedicineScheduleRequest request,
-            @Parameter(description = "대상 시니어 ID (방장 쓰기에서 필수)", example = "1")
+            @Parameter(description = "대상 시니어 ID (보호자 쓰기에서 필수)", example = "1")
             @RequestParam(required = false) Long memberId
     );
 
@@ -472,8 +472,8 @@ public interface MedicineScheduleDocs {
                     - 바꿀 시각이 다른 종료되지 않은 알람(내일부터 시작하는 알람 포함)과 같으면 409(`MEDICINE_SCHEDULE_4090`)입니다. 자기 시각을 그대로 두고 약만 바꾸는 수정은 됩니다.
 
                     **권한:**
-                    - 현재 가족 방장만 수정할 수 있습니다. 대상 시니어 memberId는 필수입니다.
-                    - 비방장 보호자와 시니어 본인은 403입니다.
+                    - 대상 시니어와 같은 가족인 보호자는 방장이 아니어도 수정할 수 있습니다. 대상 시니어 memberId는 필수입니다.
+                    - 다른 가족의 보호자와 시니어 본인은 403입니다.
                     """,
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(
                     content = @Content(
@@ -526,7 +526,7 @@ public interface MedicineScheduleDocs {
             @Parameter(description = "약 복용 스케줄 ID", required = true)
             @PathVariable Long scheduleId,
             @Valid @RequestBody UpdateMedicineScheduleRequest request,
-            @Parameter(description = "대상 시니어 ID (방장 쓰기에서 필수)", example = "1")
+            @Parameter(description = "대상 시니어 ID (보호자 쓰기에서 필수)", example = "1")
             @RequestParam(required = false) Long memberId
     );
 
@@ -542,8 +542,8 @@ public interface MedicineScheduleDocs {
                     - 시니어가 다음 날 복용분(자정 직후 알람)을 전날 밤에 미리 인증했다면 자정이 지난 뒤에 삭제할 수 있습니다(400).
 
                     **권한:**
-                    - 현재 가족 방장만 삭제할 수 있습니다. 대상 시니어 memberId는 필수입니다.
-                    - 비방장 보호자와 시니어 본인은 403입니다.
+                    - 대상 시니어와 같은 가족인 보호자는 방장이 아니어도 삭제할 수 있습니다. 대상 시니어 memberId는 필수입니다.
+                    - 다른 가족의 보호자와 시니어 본인은 403입니다.
                     """
     )
     @ApiResponses({
@@ -566,7 +566,7 @@ public interface MedicineScheduleDocs {
     ApiResponseTemplate<MedicineScheduleChangeResponse> deleteSchedule(
             @Parameter(description = "약 복용 스케줄 ID", required = true)
             @PathVariable Long scheduleId,
-            @Parameter(description = "대상 시니어 ID (방장 쓰기에서 필수)", example = "1")
+            @Parameter(description = "대상 시니어 ID (보호자 쓰기에서 필수)", example = "1")
             @RequestParam(required = false) Long memberId
     );
 

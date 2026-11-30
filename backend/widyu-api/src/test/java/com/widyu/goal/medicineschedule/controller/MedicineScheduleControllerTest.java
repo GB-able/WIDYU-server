@@ -45,7 +45,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("MedicineScheduleController 방장 쓰기 권한 테스트")
+@DisplayName("MedicineScheduleController 보호자 쓰기 권한 테스트")
 class MedicineScheduleControllerTest {
     private static final String BASE_PATH = "/api/v1/goals/medicine-schedules";
     private static final String REQUEST_BODY = """
@@ -74,15 +74,15 @@ class MedicineScheduleControllerTest {
     }
 
     @Test
-    @DisplayName("비방장 보호자가 복약 일정 등록·수정·삭제를 요청하면 403을 반환한다")
-    void 비방장_보호자가_복약_일정_등록_수정_삭제를_요청하면_403을_반환한다() throws Exception {
+    @DisplayName("가족이 아닌 보호자가 복약 일정 등록, 수정, 삭제를 요청하면 403을 반환한다")
+    void 가족이_아닌_보호자가_복약_일정_등록_수정_삭제를_요청하면_403을_반환한다() throws Exception {
         // given
         Member guardian = org.mockito.Mockito.mock(Member.class);
         given(guardian.getType()).willReturn(MemberType.GUARDIAN);
         given(guardian.getId()).willReturn(20L);
         given(memberUtil.getCurrentMember()).willReturn(guardian);
         willThrow(new BusinessException(ErrorCode.FORBIDDEN))
-                .given(familyAccessService).verifyLeaderAccess(20L, 10L);
+                .given(familyAccessService).verifyFamilyAccess(20L, 10L);
         MockMvc mvc = mockMvc();
 
         // when / then
@@ -124,8 +124,8 @@ class MedicineScheduleControllerTest {
     }
 
     @Test
-    @DisplayName("방장이 복약 일정 등록·수정·삭제를 요청하면 다음 날 적용 응답을 반환한다")
-    void 방장이_복약_일정_등록_수정_삭제를_요청하면_다음_날_적용_응답을_반환한다() throws Exception {
+    @DisplayName("가족 보호자가 복약 일정 등록, 수정, 삭제를 요청하면 다음 날 적용 응답을 반환한다")
+    void 가족_보호자가_복약_일정_등록_수정_삭제를_요청하면_다음_날_적용_응답을_반환한다() throws Exception {
         // given
         Member guardian = org.mockito.Mockito.mock(Member.class);
         given(guardian.getType()).willReturn(MemberType.GUARDIAN);
@@ -207,8 +207,8 @@ class MedicineScheduleControllerTest {
     }
 
     @Test
-    @DisplayName("방장이 대상 시니어 없이 복약 일정 변경을 요청하면 400을 반환한다")
-    void 방장이_대상_시니어_없이_복약_일정_변경을_요청하면_400을_반환한다() throws Exception {
+    @DisplayName("보호자가 대상 시니어 없이 복약 일정 변경을 요청하면 400을 반환한다")
+    void 보호자가_대상_시니어_없이_복약_일정_변경을_요청하면_400을_반환한다() throws Exception {
         // given
         Member guardian = org.mockito.Mockito.mock(Member.class);
         given(guardian.getType()).willReturn(MemberType.GUARDIAN);
