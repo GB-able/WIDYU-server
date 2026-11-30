@@ -82,7 +82,7 @@ FK를 가리키는 쪽부터 지운다. 조건은 이 enum에만 있다.
 
 ### 4.2 `member.personal_data_purged_at` (신규, `datetime(6)` NULL)
 
-개인 자료를 지운 시각. 비어 있는 탈퇴 회원만 고른다. Flyway `V7__member_personal_data_purged_at.sql`(V6은 #1157의 탈퇴 요청 표 삭제).
+개인 자료를 지운 시각. 비어 있는 탈퇴 회원만 고른다. Flyway `V11__member_personal_data_purged_at.sql`. 처음에는 V6, V7로 만들었으나 develop에 V8, V9가 먼저 머지되고 #1157의 탈퇴 요청 표 삭제가 V10을 써서 V11로 올렸다. 머지된 번호보다 낮은 새 파일은 Flyway가 거부한다(`out-of-order: false`, LLD-0154 8절).
 
 ### 4.3 실증 회차와 참여 기록의 삭제 순서
 
@@ -139,7 +139,7 @@ ADR-0043 대안 3은 전체 센서 정리(약 81만 행)에 큐를 기각했다.
 - [x] 지운 회원은 다음 실행에서 다시 고르지 않는다.
 - [x] 회차 내보내기를 만드는 중인 탈퇴 회원은 지우지 않고 다음 실행으로 미룬다.
 - [x] 실증 참가자도 심박, 참여 기록과 이력, 회차와 기기 배정, 마커, 내보내기가 지워지고 내보내기 zip의 S3 삭제 작업이 저장된다. 기기 시계 매핑은 남는다.
-- [x] 실제 MySQL 8(일회용 컨테이너, Flyway V1~V7로 만든 스키마, `ddl-auto=validate`)에서 `WithdrawnMemberPurgeServiceTest` 5건과 `SeniorWithdrawalLocationDeletionTest` 2건을 돌려 자료가 있는 상태의 FK 삭제 순서(앨범 답글, 원댓글, 실증 참여 이력, 회차, 배정, 마커, 내보내기)와 다른 가족 앨범 댓글 가림, 내보내기 중인 회원 미루기를 확인했다. `FlywayMigrationMySqlTest`도 통과했다(2026-11-23).
+- [x] 실제 MySQL 8(일회용 컨테이너, Flyway V1~V7로 만든 스키마, `ddl-auto=validate`)에서 `WithdrawnMemberPurgeServiceTest` 5건과 `SeniorWithdrawalLocationDeletionTest` 2건을 돌려 자료가 있는 상태의 FK 삭제 순서(앨범 답글, 원댓글, 실증 참여 이력, 회차, 배정, 마커, 내보내기)와 다른 가족 앨범 댓글 가림, 내보내기 중인 회원 미루기를 확인했다. `FlywayMigrationMySqlTest`도 통과했다(2026-11-23). 번호를 V11로 올린 뒤 빈 MySQL 8에 V1~V5, V8~V11을 적용하는 `FlywayMigrationMySqlTest`를 다시 돌렸다(2026-11-30).
 
 ## 8. 영향 범위 / 마이그레이션
 
