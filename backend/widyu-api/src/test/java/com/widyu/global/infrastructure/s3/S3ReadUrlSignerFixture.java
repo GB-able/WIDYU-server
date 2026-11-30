@@ -22,11 +22,15 @@ public final class S3ReadUrlSignerFixture {
         return signer(Duration.ofMinutes(10));
     }
 
-    public static S3ReadUrlSigner signer(Duration privateReadUrlTtl) {
-        S3Properties properties = new S3Properties(
+    public static S3Properties properties(Duration privateReadUrlTtl) {
+        return new S3Properties(
                 new S3Properties.Credentials("test-access-key", "test-secret-key"),
                 new S3Properties.Region("ap-northeast-2"),
                 new S3Properties.S3("test-bucket", BASE_URL, privateReadUrlTtl));
+    }
+
+    public static S3ReadUrlSigner signer(Duration privateReadUrlTtl) {
+        S3Properties properties = properties(privateReadUrlTtl);
         S3Presigner presigner = S3Presigner.builder()
                 .region(Region.AP_NORTHEAST_2)
                 .credentialsProvider(StaticCredentialsProvider.create(
