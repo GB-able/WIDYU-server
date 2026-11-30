@@ -33,6 +33,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -85,8 +86,8 @@ class DevIncidentHeartTraceTest {
     }
 
     @Test
-    @DisplayName("같은 시각에 실제 샘플이 있으면 그 샘플을 두고 위급 기록만 남긴다")
-    void 같은_시각에_실제_샘플이_있으면_그_샘플을_두고_위급_기록만_남긴다() {
+    @DisplayName("같은 초에 실제 샘플이 있어도 실제 샘플을 두고 시험 샘플은 실제 샘플이 쓸 시각을 차지하지 않는다")
+    void 같은_초에_실제_샘플이_있어도_실제_샘플을_두고_시험_샘플은_실제_샘플이_쓸_시각을_차지하지_않는다() {
         // given
         Member senior = memberRepository.save(Member.createMember(MemberType.SENIOR, "시니어", "01000011196"));
         LocalDateTime base = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
@@ -102,9 +103,35 @@ class DevIncidentHeartTraceTest {
         // then
         List<HeartRateEvent> events = heartRateEventRepository
                 .findByMemberIdAndMeasuredAtAfterOrderByMeasuredAtAsc(senior.getId(), base.minusMinutes(1));
-        assertThat(events).hasSize(11).extracting(HeartRateEvent::getStatus).containsOnly(HeartRateStatus.NORMAL);
-        assertThat(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(senior.getId())).hasSize(1);
+        assertThat(events).filteredOn(event -> event.getStatus() == HeartRateStatus.NORMAL).hasSize(11);
+        List<HeartRateEvent> testSamples = events.stream()
+                .filter(event -> event.getStatus() == HeartRateStatus.EMERGENCY).toList();
+        assertThat(testSamples).hasSize(3);
+        // 배치 샘플 시각은 밀리초 정밀도다. 같은 밀리초에 뒤늦게 온 실제 샘플이 재전송으로 오인되지 않는다.
+        assertThat(testSamples).noneMatch(sample -> heartRateEventRepository.existsByMemberIdAndMeasuredAt(
+                senior.getId(), sample.getMeasuredAt().truncatedTo(ChronoUnit.MILLIS)));
         assertThat(heartRateService.getRecentEmergency(senior.getId()).detected()).isTrue();
+    }
+
+    @Test
+    @DisplayName("최신 심박은 호출 시각의 밀리초로 써서 같은 초의 앞선 실제 측정보다 늦다")
+    void 최신_심박은_호출_시각의_밀리초로_써서_같은_초의_앞선_실제_측정보다_늦다() {
+        // given
+        Member senior = memberRepository.save(Member.createMember(MemberType.SENIOR, "시니어", "01000021196"));
+        given(incidentService.openForAlert(senior.getId(), IncidentKind.HR_ANOMALY)).willReturn(incident(senior));
+        LocalDateTime calledAt = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
+
+        // when
+        devIncidentService().triggerHeartEmergency(senior.getId(), null);
+
+        // then
+        ArgumentCaptor<LocalDateTime> latestAt = ArgumentCaptor.forClass(LocalDateTime.class);
+        then(heartRatePersistenceService).should()
+                .updateLatestResult(eq(senior.getId()), eq(HeartRateStatus.EMERGENCY), eq(140), latestAt.capture());
+        // 초로 자르면 같은 초 앞부분의 실제 측정과 비교 시각(밀리초)이 같아져 최신값이 바뀌지 않는다.
+        assertThat(latestAt.getValue()).isAfter(calledAt);
+        assertThat(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(senior.getId()))
+                .extracting(emergency -> emergency.getMeasuredAt()).containsExactly(latestAt.getValue());
     }
 
     private DevIncidentService devIncidentService() {

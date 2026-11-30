@@ -60,12 +60,14 @@ POST /api/v1/dev/incidents/heart-emergency
 
 | 테이블 | 행 | 값 |
 | --- | --- | --- |
-| `heart_rate_event` | 최대 3 | `measured_at` = 지금(초 단위 절삭) - 2초, -1초, 0초. `heart_rate=140`, `status=EMERGENCY`, `accuracy=null`, `batch_id=null` |
-| `heart_rate_emergency` | 최대 1 | `measured_at` = 지금(초 단위 절삭). `heart_rate=140`, `location=null` |
+| `heart_rate_event` | 최대 3 | `measured_at` = 시험 시각 - 2초, -1초, 0초. `heart_rate=140`, `status=EMERGENCY`, `accuracy=null`, `batch_id=null` |
+| `heart_rate_emergency` | 최대 1 | `measured_at` = 시험 시각. `heart_rate=140`, `location=null` |
 
 - 140bpm 빈맥은 실제 위급 판정에 해당하는 시험값이다.
 - `accuracy`·`batch_id`가 null인 것은 실제 단건 경로(`HeartRatePersistenceService.saveMeasurement`)와 같다.
-- 초 단위로 자르는 이유: MySQL `DATETIME`이 소수 초를 반올림하면 미래 시각이 저장될 수 있다.
+- **시험 시각 = 호출 시각을 밀리초로 자르고 1마이크로초 더한 값**(두 컬럼 모두 `datetime(6)`).
+  - 실제 샘플이 쓸 키를 차지하지 않는다. 배치 샘플 시각은 `ts_ms`(밀리초)에서 만들어 마이크로초 자리가 늘 0이다. 시험 샘플이 같은 밀리초에 있어도 뒤늦게 온 실제 샘플의 시각과 같지 않으므로, 실제 샘플이 `(member_id, measured_at)` 중복으로 오인돼 저장과 위급 판정을 건너뛰지 않는다.
+  - 최신값 비교가 맞는다. 최신값은 측정 시각을 밀리초로 비교해 같거나 이르면 덮지 않는다(LLD-0090). 초로 자르면 `12:00:00.800` 호출이 `12:00:00.000` 실제 측정과 같은 시각이 돼 최신값이 바뀌지 않는다.
 - 앞 두 샘플은 상태가 `EMERGENCY`이지만 위급 기록이 없다. 실제 경로에서도 AI가 `EMERGENCY`를 주되 `alert=false`이면 이 모양이 된다(`HeartRateAnomalyDetector`: 위급 = `alert && EMERGENCY`).
 
 ## 5. 처리 흐름
@@ -73,7 +75,7 @@ POST /api/v1/dev/incidents/heart-emergency
 ### 5.1 순서
 
 1. 호출자 확인(트랜잭션 밖, 기존과 같음)
-2. `measuredAt = LocalDateTime.now()`를 초 단위로 자른다
+2. 시험 시각 `measuredAt` = `LocalDateTime.now()`를 밀리초로 자르고 1마이크로초 더한 값(4절)
 3. `TransactionTemplate` 트랜잭션
    1. 회원 행 잠금 `findByIdForUpdate`(첫 쿼리, LLD-0103)
    2. 열린 심박 사건을 끝낸다(기존과 같음)
@@ -94,7 +96,7 @@ POST /api/v1/dev/incidents/heart-emergency
 
 `saveMeasurement`를 그대로 재사용하지 않은 이유:
 - `@RetryOnTransientLockFailure`가 붙어 있어 최외곽 트랜잭션에서만 불러야 한다. 개발용 API는 회원 잠금과 사건 열기를 한 트랜잭션에 묶으므로 안에서 부르면 재시도가 깨진다.
-- 샘플마다 심박과 위급 기록을 함께 저장해 UK 충돌을 건너뛰는 처리가 없다.
+- 샘플마다 심박과 위급 기록을 함께 저장하고, 같은 시각 행이 있을 때 건너뛰는 처리가 없다.
 
 그래서 같은 엔티티 팩토리와 리포지토리로 저장만 따라 한다.
 
@@ -106,24 +108,25 @@ POST /api/v1/dev/incidents/heart-emergency
 
 - 새 에러 코드 없음.
 - 같은 시니어의 개발용 호출끼리는 회원 잠금으로 줄을 서므로 존재 확인 뒤 UK 충돌이 없다.
-- 존재 확인과 저장 사이에 실제 샘플이 정확히 같은 초에 들어오면 UK 위반으로 트랜잭션 전체가 롤백되고 500이다. 사건도 열리지 않는다. 개발 전용이라 재시도로 충분하다.
+- 실제 샘플과 시각이 겹치는 경우는 단건 경로가 마이크로초까지 같은 시각을 보낼 때뿐이다. 존재 확인 전에 있으면 건너뛰고, 확인과 저장 사이에 들어오면 UK 위반으로 트랜잭션 전체가 롤백되고 500이다(사건도 열리지 않음). 개발 전용이라 재시도로 충분하다.
 - 최신값 쓰기는 실패해도 예외를 내지 않는다(LLD-0102).
 
 ## 7. 인수조건 (Acceptance Criteria)
 
 - [x] E1. 개발용 위급 호출 직후 `getRecentEmergency`가 `detected=true`다 (`DevIncidentHeartTraceTest`)
 - [x] E2. 호출 직후 `getHeartGraph`가 `firstEmergency` 140bpm, 이벤트 3개, 위급 이력 1건을 준다 (`DevIncidentHeartTraceTest`)
-- [x] E3. 같은 시각에 실제 샘플이 있으면 그 샘플을 바꾸지 않고 위급 기록만 남기며 예외가 없다 (`DevIncidentHeartTraceTest`)
-- [x] E4. 최신값을 `EMERGENCY` 140bpm으로 쓰고, 보호자 알림 단계(`notifyEmergency`)는 부르지 않는다 (`DevIncidentHeartTraceTest`)
+- [x] E3. 같은 초에 실제 샘플이 있어도 예외 없이 실제 샘플을 그대로 두고, 시험 샘플의 밀리초 시각에는 실제 샘플 키가 남아 있지 않다 (`DevIncidentHeartTraceTest`)
+- [x] E4. 최신값을 `EMERGENCY` 140bpm, 호출 시각 이후 시각으로 쓰고, 보호자 알림 단계(`notifyEmergency`)는 부르지 않는다 (`DevIncidentHeartTraceTest`)
 - [x] E5. 기존 개발용 API 테스트(잠금 순서, 보호자 가족 확인, 예외)가 그대로 통과한다 (`DevIncidentServiceTest`)
-- [x] `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다(api 2364개, 건너뜀 67개, domain 74개, 실패 0).
+- [x] `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다(api 2365개, 건너뜀 67개, domain 74개, 실패 0).
 
 ## 8. 영향 범위 / 마이그레이션
 
 - 운영 코드 경로: `HeartRateEmergencyRepository`에 조회 메서드 하나가 늘 뿐 운영 경로는 이 메서드를 쓰지 않는다.
 - 데이터: local, dev DB에 시험 심박 행이 쌓인다. 관리자 대시보드의 위급 건수(`AdminDashboardService`, `AdminMemberService`)와 시니어 위급 이력에 그대로 잡힌다.
 - **한계: 개발 데이터 표식이 없다.** 기존 칸 중 `accuracy`는 워치 정확도 값, `batch_id`는 S3 원문 배치(26자 ULID)를 가리켜 표식으로 쓰면 의미가 어긋난다. `heart_rate_emergency.location`은 앱에 주소로 보일 수 있다. 새 칸은 만들지 않았다. 개발 데이터를 골라내야 하면 같은 시니어의 사건 `opened_at_ms`와 140bpm 3연속 샘플로 추정할 수밖에 없다.
-- 같은 이유로 실제 측정이 진행 중인 시니어에게 호출하면 그 시니어의 그래프에 시험값이 섞인다.
+- 같은 이유로 실제 측정이 진행 중인 시니어에게 호출하면 그 시니어의 그래프에 시험값이 섞인다. 실제 샘플 저장은 막지 않는다(4절).
+- 기기 시계가 앞서 미래 시각으로 들어온 실제 측정이 최신값에 있으면 최신값은 바뀌지 않는다. 최신값의 기존 규칙(늦은 측정 우선)을 그대로 따른다.
 
 ## 9. 미결정 사항 (Open Questions)
 

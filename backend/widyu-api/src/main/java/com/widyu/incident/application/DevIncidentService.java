@@ -43,6 +43,11 @@ public class DevIncidentService {
     private static final int TEST_HEART_RATE = 140;
     /** 그래프에 찍을 1초 간격 위급 샘플 수. 마지막 샘플 시각에 위급 기록 한 행을 남긴다. */
     private static final int TEST_SAMPLE_COUNT = 3;
+    /**
+     * 시험 샘플 시각을 밀리초 경계에서 1마이크로초 밀어 둔다. 배치는 {@code ts_ms}(밀리초)로 시각을 만들므로 실제 샘플이
+     * 이 시각과 같아질 수 없고, 뒤늦게 온 실제 샘플이 재전송으로 오인돼 건너뛰어지지 않는다(컬럼은 datetime(6)).
+     */
+    private static final long TEST_SAMPLE_OFFSET_NANOS = 1_000L;
 
     private final IncidentService incidentService;
     private final IncidentRepository incidentRepository;
@@ -59,11 +64,12 @@ public class DevIncidentService {
      */
     public IncidentResponse triggerHeartEmergency(Long callerId, DevHeartEmergencyRequest request) {
         Long seniorId = resolveSenior(callerId, request);
-        // DATETIME 반올림으로 미래 시각이 저장되지 않게 초 단위로 자른다.
-        LocalDateTime measuredAt = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+        LocalDateTime measuredAt = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS)
+                .plusNanos(TEST_SAMPLE_OFFSET_NANOS);
         Incident opened = new TransactionTemplate(transactionManager)
                 .execute(status -> reopenHeartEmergency(seniorId, measuredAt));
-        // 실제 단건 경로처럼 커밋 뒤 최신값을 쓴다. 더 늦은 실제 측정이 있으면 덮지 않고, 실패해도 예외가 없다(LLD-0102).
+        // 실제 단건 경로처럼 커밋 뒤 최신값을 쓴다. 호출 시각(밀리초)으로 비교하므로 같은 초의 앞선 측정은 덮고,
+        // 더 늦은 실제 측정은 덮지 않는다. 실패해도 예외가 없다(LLD-0102).
         heartRatePersistenceService.updateLatestResult(
                 seniorId, HeartRateStatus.EMERGENCY, TEST_HEART_RATE, measuredAt);
         log.info("개발용 심박 위급 발생: callerId={}, seniorId={}, incidentRef={}",
