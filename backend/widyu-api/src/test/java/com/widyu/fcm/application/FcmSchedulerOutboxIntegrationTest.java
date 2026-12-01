@@ -177,7 +177,7 @@ class FcmSchedulerOutboxIntegrationTest {
                         assertThat(row.getSeniorId()).isEqualTo(seniorId);
                         assertThat(row.getTitle()).isEqualTo("오후 3시 25분에 수신자 님의 일정이 있어요.");
                         assertThat(row.getBody()).isEqualTo("서울대학교병원 정형외과 정기… 일정을 확인해보세요.");
-                        assertThat(row.getDeepLink()).isEqualTo("/goal");
+                        assertThat(row.getDeepLink()).isEqualTo("/goal?seniorId=" + seniorId);
                     });
         }
         FcmOutbox enabledRow = guardianOutbox(ids.get(1));

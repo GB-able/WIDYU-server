@@ -105,8 +105,13 @@ public record SensorProperties(
             int promptWaitSec
     ) {}
 
-    /** 종료 뒤 카드와 첫 제출 보상. 각각 활성화 전 기본값 false(LLD-0073·0075). */
-    public record Followup(boolean enabled, boolean rewardEnabled) {}
+    /**
+     * 종료 뒤 카드와 첫 제출 보상. 각각 활성화 전 기본값 false(LLD-0073·0075).
+     *
+     * <p>{@code closeAllowed}는 어르신이 설문을 닫을 수 있는지다. 실증 기간에는 닫지 못하게 false, 정식 배포 때 true로 바꾼다.
+     * 앱은 카드의 같은 이름 값을 보고 닫기 버튼을 보이거나 숨기므로 앱을 다시 배포하지 않아도 된다(LLD-0209).
+     */
+    public record Followup(boolean enabled, boolean rewardEnabled, boolean closeAllowed) {}
 
     /**
      * 손목 움직임 활동 상태(LLD-0138, ADR-0042 결정 6). 숫자는 연구팀 후보 값이라 규칙 문서가 오면 바꾼다.

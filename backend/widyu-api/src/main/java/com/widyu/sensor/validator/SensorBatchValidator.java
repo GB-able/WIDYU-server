@@ -24,9 +24,13 @@ public final class SensorBatchValidator {
     private static final String STREAM_WATCH = "imu_watch";
     private static final int MAX_HR_SAMPLES = 60;
     private static final int MAX_BPM = 300;
-    private static final String ACCURACY_UNRELIABLE = "UNRELIABLE";
     private static final Set<String> ACCURACY_VALUES =
-            Set.of("HIGH", "MEDIUM", "LOW", "UNRELIABLE", "UNKNOWN");
+            Set.of("HIGH", "MEDIUM", "LOW", "UNRELIABLE", "UNKNOWN", "NO_CONTACT");
+    // 값을 못 잰 표본만 bpm 0을 실을 수 있다(검사기 E7). NO_CONTACT는 피부에 닿지 않은 표본이다(LLD-0200).
+    private static final Set<String> ZERO_BPM_ACCURACIES = Set.of("UNRELIABLE", "NO_CONTACT");
+    private static final int MAX_AVAILABILITY = 60;
+    // 진단용 필드라 값 집합으로 좁히지 않는다. Health Services가 값을 더해도 묶음을 거절하지 않는다(LLD-0200).
+    private static final Pattern AVAILABILITY_STATE_PATTERN = Pattern.compile("^[A-Z][A-Z_]{0,39}$");
     private static final String SOURCE_WATCH = "watch";
     private static final String SOURCE_PHONE = "phone";
     private static final int FORMAT_VERSION = 2;
@@ -180,6 +184,10 @@ public final class SensorBatchValidator {
         return value != null && value < 0;
     }
 
+    private boolean isNegative(Integer value) {
+        return value != null && value < 0;
+    }
+
     private boolean exceedsLength(String value, int maximum) {
         return value != null && value.length() > maximum;
     }
@@ -208,6 +216,10 @@ public final class SensorBatchValidator {
             if (row == null || row.size() != AXIS_COLUMNS || row.contains(null)) {
                 throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
             }
+        }
+        // 앱이 버리거나 바로잡은 표본 수(LLD-0205). 표본이 아니라 묶음 정보라 묶음 오류로 거절한다.
+        if (isNegative(axis.dupDropped()) || isNegative(axis.reordered()) || isNegative(axis.staleDropped())) {
+            throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
         }
         parseElapsedNs(axis.t0ElapsedNs());
     }
@@ -262,8 +274,24 @@ public final class SensorBatchValidator {
             throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
         }
         validateHeartRateResend(request.runId(), request.resend());
+        validateAvailability(request.availability());
         parseElapsedNs(request.clock().anchorElapsedNs());
         validateHeartRateSamples(request.samples());
+    }
+
+    private void validateAvailability(List<HeartRateBatchRequest.Availability> availability) {
+        if (availability == null) {
+            return;
+        }
+        if (availability.size() > MAX_AVAILABILITY) {
+            throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
+        }
+        for (HeartRateBatchRequest.Availability change : availability) {
+            if (change == null || change.tsMs() == null || change.tsMs() < 0
+                    || !matches(AVAILABILITY_STATE_PATTERN, change.state())) {
+                throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
+            }
+        }
     }
 
     private void validateHeartRateSamples(List<HeartRateBatchRequest.Sample> samples) {
@@ -282,8 +310,7 @@ public final class SensorBatchValidator {
             if (sample.accuracy() == null || !ACCURACY_VALUES.contains(sample.accuracy())) {
                 throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
             }
-            // bpm 0은 신뢰할 수 없는 샘플일 때만 허용한다(검사기 E7).
-            if (sample.bpm() == 0 && !ACCURACY_UNRELIABLE.equals(sample.accuracy())) {
+            if (sample.bpm() == 0 && !ZERO_BPM_ACCURACIES.contains(sample.accuracy())) {
                 throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
             }
             previousTsMs = sample.tsMs();

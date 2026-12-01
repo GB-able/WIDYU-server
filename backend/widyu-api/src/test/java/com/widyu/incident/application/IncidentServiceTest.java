@@ -16,7 +16,6 @@ import static org.mockito.Mockito.never;
 import com.widyu.decision.DecisionRecord;
 import com.widyu.fcm.FcmCategory;
 import com.widyu.fcm.FcmContractAssertions;
-import com.widyu.fcm.NotificationContracts;
 import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmService;
@@ -216,8 +215,8 @@ class IncidentServiceTest {
     }
 
     @Test
-    @DisplayName("낙상 판정으로 사건을 열면 기존 일반 본인확인 문구를 유지한다")
-    void 낙상_판정으로_사건을_열면_일반_본인확인_문구를_유지한다() {
+    @DisplayName("낙상 판정으로 사건을 열면 일반 본인확인 문구에 본인확인 타입과 사건 ID를 싣는다")
+    void 낙상_판정으로_사건을_열면_일반_문구에_본인확인_타입과_사건_ID를_싣는다() {
         // given
         given(incidentRepository.findByDecisionId(DECISION_ID)).willReturn(Optional.empty());
         givenRepositoryReturnsSavedIncident();
@@ -232,12 +231,18 @@ class IncidentServiceTest {
         ArgumentCaptor<FcmSendDto> message = ArgumentCaptor.forClass(FcmSendDto.class);
         then(fcmService).should().sendMessageToUser(eq(SENIOR_ID), message.capture());
         assertThat(message.getValue().title()).isEqualTo("괜찮으세요?");
-        assertThat(message.getValue().notificationType()).isNull();
-        // 알려진 위반(#1198): 사건 ID가 data에 없어 위듀 앱이 본인확인 화면을 열지 못한다.
-        // 고치면 이 검사가 실패하므로 위반이 없다는 기대값으로 바꾸고 KNOWN_VIOLATIONS에서 지운다.
-        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.SENIOR))
-                .containsExactlyInAnyOrder("missing:eventId", "missing:deepLink", "missing:entityId")
-                .allMatch(rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey("untyped:SAFETY_SELF_CHECK:" + rule));
+        assertThat(message.getValue().notificationType()).isEqualTo(NotificationType.SAFETY_SELF_CHECK);
+        assertThat(message.getValue().eventId()).isEqualTo(opened.getIncidentRef());
+        assertThat(message.getValue().emergency()).isTrue();
+        // 위듀 앱은 data의 entityId가 있어야 확인 화면을 연다(#1198). scheme은 기기로 가지 않으므로 싣지 않는다.
+        assertThat(message.getValue().scheme()).isNull();
+        assertThat(message.getValue().dataForEnqueue(opened.getIncidentRef()))
+                .containsEntry("notificationType", "SAFETY_SELF_CHECK")
+                .containsEntry("entityId", opened.getIncidentRef())
+                .containsEntry("eventId", opened.getIncidentRef())
+                .containsEntry("deepLink", "");
+        // #1198이 고쳐져 타입이 있는 경로로 보내므로 계약 위반이 없어야 한다.
+        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.SENIOR)).isEmpty();
     }
 
     @Test
@@ -885,7 +890,7 @@ class IncidentServiceTest {
                 fcmService, familyAccessService,
                 new SensorProperties(32_768, null, null, null, null,
                         new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                        new SensorProperties.Followup(false, false),
+                        new SensorProperties.Followup(false, false, false),
                         null), memberRepository,
                 incidentEscalation, outboxService, null, seniorProfileRepository,
                 familyMembershipRepository, followupCardService, entityManager);

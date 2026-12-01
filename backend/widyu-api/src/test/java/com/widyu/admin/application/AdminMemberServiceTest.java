@@ -103,6 +103,8 @@ class AdminMemberServiceTest {
         // then
         assertThat(status).isEqualTo(Status.ACTIVE);
         assertThat(guardian.getWithdrawnAt()).isNull();
+        // 감사 로그는 탈퇴 30일 뒤에도 남으므로 이름 없이 상태 변화만 남긴다(LLD-0187).
+        verify(adminAuditLogService).log(AdminAction.MEMBER_STATUS_CHANGE, "MEMBER", 1L, "INACTIVE → ACTIVE");
     }
 
     @Test

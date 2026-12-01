@@ -136,4 +136,19 @@ final class SensorBatchFixture {
                     "mg": %s
                   }""".formatted(n, dtNs, mg);
     }
+
+    /** {@link #ACC}에 앱이 버리거나 바로잡은 표본 수를 실은 블록(LLD-0205). */
+    static String accWithTrimCounts(String dupDropped, String reordered, String staleDropped) {
+        return """
+                {
+                    "fs_hz_requested": 50,
+                    "n": 3,
+                    "t0_elapsed_ns": "993847112340001",
+                    "dt_ns": [19998417, 20003005],
+                    "mg": [[20, -980, 110], [22, -979, 108], [21, -981, 109]],
+                    "dup_dropped": %s,
+                    "reordered": %s,
+                    "stale_dropped": %s
+                  }""".formatted(dupDropped, reordered, staleDropped);
+    }
 }

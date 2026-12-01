@@ -2,6 +2,7 @@ package com.widyu.fcm.event.goal.healthschedule.listener;
 
 import com.widyu.fcm.application.FcmService;
 import com.widyu.fcm.dto.FcmSendDto;
+import com.widyu.fcm.dto.GuardianDeepLinks;
 import com.widyu.fcm.dto.NotificationCopy;
 import com.widyu.fcm.NotificationType;
 import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
@@ -103,6 +104,7 @@ public class HealthScheduleNotificationListener {
      * H01-C: 어르신 일정을 같은 회차에 그 어르신 가족의 보호자 각각에게 알린다(LLD-0066 2026-11-18 갱신).
      * 수신 스위치는 타입의 설정 그룹(보호자 GENERAL)을 따른다. 가족 소속과 활성 여부는 접수 단계가 다시 확인한다.
      * eventId는 일정과 시각으로 정해 같은 회차를 다시 실행해도 보호자의 센터 행이 하나다.
+     * 딥링크는 정책서의 착지 화면(목표 탭)에 일정 주인의 seniorId를 실은 /goal?seniorId={id}다.
      */
     private void sendGuardianNotifications(HealthSchedule schedule, Member senior, String time) {
         Long familyId = seniorProfileRepository.findFamilyIdByMemberId(senior.getId()).orElse(null);
@@ -125,6 +127,8 @@ public class HealthScheduleNotificationListener {
                 .centerTitle(inAppCopy.title()).centerBody(inAppCopy.body())
                 .fcmCategory(type.fcmCategory()).notificationType(type).eventId(eventId)
                 .entityId(schedule.getId().toString()).seniorId(senior.getId()).relatedMemberId(senior.getId())
+                // 위듀케어는 딥링크의 seniorId로 목표 탭의 시니어를 고른다. 템플릿 /goal이면 선택 중인 다른 시니어가 열린다(#1200).
+                .deepLink(GuardianDeepLinks.goal(senior.getId()))
                 .image(senior.getProfileImage())
                 .build();
         for (FamilyMembership membership : familyMembershipRepository.findAllByFamilyIdWithGuardian(familyId)) {

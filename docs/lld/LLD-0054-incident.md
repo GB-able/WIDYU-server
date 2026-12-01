@@ -41,7 +41,7 @@
 
 보호자 권한: 기존 `@ValidateFamilyAccess`(seniorId 파라미터)로 조회를 막고, `outcome`은 서비스에서 인시던트의 `member_id`를 seniorId로 삼아 같은 검증기(`FamilyAccessAspect`가 쓰는 `FamilyMembershipRepository` 조회)를 호출한다. 시니어 API는 토큰 회원 = 인시던트 `member_id`가 아니면 404(존재를 드러내지 않는다).
 
-본인확인 FCM: 시니어 회원에게 `FcmSendDto`(기존 카테고리 중 심박 위급과 같은 것, `emergency=true`, `scheme`에 `widyu://incident/{incidentId}` 형태로 incidentId 전달. 카테고리 enum에 맞는 값이 없으면 `INCIDENT_SELF_CHECK` 추가). 제목·본문은 「괜찮으세요?」류 고정 문구, 건강값 없음.
+본인확인 FCM: 시니어 회원에게 `FcmSendDto`(`INCIDENT_SELF_CHECK`, `emergency=true`, 알림 타입 `SAFETY_SELF_CHECK`, `eventId`·`entityId`=incident_ref)를 보낸다. 제목·본문은 「괜찮으세요?」류 고정 문구, 건강값 없음. 처음에는 `scheme`(`widyu://incident/{incidentId}`)에 실었으나 `scheme`은 FCM 메시지로 기기에 가지 않아 앱이 사건 ID를 받지 못했다. 낙상도 심박과 같은 타입과 `entityId`로 보낸다(#1198).
 
 ## 4. 데이터 모델
 

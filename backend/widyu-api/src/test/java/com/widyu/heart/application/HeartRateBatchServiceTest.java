@@ -304,7 +304,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 null,
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
 
         // when
@@ -425,6 +425,58 @@ class HeartRateBatchServiceTest {
         assertThat(outcome.stored()).isZero();
         then(heartRatePersistenceService).should(never())
                 .updateLatestResult(anyLong(), any(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("피부에 닿지 않은 표본은 심박 행과 AI 판정과 최신값에 넣지 않는다")
+    void 피부에_닿지_않은_표본은_심박_행과_판정과_최신값에_넣지_않는다() {
+        // given
+        Member member = member();
+        givenNoExistingSamples();
+        given(heartRateAnomalyDetector.detect(eq(MEMBER_ID), any(), anyString()))
+                .willReturn(new DetectionResult(HeartRateStatus.NORMAL, false, "NORMAL", REASON));
+
+        // when
+        HeartRateBatchService.BatchOutcome outcome = service().storeAndAssess(
+                member, BATCH_ID, RUN_ID, true, null, List.of(
+                        sample(71, FIRST_TS_MS, "HIGH"),
+                        sample(0, FIRST_TS_MS + 997, "NO_CONTACT"),
+                        sample(55, FIRST_TS_MS + 1995, "NO_CONTACT")),
+                System.currentTimeMillis());
+
+        // then
+        assertThat(outcome.stored()).isEqualTo(1);
+        assertThat(outcome.aiSkipped()).isEqualTo(2);
+        then(heartRateAnomalyDetector).should(times(1)).detect(anyLong(), any(), anyString());
+        then(heartRatePersistenceService).should(times(1)).saveBatchSample(
+                eq(member), eq(71), any(), eq(HeartRateStatus.NORMAL), eq(false),
+                eq("HIGH"), eq(BATCH_ID), isNull());
+        then(heartRatePersistenceService).should().updateLatestResult(
+                eq(MEMBER_ID), eq(HeartRateStatus.NORMAL), eq(71), any());
+    }
+
+    @Test
+    @DisplayName("표본이 모두 피부에 닿지 않았으면 심박 행과 최신값과 판정 보류를 남기지 않는다")
+    void 표본이_모두_피부에_닿지_않았으면_아무_판정_자료도_남기지_않는다() {
+        // given
+        Member member = member();
+
+        // when
+        HeartRateBatchService.BatchOutcome outcome = service().storeAndAssess(
+                member, BATCH_ID, RUN_ID, true, null, List.of(
+                        sample(0, FIRST_TS_MS, "NO_CONTACT"),
+                        sample(0, FIRST_TS_MS + 997, "NO_CONTACT")),
+                System.currentTimeMillis());
+
+        // then
+        assertThat(outcome.stored()).isZero();
+        assertThat(outcome.aiSkipped()).isEqualTo(2);
+        then(heartRateAnomalyDetector).should(never()).detect(anyLong(), any(), anyString());
+        then(heartRatePersistenceService).should(never()).saveBatchSample(
+                any(), any(), any(), any(), anyBoolean(), any(), any(), any());
+        then(heartRatePersistenceService).should(never())
+                .updateLatestResult(anyLong(), any(), anyInt(), any());
+        then(decisionRecordPersistenceService).should(never()).save(any());
     }
 
     @Test
@@ -860,7 +912,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", false, true),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
     }
 
@@ -870,7 +922,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", true, false),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
     }
 
@@ -898,7 +950,7 @@ class HeartRateBatchServiceTest {
                 new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", false, false),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                new SensorProperties.Followup(false, false),
+                new SensorProperties.Followup(false, false, false),
                 null);
     }
 

@@ -95,9 +95,9 @@ public class AdminMemberService {
         } else {
             throw new BusinessException(ErrorCode.FORBIDDEN, "ACTIVE 또는 INACTIVE만 허용됩니다.");
         }
+        // 대상은 ID로만 남긴다. 감사 로그는 탈퇴 30일 뒤에도 남는 기록이다(ADR-0043 결정 7, LLD-0187).
         adminAuditLogService.log(
-                AdminAction.MEMBER_STATUS_CHANGE, "MEMBER", memberId,
-                member.getName() + " " + before + " → " + member.getStatus()
+                AdminAction.MEMBER_STATUS_CHANGE, "MEMBER", memberId, before + " → " + member.getStatus()
         );
         return member.getStatus();
     }

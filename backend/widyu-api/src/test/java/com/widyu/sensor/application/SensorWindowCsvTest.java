@@ -79,6 +79,46 @@ class SensorWindowCsvTest {
     }
 
     @Test
+    @DisplayName("측정 가능 상태 변화는 구간 안만 남기고 원문에 없으면 행이 없다")
+    void 측정_가능_상태_변화는_구간_안만_남긴다() throws Exception {
+        // given
+        SensorBatch batch = batch("h1", "hr");
+        HeartRateBatchRequest request = objectMapper.readValue("""
+                {"batch_id":"h1","stream":"hr","samples":[{"bpm":70,"ts_ms":1500,"accuracy":"HIGH"}],
+                 "availability":[
+                  {"ts_ms":999,"state":"ACQUIRING"},
+                  {"ts_ms":1000,"state":"UNAVAILABLE_DEVICE_OFF_BODY"},
+                  {"ts_ms":1550,"state":"AVAILABLE"}]}
+                """, HeartRateBatchRequest.class);
+        HeartRateBatchRequest withoutAvailability = objectMapper.readValue(
+                "{\"batch_id\":\"h1\",\"stream\":\"hr\",\"samples\":[]}", HeartRateBatchRequest.class);
+
+        // when
+        List<String> rows = SensorWindowCsv.heartAvailabilityRows(batch, request, new Window(1500, 1600, 1000, 2000));
+
+        // then
+        assertThat(rows).containsExactly(
+                "before," + SensorWindowCsv.kst(1000) + ",1000,watch-1,h1,UNAVAILABLE_DEVICE_OFF_BODY\n",
+                "during," + SensorWindowCsv.kst(1550) + ",1550,watch-1,h1,AVAILABLE\n");
+        assertThat(SensorWindowCsv.heartAvailabilityRows(
+                batch, withoutAvailability, new Window(1500, 1600, 1000, 2000))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("측정 가능 상태 변화에 상태가 없으면 원문 손상으로 거부한다")
+    void 측정_가능_상태_변화에_상태가_없으면_원문_손상으로_거부한다() throws Exception {
+        // given
+        SensorBatch batch = batch("h1", "hr");
+        HeartRateBatchRequest request = objectMapper.readValue(
+                "{\"batch_id\":\"h1\",\"stream\":\"hr\",\"samples\":[],\"availability\":[{\"ts_ms\":1550}]}",
+                HeartRateBatchRequest.class);
+
+        // when & then
+        assertThatThrownBy(() -> SensorWindowCsv.heartAvailabilityRows(batch, request, new Window(1500, 1600, 1000, 2000)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("원문 묶음 ID가 목록과 다르면 다른 묶음의 원문으로 보고 거부한다")
     void 원문_묶음_ID가_다르면_거부한다() throws Exception {
         // given
@@ -116,6 +156,25 @@ class SensorWindowCsvTest {
     void epoch_ms를_한국_시간으로_바꾼다() {
         // when & then: 2026-10-30T00:10:00Z = 09:10 KST
         assertThat(SensorWindowCsv.kst(1_793_319_000_000L)).isEqualTo("2026-10-30 09:10:00.000");
+    }
+
+    @Test
+    @DisplayName("묶음 행 끝에 앱이 버린 중복, 역순, 늦은 표본 수를 머리글과 같은 순서로 싣는다")
+    void 묶음_행_끝에_버린_표본_수를_싣는다() {
+        // given
+        SensorBatch batch = SensorBatch.builder()
+                .batchId("b1").stream("imu_watch").deviceId("watch-1").sessionId("s-01").seq(7L)
+                .measuredAtStartMs(1_000L).measuredAtEndMs(1_040L).accN(3).serverReceivedAtMs(2_000L)
+                .accDupDropped(1).accReordered(0).accStaleDropped(2)
+                .build();
+
+        // when
+        String row = SensorWindowCsv.batch(batch, new Window(0, 5_000, 0, 5_000));
+
+        // then
+        assertThat(SensorWindowCsv.BATCH_HEADER)
+                .endsWith(",ingest_channel,acc_dup_dropped,acc_reordered,acc_stale_dropped\n");
+        assertThat(row).endsWith(",2000,,1,0,2\n");
     }
 
     private SensorBatch batch(String batchId, String stream) {

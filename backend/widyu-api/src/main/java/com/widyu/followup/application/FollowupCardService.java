@@ -8,6 +8,8 @@ import com.widyu.followup.FollowupAnswer;
 import com.widyu.followup.FollowupCard;
 import com.widyu.followup.FollowupCardState;
 import com.widyu.followup.FollowupQ3;
+import com.widyu.followup.FollowupQ3Activity;
+import com.widyu.followup.FollowupQ4;
 import com.widyu.followup.dto.request.FollowupAnswerRequest;
 import com.widyu.followup.dto.response.CurrentFollowupResponse;
 import com.widyu.followup.dto.response.FollowupSubmissionResponse;
@@ -24,6 +26,7 @@ import com.widyu.member.repository.MemberRepository;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +59,7 @@ public class FollowupCardService {
                 && incident.getKind() != IncidentKind.FALL_SUSPECTED) {
             return;
         }
-        String version = "HR_V1";
+        String version = "HR_V2";
         if (incident.getKind() == IncidentKind.FALL_SUSPECTED) {
             version = "FALL_V1";
         }
@@ -94,24 +97,24 @@ public class FollowupCardService {
         FollowupCard assigned = cardRepository.findBySeniorIdAndVisitKey(seniorId, normalizedVisitKey).orElse(null);
         if (assigned != null) {
             if (assigned.getState() == FollowupCardState.ISSUED && assigned.getExpiresAtMs() > nowMs) {
-                return CurrentFollowupResponse.of(assigned, nowMs);
+                return CurrentFollowupResponse.of(assigned, closeAllowed(), nowMs);
             }
-            return CurrentFollowupResponse.of(null, nowMs);
+            return CurrentFollowupResponse.of(null, closeAllowed(), nowMs);
         }
         FollowupCard available = cardRepository
                 .findFirstBySeniorIdAndStateAndVisitKeyIsNullAndExpiresAtMsGreaterThanOrderByIssuedAtMsAscIdAsc(
                         seniorId, FollowupCardState.ISSUED, nowMs).orElse(null);
         if (available == null) {
-            return CurrentFollowupResponse.of(null, nowMs);
+            return CurrentFollowupResponse.of(null, closeAllowed(), nowMs);
         }
         cardRepository.assignVisitIfIssued(available.getId(), seniorId, normalizedVisitKey,
                 FollowupCardState.ISSUED, nowMs);
         FollowupCard refreshed = cardRepository.findBySeniorIdAndVisitKey(seniorId, normalizedVisitKey).orElse(null);
         if (refreshed != null && refreshed.getState() == FollowupCardState.ISSUED
                 && refreshed.getExpiresAtMs() > nowMs) {
-            return CurrentFollowupResponse.of(refreshed, nowMs);
+            return CurrentFollowupResponse.of(refreshed, closeAllowed(), nowMs);
         }
-        return CurrentFollowupResponse.of(null, nowMs);
+        return CurrentFollowupResponse.of(null, closeAllowed(), nowMs);
     }
 
     @Transactional
@@ -125,12 +128,26 @@ public class FollowupCardService {
                 || !card.getQuestionSetVersion().equals(request.questionSetVersion())) {
             throw new BusinessException(ErrorCode.FOLLOWUP_REQUEST_INVALID);
         }
-        String q3 = q3Value(request.q3());
+        String q3 = null;
+        FollowupQ3Activity q3Activity = null;
+        String q4 = null;
+        if (card.getQuestionSetVersion().equals("HR_V2")) {
+            if (request.q3() != null && !request.q3().isEmpty()) {
+                throw new BusinessException(ErrorCode.FOLLOWUP_REQUEST_INVALID);
+            }
+            q3Activity = request.q3Activity();
+            q4 = choices(request.q4(), FollowupQ4.NOTHING_SPECIAL, FollowupQ4.DONT_KNOW);
+        } else {
+            if (request.q3Activity() != null || (request.q4() != null && !request.q4().isEmpty())) {
+                throw new BusinessException(ErrorCode.FOLLOWUP_REQUEST_INVALID);
+            }
+            q3 = choices(request.q3(), FollowupQ3.DONT_KNOW);
+        }
         long receivedAtMs = System.currentTimeMillis();
         claim(card, seniorId, FollowupCardState.ANSWERED, receivedAtMs, request.deviceSubmittedAtMs());
         FollowupCard updated = ownedCard(seniorId, cardId);
         FollowupAnswer saved = answerRepository.save(FollowupAnswer.of(updated, request.q1(), request.q2(), q3,
-                request.deviceSubmittedAtMs(), receivedAtMs));
+                q3Activity, q4, request.deviceSubmittedAtMs(), receivedAtMs));
         return FollowupSubmissionResponse.of(updated, saved);
     }
 
@@ -147,7 +164,7 @@ public class FollowupCardService {
         claim(card, seniorId, FollowupCardState.DECLINED, receivedAtMs, deviceSubmittedAtMs);
         FollowupCard updated = ownedCard(seniorId, cardId);
         FollowupAnswer saved = answerRepository.save(FollowupAnswer.of(updated, null, null, null,
-                deviceSubmittedAtMs, receivedAtMs));
+                null, null, deviceSubmittedAtMs, receivedAtMs));
         return FollowupSubmissionResponse.of(updated, saved);
     }
 
@@ -157,6 +174,10 @@ public class FollowupCardService {
             return;
         }
         cardRepository.expire(cardId, FollowupCardState.ISSUED, FollowupCardState.EXPIRED_NO_RESPONSE, nowMs);
+    }
+
+    private boolean closeAllowed() {
+        return sensorProperties.followup().closeAllowed();
     }
 
     public boolean enabled() {
@@ -185,15 +206,17 @@ public class FollowupCardService {
         }
     }
 
-    private String q3Value(List<FollowupQ3> q3) {
-        if (q3 == null || q3.isEmpty()) {
+    /** 2개까지 고르는 문항. 같은 값 반복과 null을 막고, {@code aloneOnly} 값은 다른 답과 함께 고를 수 없다. */
+    private String choices(List<? extends Enum<?>> values, Enum<?>... aloneOnly) {
+        if (values == null || values.isEmpty()) {
             return null;
         }
-        if (q3.size() > 2 || new HashSet<>(q3).size() != q3.size() || q3.stream().anyMatch(Objects::isNull)
-                || (q3.contains(FollowupQ3.DONT_KNOW) && q3.size() > 1)) {
+        if (values.size() > 2 || new HashSet<>(values).size() != values.size()
+                || values.stream().anyMatch(Objects::isNull)
+                || (values.size() > 1 && values.stream().anyMatch(Arrays.asList(aloneOnly)::contains))) {
             throw new BusinessException(ErrorCode.FOLLOWUP_REQUEST_INVALID);
         }
-        return String.join(",", q3.stream().map(Enum::name).toList());
+        return String.join(",", values.stream().map(Enum::name).toList());
     }
 
     private FollowupCard ownedCard(Long seniorId, Long cardId) {
