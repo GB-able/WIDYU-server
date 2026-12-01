@@ -21,6 +21,7 @@ import com.widyu.fcm.FcmOutbox;
 import com.widyu.fcm.MemberFcmToken;
 import com.widyu.global.config.JpaAuditingConfig;
 import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionTaskService;
+import com.widyu.heart.HeartBaseline;
 import com.widyu.heart.HeartRateEvent;
 import com.widyu.heart.HeartRateStatus;
 import com.widyu.location.access.LocationAccessLog;
@@ -82,7 +83,7 @@ class WithdrawnMemberPurgeServiceTest {
     }
 
     @Test
-    @DisplayName("30일이 지난 탈퇴 회원의 자료와 올린 앨범을 지우고 지운 건수를 남기며 다른 회원 자료는 남긴다")
+    @DisplayName("30일이 지난 탈퇴 회원의 자료와 올린 앨범, 심박 기준을 지우고 지운 건수를 남기며 다른 회원 자료는 남긴다")
     void 탈퇴_30일이_지난_회원의_자료와_앨범을_지운다() {
         // given
         Fixture fixture = fixture(false);
@@ -101,6 +102,9 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(rowsOf("heart_rate_event", "member_id", fixture.due())).isZero();
         assertThat(rowsOf("location_access_log", "senior_member_id", fixture.due())).isZero();
         assertThat(rowsOf("location_access_log", "senior_member_id", fixture.recent())).isEqualTo(1);
+        assertThat(rowsOf("heart_baseline", "member_id", fixture.due())).isZero();
+        assertThat(rowsOf("heart_baseline", "member_id", fixture.recent())).isEqualTo(1);
+        assertThat(rowsOf("heart_baseline", "member_id", fixture.other())).isEqualTo(1);
         assertThat(purgedAt(fixture.due())).isEqualTo(NOW);
         assertThat(purgedAt(fixture.recent())).isNull();
         verify(s3ObjectDeletionTaskService).schedule(fixture.due().getId(), List.of(MEDIA_URL));
@@ -109,6 +113,7 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(logRows("withdrawn.album_comment")).isEqualTo(1L);
         assertThat(logRows("withdrawn.album_comment_mask")).isEqualTo(1L);
         assertThat(logRows("withdrawn.heart_rate_event")).isEqualTo(1L);
+        assertThat(logRows("withdrawn.heart_baseline")).isEqualTo(2L);
         assertThat(dataPurgeLogRepository.findAll()).noneMatch(DataPurgeLog::isDryRun);
     }
 
@@ -137,6 +142,7 @@ class WithdrawnMemberPurgeServiceTest {
 
         // then
         assertThat(rowsOf("heart_rate_event", "member_id", fixture.due())).isZero();
+        assertThat(rowsOf("heart_baseline", "member_id", fixture.due())).isZero();
         assertThat(rowsOf("study_participation", "member_id", fixture.due())).isZero();
         assertThat(rowsOf("collection_run", "member_id", fixture.due())).isZero();
         assertThat(rows("study_participation_history")).isZero();
@@ -348,6 +354,10 @@ class WithdrawnMemberPurgeServiceTest {
         entityManager.persist(AlbumComment.createReply(otherAlbum, other, dueComment, "저도요"));
 
         entityManager.persist(HeartRateEvent.of(due, 72, NOW.minusDays(40), HeartRateStatus.NORMAL, null, null));
+        entityManager.persist(HeartBaseline.of(due.getId(), HeartBaseline.Period.DAY, 68.5, 4.0, null));
+        entityManager.persist(HeartBaseline.of(due.getId(), HeartBaseline.Period.NIGHT, 58.0, 3.5, null));
+        entityManager.persist(HeartBaseline.of(recent.getId(), HeartBaseline.Period.DAY, 70.0, 4.0, null));
+        entityManager.persist(HeartBaseline.of(other.getId(), HeartBaseline.Period.DAY, 66.0, 4.0, null));
         entityManager.persist(LocationAccessLog.of(other.getId(), due.getId(), LocationAccessPath.REST_LAST,
                 NOW.minusDays(40)));
         entityManager.persist(LocationAccessLog.of(other.getId(), recent.getId(), LocationAccessPath.REST_LAST,

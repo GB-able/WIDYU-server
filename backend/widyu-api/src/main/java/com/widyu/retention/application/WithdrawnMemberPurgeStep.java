@@ -80,6 +80,8 @@ public enum WithdrawnMemberPurgeStep {
     DECISION_RECORD("decision_record", "member_id = :memberId"),
     HEART_RATE_EVENT("heart_rate_event", "member_id = :memberId"),
     HEART_RATE_EMERGENCY("heart_rate_emergency", "member_id = :memberId"),
+    // 회원별 낮, 밤 평소 심박 기준(LLD-0208). 가리키는 FK도 가리켜지는 FK도 없다.
+    HEART_BASELINE("heart_baseline", "member_id = :memberId"),
     DEVICE_HEARTBEAT("device_heartbeat", "member_id = :memberId"),
     DEVICE_EVENT("device_event", "member_id = :memberId"),
     ACTIVITY_WINDOW("activity_window", "member_id = :memberId"),
