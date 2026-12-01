@@ -379,17 +379,24 @@ public class GuardianMyPageService {
         SeniorProfile seniorProfile = seniorProfileRepository.findByMemberId(targetMemberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND, "가족 구성원을 찾을 수 없습니다."));
 
-        if (!seniorProfile.getFamily().getId().equals(familyId)) {
+        if (seniorProfile.getFamily() == null || !seniorProfile.getFamily().getId().equals(familyId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "해당 시니어에 접근 권한이 없습니다.");
         }
 
         List<SeniorProfile> familySeniors = seniorProfileRepository.findAllByFamilyIdWithLock(familyId);
+        // 위 확인과 잠금 사이에 어르신 탈퇴가 커밋되면 가족에서 이미 빠져 있다. 잠근 목록으로 다시 확인한다(LLD-0186).
+        if (familySeniors.stream().noneMatch(profile -> profile.getId().equals(seniorProfile.getId()))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "해당 시니어에 접근 권한이 없습니다.");
+        }
         if (familySeniors.size() <= 1) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "가족에 시니어가 최소 1명은 있어야 합니다.");
         }
 
         pointHistoryRepository.deleteBySeniorProfileId(seniorProfile.getId());
         seniorProfileRepository.deleteByIdDirectly(seniorProfile.getId());
+        // 가족에서 빠진 시니어의 긴급 수신자 스냅샷을 커밋 뒤 지운다. 남기면 DB 장애 때 저하 경로가 예전 보호자에게
+        // 긴급 알림을 보낼 수 있고, 이후 탈퇴해도 프로필이 없어 탈퇴 경로가 지우지 못한다(#1201, LLD-0087).
+        emergencyRecipientSnapshots.evictAfterCommit(familyId, List.of(targetMemberId));
     }
 
     private void assertIsLeader(SeniorProfile seniorProfile, Long guardianId) {

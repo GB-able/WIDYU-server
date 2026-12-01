@@ -26,7 +26,8 @@ public interface AdminSensorExportDocs {
 
                     zip 구성:
                     - `location.csv`: 위치 원본(`location_fix`) 한 점마다 한 줄. 정확도·속도·방향·고도 포함
-                    - `hr.csv`: 심박 묶음 S3 원문의 표본마다 한 줄
+                    - `hr.csv`: 심박 묶음 S3 원문의 표본마다 한 줄. 피부에 닿지 않은 표본은 `accuracy`가 `NO_CONTACT`
+                    - `hr_availability.csv`: 심박 묶음 원문에 실린 측정 가능 상태 변화(`AVAILABLE`·`ACQUIRING`·`UNAVAILABLE`·`UNAVAILABLE_DEVICE_OFF_BODY` 등)마다 한 줄. 바뀐 시각 기준
                     - `imu.csv`: 가속도(`mg`)·자이로(`mrad_s`) 표본마다 한 줄. 기기 시계를 epoch ms로 환산
                     - `sensor_batches.csv`: 구간과 겹치는 센서 묶음 목록(착용·배터리·품질). `ingest_channel`은 처음 저장된 경로(`WS`·`REST`)이며 이 칸이 생기기 전 묶음은 빈 칸
                     - `device_heartbeat.csv`: 기기 상태(워치 연결·착용·배터리, 폰 배터리)

@@ -212,8 +212,8 @@ class IncidentServiceTest {
     }
 
     @Test
-    @DisplayName("낙상 판정으로 사건을 열면 기존 일반 본인확인 문구를 유지한다")
-    void 낙상_판정으로_사건을_열면_일반_본인확인_문구를_유지한다() {
+    @DisplayName("낙상 판정으로 사건을 열면 일반 본인확인 문구에 본인확인 타입과 사건 ID를 싣는다")
+    void 낙상_판정으로_사건을_열면_일반_문구에_본인확인_타입과_사건_ID를_싣는다() {
         // given
         given(incidentRepository.findByDecisionId(DECISION_ID)).willReturn(Optional.empty());
         givenRepositoryReturnsSavedIncident();
@@ -228,7 +228,16 @@ class IncidentServiceTest {
         ArgumentCaptor<FcmSendDto> message = ArgumentCaptor.forClass(FcmSendDto.class);
         then(fcmService).should().sendMessageToUser(eq(SENIOR_ID), message.capture());
         assertThat(message.getValue().title()).isEqualTo("괜찮으세요?");
-        assertThat(message.getValue().notificationType()).isNull();
+        assertThat(message.getValue().notificationType()).isEqualTo(NotificationType.SAFETY_SELF_CHECK);
+        assertThat(message.getValue().eventId()).isEqualTo(opened.getIncidentRef());
+        assertThat(message.getValue().emergency()).isTrue();
+        // 위듀 앱은 data의 entityId가 있어야 확인 화면을 연다(#1198). scheme은 기기로 가지 않으므로 싣지 않는다.
+        assertThat(message.getValue().scheme()).isNull();
+        assertThat(message.getValue().dataForEnqueue(opened.getIncidentRef()))
+                .containsEntry("notificationType", "SAFETY_SELF_CHECK")
+                .containsEntry("entityId", opened.getIncidentRef())
+                .containsEntry("eventId", opened.getIncidentRef())
+                .containsEntry("deepLink", "");
     }
 
     @Test

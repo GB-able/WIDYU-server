@@ -40,6 +40,7 @@ erDiagram
         Long medicationAlarmRevision
         Long notificationPolicyRevision "푸시 설정 revision"
         LocalDateTime withdrawn_at "본인 탈퇴 시각, 관리자 정지는 NULL"
+        LocalDateTime personal_data_purged_at "탈퇴 30일 뒤 개인 자료 삭제 시각"
     }
 
     LocalAccount {
@@ -264,6 +265,9 @@ erDiagram
         Integer byteSize
         String payloadSha256 "원문 바이트 해시"
         Boolean configMismatch "앱 적용 설정이 서버 지시값과 다름 (B12)"
+        Integer accDupDropped "앱이 묶음 안 같은 시각 중복으로 버린 수, 없으면 null (LLD-0205)"
+        Integer accReordered "앱이 정렬로 자리를 옮긴 수, 없으면 null"
+        Integer accStaleDropped "앱이 마지막 보낸 시각 이하라 버린 수, 없으면 null"
     }
 
     SensorDroppedRange {
@@ -745,15 +749,6 @@ erDiagram
         String last_error_type
     }
 
-    MemberWithdrawalRequest {
-        Long id PK
-        Long member_id "FK 없음"
-        MemberWithdrawalRequestStatus status
-        LocalDateTime requested_at
-        LocalDateTime processed_at
-        Long processed_by_admin_id
-    }
-
     Member ||--o{ LocalAccount : "1:1"
     Member ||--o{ SocialAccount : "1:N"
     Member ||--o{ FamilyMembership : "보호자"
@@ -799,7 +794,6 @@ erDiagram
     Member ||--o{ StudyParticipation : "실증 참여 (재식별 키)"
     Member ||--o{ S3ObjectDeletionTask : "S3 파일 삭제 작업 (복약 인증·프로필 사진)"
     Member ||..o{ SocialUnlinkTask : "탈퇴 시 소셜 연동 해제 작업 (member_id, FK 없음)"
-    Member ||..o{ MemberWithdrawalRequest : "어르신 탈퇴 요청 (member_id, FK 없음)"
 
     Family ||--o{ FamilyMembership : "보호자 구성"
     Family |o--o{ SeniorProfile : "시니어 구성"
@@ -869,7 +863,6 @@ erDiagram
 | `StudyParticipationHistoryType` | `REGISTERED`, `RETENTION_CHANGED`, `WITHDRAWN`, `DELETION_PROCESSED` |
 | `SensorIngestChannel` | `WS`, `REST` (VARCHAR 매핑, `sensor_batch.ingest_channel`·`sensor_batch_rejection.ingest_channel`) |
 | `AdminAction` | `ADMIN_LOGIN`, `MEMBER_STATUS_CHANGE`, `FCM_TEST_SEND`, `COLLECTION_RUN_OPEN`, `COLLECTION_RUN_CLOSE`, `STUDY_PARTICIPATION_REGISTER`, `STUDY_PARTICIPATION_PERIOD_CHANGE`, `STUDY_PARTICIPATION_WITHDRAW`, `STUDY_PARTICIPATION_DELETION_PROCESSED`, `MEMBER_WITHDRAWAL_REQUEST_PROCESSED`, `MEMBER_WITHDRAWAL_REQUEST_CANCELLED` |
-| `MemberWithdrawalRequestStatus` | `REQUESTED`, `PROCESSED`, `CANCELLED` |
 
 ## 주요 인덱스
 
@@ -982,7 +975,10 @@ erDiagram
 |------|--------|-----------|-----|
 | 2026-11-30 | `heart_baseline` | 신규 테이블 (LLD-0208). 회원별 낮, 밤(`period` VARCHAR) 평소 심박(`usual_bpm`), 변동 폭(`spread_bpm`), 기준이 선 날짜(`established_on`, 서기 전 NULL). AI가 계산해 응답으로 준 값을 저장한다 | `db/migration/V14__heart_baseline.sql` |
 | 2026-11-13 | `senior_stay_state` | 신규 테이블 (LLD-0141). 체류, 안전구역 판정 상태와 30분 알림 묶음. `alert_state` VARCHAR. 배포 때 서버가 예전 Redis 체류 키를 한 번 옮긴다(`location.stay-state.import-legacy-redis`) | `scripts/mysql/create_senior_stay_state.sql` |
+| 2026-11-23 | `member_withdrawal_request` | 표 삭제 (LLD-0186). 어르신 탈퇴가 본인 즉시 탈퇴로 바뀌어 운영자 처리 요청을 기록하지 않는다 | `db/migration/V10__drop_member_withdrawal_request.sql` |
 | 2026-11-14 | 전체 73개 테이블 | Flyway 기준 스키마. 개발 서버 덤프를 V1로 고정하고 이후 변경은 버전 파일로만 한다 (LLD-0154). 개발 서버는 V1을 적용된 것으로 표시하고, 빈 DB는 V1부터 적용한다. `senior_stay_state`도 V1에 들어 있다 | `db/migration/V1__baseline.sql` |
+| 2026-11-30 | `sensor_batch` | `acc_dup_dropped`, `acc_reordered`, `acc_stale_dropped` INT NULL 추가 (LLD-0205). 워치 앱이 가속도 묶음을 만들며 버리거나 바로잡은 표본 수, 기존 행과 싣지 않은 묶음은 NULL | `db/migration/V15__sensor_batch_acc_trim_counts.sql` |
+| 2026-11-23 | `member` | `personal_data_purged_at datetime(6)` 추가 (LLD-0187). 탈퇴 30일 뒤 개인 자료를 지운 시각, 비어 있는 탈퇴 회원만 정리 작업이 고른다 | `db/migration/V11__member_personal_data_purged_at.sql` |
 | 2026-11-28 | `senior_stay_state` | `pending_exit_since DATETIME(6) NULL` 추가 (LLD-0192). 안심구역 안에서 밖으로 처음 찍힌 시각, 기존 행 NULL | `db/migration/V9__senior_stay_state_pending_exit.sql` |
 | 2026-11-28 | `senior_stay_state` | `zone_changed_at DATETIME(6) NOT NULL` 추가 (LLD-0191). 안심구역 상태가 바뀐 시각, 기존 행은 `stay_started_at`으로 채우고 기본값은 지금(이전 버전 롤백 때 INSERT 호환) | `db/migration/V8__senior_stay_state_zone_changed_at.sql` |
 | 2026-11-17 | `sensor_dropped_range` | `dropped_stream VARCHAR(20) NOT NULL` 추가 (LLD-0166). 버린 묶음의 데이터 종류, 기존 행은 `imu_watch`로 채우고 기본값을 지운다 | `db/migration/V3__sensor_dropped_range_stream.sql` |

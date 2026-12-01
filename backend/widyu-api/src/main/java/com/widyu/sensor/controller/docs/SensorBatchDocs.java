@@ -35,6 +35,11 @@ public interface SensorBatchDocs {
                     자이로가 없으면 `gyro: null`로 보냅니다. **0 배열로 채우지 마십시오** — 정지 상태로 읽힙니다.
 
                     **모르는 필드**는 거절하지 않습니다. 원문이 그대로 보관되므로 손실이 없습니다.
+
+                    **버린 표본 수(선택)**: 축 객체에 이 묶음을 만들며 앱이 버리거나 바로잡은 표본 수를 0 이상 정수로
+                    실을 수 있습니다. `dup_dropped`(묶음 안 같은 시각 중복으로 버림), `reordered`(정렬로 자리를 옮김),
+                    `stale_dropped`(마지막 보낸 시각보다 이르거나 같아 버림)입니다. 생략하면 서버는 「세지 않음」(null)으로
+                    저장하고, 음수면 `SENSOR_BATCH_INVALID`로 거절합니다. 가속도 값만 인덱스 행에 따로 남깁니다.
                     """,
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(
                     required = true,

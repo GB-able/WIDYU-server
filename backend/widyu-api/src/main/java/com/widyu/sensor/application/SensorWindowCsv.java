@@ -26,12 +26,14 @@ final class SensorWindowCsv {
             "lat", "lon", "accuracy_m", "speed_mps", "speed_accuracy_mps", "heading_deg", "altitude_m",
             "provider", "is_mock", "reason", "run_id", "server_received_at_ms");
     static final String HR_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "batch_id", "bpm", "accuracy");
+    static final String HR_AVAILABILITY_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "batch_id", "state");
     static final String IMU_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "stream", "batch_id",
             "sensor", "x", "y", "z", "unit");
     static final String BATCH_HEADER = line("phase", "ts_kst", "ts_ms", "stream", "device_id", "batch_id",
             "session_id", "seq", "measured_start_ms", "measured_end_ms", "acc_n", "gyro_n", "sample_count",
             "on_body", "wear_state", "missing_reason", "watch_battery_pct", "quality_status", "collection_mode",
-            "gyro_mode", "trigger_kind", "server_received_at_ms", "ingest_channel");
+            "gyro_mode", "trigger_kind", "server_received_at_ms", "ingest_channel",
+            "acc_dup_dropped", "acc_reordered", "acc_stale_dropped");
     static final String DROPPED_HEADER = line("phase", "ts_kst", "ts_ms", "session_id", "from_seq", "to_seq",
             "reason", "server_received_at_ms", "dropped_stream");
     static final String REJECTION_HEADER = line("phase", "ts_kst", "ts_ms", "stream", "device_id", "batch_id",
@@ -107,7 +109,10 @@ final class SensorWindowCsv {
                 range.getReason(), range.getServerReceivedAtMs(), range.getDroppedStream());
     }
 
-    /** 묶음의 phase·시각은 측정 시작 기준이다. 구간과 겹치는 묶음만 들어오므로 시작이 구간 앞일 수 있다. */
+    /**
+     * 묶음의 phase·시각은 측정 시작 기준이다. 구간과 겹치는 묶음만 들어오므로 시작이 구간 앞일 수 있다.
+     * 앱이 버린 표본 수 세 칸은 기존 열 순서를 지키려고 끝에 붙인다(LLD-0205).
+     */
     static String batch(SensorBatch batch, Window window) {
         long ts = batch.getMeasuredAtStartMs();
         return line(window.phase(ts), kst(ts), ts, batch.getStream(), batch.getDeviceId(), batch.getBatchId(),
@@ -115,7 +120,8 @@ final class SensorWindowCsv {
                 batch.getAccN(), batch.getGyroN(), batch.getSampleCount(), batch.getOnBody(), batch.getWearState(),
                 batch.getMissingReason(), batch.getWatchBatteryPct(), batch.getQualityStatus(),
                 batch.getCollectionMode(), batch.getGyroMode(), batch.getTriggerKind(),
-                batch.getServerReceivedAtMs(), batch.getIngestChannel());
+                batch.getServerReceivedAtMs(), batch.getIngestChannel(),
+                batch.getAccDupDropped(), batch.getAccReordered(), batch.getAccStaleDropped());
     }
 
     /** 서버가 거절한 묶음 한 건. 거절된 본문의 측정 시각은 믿을 수 없어 phase·시각은 서버 수신 시각 기준이다(LLD-0128). */
@@ -141,6 +147,25 @@ final class SensorWindowCsv {
             }
             rows.add(line(window.phase(ts), kst(ts), ts, batch.getDeviceId(), batch.getBatchId(),
                     sample.bpm(), sample.accuracy()));
+        }
+        return rows;
+    }
+
+    /** 심박 원문에 실린 측정 가능 상태 변화. phase·시각은 상태가 바뀐 시각 기준이다(LLD-0200). */
+    static List<String> heartAvailabilityRows(SensorBatch batch, HeartRateBatchRequest request, Window window) {
+        if (request.availability() == null) {
+            return List.of();
+        }
+        List<String> rows = new ArrayList<>();
+        for (HeartRateBatchRequest.Availability change : request.availability()) {
+            if (change == null || change.tsMs() == null || change.state() == null) {
+                throw new IllegalArgumentException("심박 측정 가능 상태 손상");
+            }
+            long ts = change.tsMs();
+            if (!window.contains(ts)) {
+                continue;
+            }
+            rows.add(line(window.phase(ts), kst(ts), ts, batch.getDeviceId(), batch.getBatchId(), change.state()));
         }
         return rows;
     }

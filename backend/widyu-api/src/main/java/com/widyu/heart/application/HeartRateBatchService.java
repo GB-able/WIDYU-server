@@ -61,6 +61,7 @@ public class HeartRateBatchService {
     private static final String NO_ALERT = "NO_ALERT";
     private static final String ABSTAIN = "ABSTAIN_INSUFFICIENT_INPUT";
     private static final String WEAR_UNCERTAIN = "WEAR_UNCERTAIN";
+    private static final String ACCURACY_NO_CONTACT = "NO_CONTACT";
     private static final Set<String> UNCERTAIN_WEAR_STATES =
             Set.of("UNKNOWN", "WORN_INVALID", "PLANNED_NOT_WORN", "ACTUAL_NOT_WORN");
     private static final String DECISION_ID_UK = "uk_decision_record_decision_id";
@@ -97,6 +98,11 @@ public class HeartRateBatchService {
         HeartRateStatus lastStatus = null;
 
         for (HeartRateBatchRequest.Sample sample : sortedByMeasuredTime(samples)) {
+            // 피부에 닿지 않은 표본은 심박이 아니다. 원문(S3)에만 남기고 심박 행, 판정, 최신값에 넣지 않는다(LLD-0200).
+            if (ACCURACY_NO_CONTACT.equals(sample.accuracy())) {
+                aiSkipped++;
+                continue;
+            }
             LocalDateTime measuredAt = toMeasuredAt(sample.tsMs());
             // 재전송이나 단건 경로로 이미 들어온 시각은 건너뛴다. UK (member_id, measured_at)와 같은 판정이다.
             if (heartRateEventRepository.existsByMemberIdAndMeasuredAt(member.getId(), measuredAt)) {
