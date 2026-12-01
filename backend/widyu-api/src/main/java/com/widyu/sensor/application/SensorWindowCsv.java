@@ -26,6 +26,7 @@ final class SensorWindowCsv {
             "lat", "lon", "accuracy_m", "speed_mps", "speed_accuracy_mps", "heading_deg", "altitude_m",
             "provider", "is_mock", "reason", "run_id", "server_received_at_ms");
     static final String HR_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "batch_id", "bpm", "accuracy");
+    static final String HR_AVAILABILITY_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "batch_id", "state");
     static final String IMU_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "stream", "batch_id",
             "sensor", "x", "y", "z", "unit");
     static final String BATCH_HEADER = line("phase", "ts_kst", "ts_ms", "stream", "device_id", "batch_id",
@@ -141,6 +142,25 @@ final class SensorWindowCsv {
             }
             rows.add(line(window.phase(ts), kst(ts), ts, batch.getDeviceId(), batch.getBatchId(),
                     sample.bpm(), sample.accuracy()));
+        }
+        return rows;
+    }
+
+    /** 심박 원문에 실린 측정 가능 상태 변화. phase·시각은 상태가 바뀐 시각 기준이다(LLD-0200). */
+    static List<String> heartAvailabilityRows(SensorBatch batch, HeartRateBatchRequest request, Window window) {
+        if (request.availability() == null) {
+            return List.of();
+        }
+        List<String> rows = new ArrayList<>();
+        for (HeartRateBatchRequest.Availability change : request.availability()) {
+            if (change == null || change.tsMs() == null || change.state() == null) {
+                throw new IllegalArgumentException("심박 측정 가능 상태 손상");
+            }
+            long ts = change.tsMs();
+            if (!window.contains(ts)) {
+                continue;
+            }
+            rows.add(line(window.phase(ts), kst(ts), ts, batch.getDeviceId(), batch.getBatchId(), change.state()));
         }
         return rows;
     }
