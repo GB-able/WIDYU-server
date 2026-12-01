@@ -16,7 +16,8 @@ SUMMARY_KEYS = ("한눈에 보기",)
 # PR 템플릿의 「앱 영향」 절. 예전 PR의 「클라이언트 영향」, 「프론트」 제목도 받는다.
 APP_KEYS = ("앱 영향", "클라이언트 영향", "프론트")
 SUMMARY_LIMIT = 900
-APP_LIMIT = 400
+# 「앱 영향」은 API 비교 코드 블록이라 요약보다 길게 둔다. 슬랙 메시지 한도(4만 자)보다 훨씬 작다.
+APP_LIMIT = 1500
 # 사용자가 겪는 동작이 바뀌는 PR 라벨. 앱 수정이 없어도 팀이 알아야 한다.
 USER_FACING_LABELS = {"Feature", "bug"}
 # 서버 내부 변경 라벨. bug와 함께 붙어도(예: CI 설정 수정) 앱 할 일이 없으면 보내지 않는다.
@@ -121,9 +122,13 @@ def to_slack(text):
 
 
 def truncate(text, limit):
+    """limit에서 자르고 …를 붙인다. 코드 블록 중간에서 잘리면 블록을 닫아 슬랙 서식이 깨지지 않게 한다."""
     if len(text) <= limit:
         return text
-    return text[: limit - 1].rstrip() + "…"
+    cut = text[: limit - 1].rstrip() + "…"
+    if cut.count("```") % 2 == 1:
+        cut += "\n```"
+    return cut
 
 
 def build_payload(env):

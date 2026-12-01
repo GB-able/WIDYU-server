@@ -66,6 +66,18 @@ class NotifySlackMergedPrTest(unittest.TestCase):
         self.assertNotIn("| ---", text)
         self.assertNotIn("필드 / 변경", text)
 
+    def test_api_diff_code_block_passes_through_and_stays_closed_when_cut(self):
+        block = ("```\nGET /api/v1/fcm  알림 목록\n  응답 content[]\n"
+                 "  ~ category  ALBUM_UPLOAD → ALBUM   저장 카테고리 대신 탭 값\n"
+                 "  + icon      string, 항상 있음       ALBUM | LOCATION\n```\n위듀케어: 기본 아이콘을 띄웁니다.")
+        text = json.loads(run(PR_BODY="## 한눈에 보기\n요약\n\n## 앱 영향\n" + block).stdout)["text"]
+        self.assertIn("```\nGET /api/v1/fcm  알림 목록\n  응답 content[]\n  ~ category  ALBUM_UPLOAD → ALBUM", text)
+        self.assertIn("  + icon      string, 항상 있음       ALBUM | LOCATION\n```\n위듀케어:", text)
+        long_block = "```\n" + "  + field     string\n" * 200 + "```"
+        cut = json.loads(run(PR_BODY="## 한눈에 보기\n요약\n\n## 앱 영향\n" + long_block).stdout)["text"]
+        self.assertEqual(cut.count("```") % 2, 0)
+        self.assertIn("…\n```", cut)
+
     def test_body_without_summary_section_falls_back_to_first_paragraph(self):
         text = json.loads(run(PR_BODY="## 배경\n\n첫 문단 설명입니다.\n\n## 검증\n- 통과").stdout)["text"]
         self.assertIn("첫 문단 설명입니다.", text)
