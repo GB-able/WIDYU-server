@@ -93,7 +93,7 @@ class FollowupRewardIntegrationTest {
         Member senior = seniorWithProfile("01098110201", "F15101", "I151001");
         FollowupCard card = card(senior.getId(), "inc-reward-answer");
         FollowupAnswerRequest request = new FollowupAnswerRequest("HR_V1", FollowupQ1.DONT_KNOW,
-                FollowupQ2.REFUSE, null, System.currentTimeMillis());
+                FollowupQ2.REFUSE, null, null, null, System.currentTimeMillis());
         long startingPoints = profiles.findByMemberId(senior.getId()).orElseThrow().getPoints();
 
         // when
@@ -158,7 +158,7 @@ class FollowupRewardIntegrationTest {
         // when / then
         assertThatThrownBy(() -> service.answer(senior.getId(), card.getId(),
                 new FollowupAnswerRequest("HR_V1", FollowupQ1.YES, FollowupQ2.NEEDED,
-                        null, System.currentTimeMillis())))
+                        null, null, null, System.currentTimeMillis())))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.SENIOR_PROFILE_NOT_FOUND);
         assertThat(cards.findById(card.getId()).orElseThrow().getState()).isEqualTo(FollowupCardState.ISSUED);
