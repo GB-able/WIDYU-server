@@ -885,7 +885,7 @@ class IncidentServiceTest {
                 fcmService, familyAccessService,
                 new SensorProperties(32_768, null, null, null, null,
                         new SensorProperties.Incident(60, 5000L, false, 5, 90),
-                        new SensorProperties.Followup(false, false),
+                        new SensorProperties.Followup(false, false, false),
                         null), memberRepository,
                 incidentEscalation, outboxService, null, seniorProfileRepository,
                 familyMembershipRepository, followupCardService, entityManager);

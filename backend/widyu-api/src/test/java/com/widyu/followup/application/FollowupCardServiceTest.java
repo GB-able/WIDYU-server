@@ -16,11 +16,15 @@ import com.widyu.followup.FollowupCard;
 import com.widyu.followup.FollowupCardState;
 import com.widyu.followup.FollowupQ1;
 import com.widyu.followup.FollowupQ2;
+import com.widyu.followup.FollowupQ3;
+import com.widyu.followup.FollowupQ3Activity;
+import com.widyu.followup.FollowupQ4;
 import com.widyu.followup.dto.request.FollowupAnswerRequest;
 import com.widyu.followup.dto.response.CurrentFollowupResponse;
 import com.widyu.followup.repository.FollowupAnswerRepository;
 import com.widyu.followup.repository.FollowupCardRepository;
 import com.widyu.global.error.BusinessException;
+import com.widyu.global.error.ErrorCode;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.incident.Incident;
 import com.widyu.incident.IncidentKind;
@@ -30,6 +34,7 @@ import com.widyu.member.repository.MemberRepository;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -56,7 +61,7 @@ class FollowupCardServiceTest {
         FollowupCard card = FollowupCard.issue("inc-current", 1L, "HR_V1", 1L,
                 System.currentTimeMillis());
         ReflectionTestUtils.setField(card, "id", 10L);
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         given(members.findByIdForUpdate(1L))
                 .willReturn(Optional.of(Member.createMember(MemberType.SENIOR, "시니어", "01098110009")));
         given(cards.findBySeniorIdAndVisitKey(1L, visitKey))
@@ -88,7 +93,7 @@ class FollowupCardServiceTest {
         FollowupCard card = FollowupCard.issue("inc-current-race", 1L, "HR_V1", 1L,
                 System.currentTimeMillis());
         ReflectionTestUtils.setField(card, "id", 11L);
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         given(members.findByIdForUpdate(1L))
                 .willReturn(Optional.of(Member.createMember(MemberType.SENIOR, "시니어", "01098110010")));
         given(cards.findBySeniorIdAndVisitKey(1L, visitKey)).willReturn(Optional.empty());
@@ -109,7 +114,7 @@ class FollowupCardServiceTest {
     @DisplayName("후속 기능을 끄면 발급과 만료가 저장소에 접근하지 않는다")
     void 후속_기능을_끄면_발급과_만료가_저장소에_접근하지_않는다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(false, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(false, false, false));
         FollowupCardService service = new FollowupCardService(cards, answers, members, properties, rewards, fcmService);
         Incident incident = Incident.builder().incidentRef("inc-off").memberId(1L)
                 .kind(IncidentKind.HR_ANOMALY).openedAtMs(1L).respondByMs(60_001L).build();
@@ -126,7 +131,7 @@ class FollowupCardServiceTest {
     @DisplayName("후속 기능을 끄면 시니어 API가 404로 종료한다")
     void 후속_기능을_끄면_시니어_API가_404로_종료한다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(false, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(false, false, false));
         FollowupCardService service = new FollowupCardService(cards, answers, members, properties, rewards, fcmService);
 
         // when / then
@@ -147,8 +152,8 @@ class FollowupCardServiceTest {
         FollowupCard card = FollowupCard.issue("inc-reward-answer", 17L, "HR_V1", 1L, submittedAtMs);
         ReflectionTestUtils.setField(card, "id", 71L);
         FollowupAnswer answer = FollowupAnswer.of(card, FollowupQ1.DONT_KNOW,
-                FollowupQ2.NOT_NEEDED, null, submittedAtMs, submittedAtMs);
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true));
+                FollowupQ2.NOT_NEEDED, null, null, null, submittedAtMs, submittedAtMs);
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true, false));
         given(members.findById(17L)).willReturn(Optional.of(
                 Member.createMember(MemberType.SENIOR, "시니어", "01098110117")));
         given(cards.findById(71L)).willReturn(Optional.of(card));
@@ -162,7 +167,7 @@ class FollowupCardServiceTest {
 
         // when
         service.answer(17L, 71L, new FollowupAnswerRequest("HR_V1", FollowupQ1.DONT_KNOW,
-                FollowupQ2.NOT_NEEDED, null, submittedAtMs));
+                FollowupQ2.NOT_NEEDED, null, null, null, submittedAtMs));
 
         // then
         then(rewards).should().rewardIfEnabled(71L, 17L);
@@ -176,8 +181,8 @@ class FollowupCardServiceTest {
         FollowupCard card = FollowupCard.issue("inc-reward-decline", 17L, "HR_V1", 1L, submittedAtMs);
         ReflectionTestUtils.setField(card, "id", 72L);
         FollowupAnswer answer = FollowupAnswer.of(card, null, null, null,
-                submittedAtMs, submittedAtMs);
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true));
+                null, null, submittedAtMs, submittedAtMs);
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true, false));
         given(members.findById(17L)).willReturn(Optional.of(
                 Member.createMember(MemberType.SENIOR, "시니어", "01098110118")));
         given(cards.findById(72L)).willReturn(Optional.of(card));
@@ -204,7 +209,7 @@ class FollowupCardServiceTest {
                 System.currentTimeMillis());
         ReflectionTestUtils.setField(card, "id", 73L);
         ReflectionTestUtils.setField(card, "state", FollowupCardState.ANSWERED);
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true, false));
         given(members.findById(17L)).willReturn(Optional.of(
                 Member.createMember(MemberType.SENIOR, "시니어", "01098110119")));
         given(cards.findById(73L)).willReturn(Optional.of(card));
@@ -226,7 +231,7 @@ class FollowupCardServiceTest {
         ReflectionTestUtils.setField(issued, "id", 74L);
         ReflectionTestUtils.setField(answered, "id", 74L);
         ReflectionTestUtils.setField(answered, "state", FollowupCardState.ANSWERED);
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true, false));
         given(members.findById(17L)).willReturn(Optional.of(
                 Member.createMember(MemberType.SENIOR, "시니어", "01098110120")));
         given(cards.findById(74L)).willReturn(Optional.of(issued), Optional.of(answered));
@@ -235,7 +240,7 @@ class FollowupCardServiceTest {
         // when / then
         assertThatThrownBy(() -> service.answer(17L, 74L,
                 new FollowupAnswerRequest("HR_V1", FollowupQ1.YES, FollowupQ2.NEEDED,
-                        null, submittedAtMs)))
+                        null, null, null, submittedAtMs)))
                 .isInstanceOf(BusinessException.class);
         verifyNoInteractions(rewards);
     }
@@ -244,7 +249,7 @@ class FollowupCardServiceTest {
     @DisplayName("카드를 발급하면 어르신에게 F01 알림을 보내고 푸시 만료를 카드 기한에 맞춘다")
     void 카드를_발급하면_어르신에게_알리고_푸시_만료를_카드_기한에_맞춘다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, true, false));
         given(cards.save(org.mockito.ArgumentMatchers.any(FollowupCard.class))).willAnswer(invocation -> {
             FollowupCard saved = invocation.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 31L);
@@ -274,7 +279,7 @@ class FollowupCardServiceTest {
     @DisplayName("응답 보상이 꺼져 있으면 알림에 포인트를 약속하지 않는다")
     void 응답_보상이_꺼져_있으면_포인트를_약속하지_않는다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         given(cards.save(org.mockito.ArgumentMatchers.any(FollowupCard.class)))
                 .willAnswer(invocation -> invocation.getArgument(0));
         FollowupCardService service = new FollowupCardService(cards, answers, members, properties, rewards, fcmService);
@@ -292,7 +297,7 @@ class FollowupCardServiceTest {
     @DisplayName("후속 질문 기능이 꺼져 있으면 카드도 알림도 만들지 않는다")
     void 기능이_꺼져_있으면_카드도_알림도_없다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(false, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(false, false, false));
         FollowupCardService service = new FollowupCardService(cards, answers, members, properties, rewards, fcmService);
 
         // when
@@ -300,6 +305,94 @@ class FollowupCardServiceTest {
 
         // then
         verifyNoInteractions(cards, fcmService);
+    }
+
+    @Test
+    @DisplayName("새 심박 판본 4번에 「특별한 일은 없었어요」를 다른 답과 함께 고르면 요청 오류가 발생하고 저장하지 않는다")
+    void 새_판본_4번에_혼자만_고를_답을_다른_답과_고르면_요청_오류가_발생한다() {
+        // given
+        FollowupCardService service = serviceWithCard(81L, "HR_V2");
+
+        // when / then
+        assertThatThrownBy(() -> service.answer(17L, 81L, new FollowupAnswerRequest("HR_V2", FollowupQ1.NO,
+                FollowupQ2.NOT_NEEDED, null, FollowupQ3Activity.RESTING,
+                List.of(FollowupQ4.NOTHING_SPECIAL, FollowupQ4.DIZZINESS), System.currentTimeMillis())))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FOLLOWUP_REQUEST_INVALID);
+        verifyNoInteractions(answers, rewards);
+    }
+
+    @Test
+    @DisplayName("새 심박 판본 4번을 3개 고르면 요청 오류가 발생하고 저장하지 않는다")
+    void 새_판본_4번을_3개_고르면_요청_오류가_발생한다() {
+        // given
+        FollowupCardService service = serviceWithCard(82L, "HR_V2");
+
+        // when / then
+        assertThatThrownBy(() -> service.answer(17L, 82L, new FollowupAnswerRequest("HR_V2", FollowupQ1.NO,
+                FollowupQ2.NOT_NEEDED, null, null,
+                List.of(FollowupQ4.DIZZINESS, FollowupQ4.LOOSE_WATCH, FollowupQ4.OTHER), System.currentTimeMillis())))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FOLLOWUP_REQUEST_INVALID);
+        verifyNoInteractions(answers, rewards);
+    }
+
+    @Test
+    @DisplayName("새 심박 판본 카드에 옛 3번 값을 보내면 요청 오류가 발생하고 저장하지 않는다")
+    void 새_판본_카드에_옛_3번을_보내면_요청_오류가_발생한다() {
+        // given
+        FollowupCardService service = serviceWithCard(83L, "HR_V2");
+
+        // when / then
+        assertThatThrownBy(() -> service.answer(17L, 83L, new FollowupAnswerRequest("HR_V2", FollowupQ1.NO,
+                FollowupQ2.NOT_NEEDED, List.of(FollowupQ3.EXERCISE), null, null, System.currentTimeMillis())))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FOLLOWUP_REQUEST_INVALID);
+        verifyNoInteractions(answers, rewards);
+    }
+
+    @Test
+    @DisplayName("옛 판본 카드에 새 4번 값을 보내면 요청 오류가 발생하고 저장하지 않는다")
+    void 옛_판본_카드에_새_4번을_보내면_요청_오류가_발생한다() {
+        // given
+        FollowupCardService service = serviceWithCard(84L, "HR_V1");
+
+        // when / then
+        assertThatThrownBy(() -> service.answer(17L, 84L, new FollowupAnswerRequest("HR_V1", FollowupQ1.NO,
+                FollowupQ2.NOT_NEEDED, null, null, List.of(FollowupQ4.DIZZINESS), System.currentTimeMillis())))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FOLLOWUP_REQUEST_INVALID);
+        verifyNoInteractions(answers, rewards);
+    }
+
+    @Test
+    @DisplayName("심박 사건 카드를 발급하면 새 심박 판본을 쓴다")
+    void 심박_사건_카드를_발급하면_새_판본을_쓴다() {
+        // given
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
+        given(cards.save(org.mockito.ArgumentMatchers.any(FollowupCard.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
+        FollowupCardService service = new FollowupCardService(cards, answers, members, properties, rewards, fcmService);
+
+        // when
+        service.issueIfEnabled(okClosed("inc-hr-v2", IncidentKind.HR_ANOMALY));
+        service.issueIfEnabled(okClosed("inc-fall-v1", IncidentKind.FALL_SUSPECTED));
+
+        // then
+        ArgumentCaptor<FollowupCard> saved = ArgumentCaptor.forClass(FollowupCard.class);
+        then(cards).should(times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(FollowupCard::getQuestionSetVersion)
+                .containsExactly("HR_V2", "FALL_V1");
+    }
+
+    private FollowupCardService serviceWithCard(Long cardId, String version) {
+        FollowupCard card = FollowupCard.issue("inc-" + cardId, 17L, version, 1L, System.currentTimeMillis());
+        ReflectionTestUtils.setField(card, "id", cardId);
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
+        given(members.findById(17L)).willReturn(Optional.of(
+                Member.createMember(MemberType.SENIOR, "시니어", "010981101" + cardId)));
+        given(cards.findById(cardId)).willReturn(Optional.of(card));
+        return new FollowupCardService(cards, answers, members, properties, rewards, fcmService);
     }
 
     private Incident okClosed(String ref, IncidentKind kind) {

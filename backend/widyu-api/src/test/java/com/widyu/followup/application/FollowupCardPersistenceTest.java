@@ -11,6 +11,8 @@ import com.widyu.followup.FollowupCardState;
 import com.widyu.followup.FollowupQ1;
 import com.widyu.followup.FollowupQ2;
 import com.widyu.followup.FollowupQ3;
+import com.widyu.followup.FollowupQ3Activity;
+import com.widyu.followup.FollowupQ4;
 import com.widyu.followup.dto.request.FollowupAnswerRequest;
 import com.widyu.followup.dto.response.CurrentFollowupResponse;
 import com.widyu.followup.repository.FollowupAnswerRepository;
@@ -93,7 +95,7 @@ class FollowupCardPersistenceTest {
     @DisplayName("OK 종료 사건에 카드를 발급하면 3시간 만료시각과 문항 판본을 저장한다")
     void OK_종료_사건에_카드를_발급하면_만료시각과_판본을_저장한다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         Member senior = senior("01098110001");
         Incident incident = incident(senior.getId(), "inc-followup-1", IncidentKind.HR_ANOMALY);
 
@@ -106,14 +108,14 @@ class FollowupCardPersistenceTest {
         FollowupCard card = cards.findAll().get(0);
         assertThat(card.getExpiresAtMs() - card.getIssuedAtMs()).isEqualTo(10_800_000L);
         assertThat(card.getEventAtMs()).isEqualTo(incident.getOpenedAtMs());
-        assertThat(card.getQuestionSetVersion()).isEqualTo("HR_V1");
+        assertThat(card.getQuestionSetVersion()).isEqualTo("HR_V2");
     }
 
     @Test
     @DisplayName("과거 안심구역 사건에 OK로 답해도 후속 카드를 발급하지 않는다")
     void 과거_안심구역_사건에_OK로_답해도_카드를_발급하지_않는다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         Member senior = senior("01098110012");
         Incident incident = incident(senior.getId(), "inc-followup-zone", IncidentKind.SAFE_ZONE_EXIT);
 
@@ -128,7 +130,7 @@ class FollowupCardPersistenceTest {
     @DisplayName("한 방문에서 카드를 제출하면 같은 방문의 다음 카드를 노출하지 않는다")
     void 한_방문에서_제출하면_다음_카드를_노출하지_않는다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         Member senior = senior("01098110002");
         service.issueIfEnabled(incident(senior.getId(), "inc-followup-2", IncidentKind.HR_ANOMALY));
         service.issueIfEnabled(incident(senior.getId(), "inc-followup-3", IncidentKind.FALL_SUSPECTED));
@@ -138,7 +140,8 @@ class FollowupCardPersistenceTest {
         CurrentFollowupResponse first = service.current(senior.getId(), visit);
         service.answer(senior.getId(), first.card().id(),
                 new FollowupAnswerRequest(first.card().questionSetVersion(), FollowupQ1.DONT_KNOW,
-                        FollowupQ2.NOT_NEEDED, List.of(FollowupQ3.EXERCISE), System.currentTimeMillis()));
+                        FollowupQ2.NOT_NEEDED, null, FollowupQ3Activity.WALKING,
+                        List.of(FollowupQ4.DIZZINESS, FollowupQ4.OTHER), System.currentTimeMillis()));
         CurrentFollowupResponse sameVisit = service.current(senior.getId(), visit.toLowerCase());
         CurrentFollowupResponse nextVisit = service.current(senior.getId(),
                 "00000000-0000-0000-0000-000000000003");
@@ -150,15 +153,40 @@ class FollowupCardPersistenceTest {
         FollowupAnswer saved = answers.findAll().get(0);
         assertThat(saved.getQ1()).isEqualTo(FollowupQ1.DONT_KNOW);
         assertThat(saved.getQ2()).isEqualTo(FollowupQ2.NOT_NEEDED);
-        assertThat(saved.getQ3()).isEqualTo("EXERCISE");
+        assertThat(saved.getQuestionSetVersion()).isEqualTo("HR_V2");
+        assertThat(saved.getQ3()).isNull();
+        assertThat(saved.getQ3Activity()).isEqualTo(FollowupQ3Activity.WALKING);
+        assertThat(saved.getQ4()).isEqualTo("DIZZINESS,OTHER");
         assertThat(saved.getServerReceivedAtMs()).isPositive();
+    }
+
+    @Test
+    @DisplayName("옛 판본 카드에 옛 3번을 답하면 옛 칸에 저장하고 새 3번, 4번 칸은 비운다")
+    void 옛_판본_카드에_옛_3번을_답하면_옛_칸에만_저장한다() {
+        // given
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
+        Member senior = senior("01098110013");
+        FollowupCard card = cards.save(FollowupCard.issue("inc-followup-v1", senior.getId(),
+                "HR_V1", 1L, System.currentTimeMillis()));
+
+        // when
+        service.answer(senior.getId(), card.getId(),
+                new FollowupAnswerRequest("HR_V1", FollowupQ1.YES, FollowupQ2.NOT_NEEDED,
+                        List.of(FollowupQ3.EXERCISE, FollowupQ3.DIZZINESS), null, null, System.currentTimeMillis()));
+
+        // then
+        FollowupAnswer saved = answers.findAll().get(0);
+        assertThat(saved.getQuestionSetVersion()).isEqualTo("HR_V1");
+        assertThat(saved.getQ3()).isEqualTo("EXERCISE,DIZZINESS");
+        assertThat(saved.getQ3Activity()).isNull();
+        assertThat(saved.getQ4()).isNull();
     }
 
     @Test
     @DisplayName("만료 전 단말 제출이 늦게 도착하면 원답을 저장하고 재제출을 막는다")
     void 만료_전_단말_제출이_늦게_도착하면_원답을_저장하고_재제출을_막는다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         Member senior = senior("01098110004");
         FollowupCard card = cards.save(FollowupCard.issue("inc-followup-late", senior.getId(),
                 "HR_V1", 1L, System.currentTimeMillis() - 43_201_000L));
@@ -169,7 +197,7 @@ class FollowupCardPersistenceTest {
         // when
         service.answer(senior.getId(), card.getId(),
                 new FollowupAnswerRequest("HR_V1", FollowupQ1.REFUSE, FollowupQ2.DONT_KNOW,
-                        null, beforeExpiry));
+                        null, null, null, beforeExpiry));
 
         // then
         assertThat(cards.findById(card.getId()).orElseThrow().getState()).isEqualTo(FollowupCardState.ANSWERED);
@@ -184,7 +212,7 @@ class FollowupCardPersistenceTest {
     @DisplayName("명시적으로 건너뛰면 거절 상태와 단말 및 서버 시각을 남긴다")
     void 명시적으로_건너뛰면_거절_상태와_시각을_남긴다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         Member senior = senior("01098110005");
         FollowupCard card = cards.save(FollowupCard.issue("inc-followup-decline", senior.getId(),
                 "HR_V1", 1L, System.currentTimeMillis()));
@@ -207,7 +235,7 @@ class FollowupCardPersistenceTest {
     @DisplayName("만료 시각이 지나면 미제출 카드만 무응답으로 바꾼다")
     void 만료_시각이_지나면_미제출_카드만_무응답으로_바꾼다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         Member senior = senior("01098110006");
         long nowMs = System.currentTimeMillis();
         FollowupCard due = cards.save(FollowupCard.issue("inc-followup-due", senior.getId(),
@@ -237,7 +265,7 @@ class FollowupCardPersistenceTest {
     @DisplayName("만료 뒤 단말 제출은 거절하고 다른 시니어에게 카드를 숨긴다")
     void 만료_뒤_제출은_거절하고_다른_시니어에게_카드를_숨긴다() {
         // given
-        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false));
+        given(properties.followup()).willReturn(new SensorProperties.Followup(true, false, false));
         Member owner = senior("01098110007");
         Member other = senior("01098110008");
         FollowupCard card = cards.save(FollowupCard.issue("inc-followup-expired", owner.getId(),
@@ -247,7 +275,7 @@ class FollowupCardPersistenceTest {
         // when / then
         assertThatThrownBy(() -> service.answer(owner.getId(), card.getId(),
                 new FollowupAnswerRequest("HR_V1", FollowupQ1.NO, FollowupQ2.NOT_NEEDED,
-                        null, lateTime)))
+                        null, null, null, lateTime)))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.FOLLOWUP_EXPIRED);
         assertThatThrownBy(() -> service.decline(other.getId(), card.getId(), lateTime))

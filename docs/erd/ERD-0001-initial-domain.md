@@ -484,7 +484,9 @@ erDiagram
         String questionSetVersion
         String q1 "모름·거절 원값"
         String q2 "모름·거절 원값"
-        String q3 "선택 코드 최대 2개"
+        String q3 "옛 판본 3번, 선택 코드 최대 2개"
+        String q3Activity "HR_V2 3번, 하나"
+        String q4 "HR_V2 4번, 최대 2개"
         Long deviceSubmittedAtMs
         Long serverReceivedAtMs
     }
@@ -975,6 +977,7 @@ erDiagram
 | 2026-11-13 | `senior_stay_state` | 신규 테이블 (LLD-0141). 체류, 안전구역 판정 상태와 30분 알림 묶음. `alert_state` VARCHAR. 배포 때 서버가 예전 Redis 체류 키를 한 번 옮긴다(`location.stay-state.import-legacy-redis`) | `scripts/mysql/create_senior_stay_state.sql` |
 | 2026-11-23 | `member_withdrawal_request` | 표 삭제 (LLD-0186). 어르신 탈퇴가 본인 즉시 탈퇴로 바뀌어 운영자 처리 요청을 기록하지 않는다 | `db/migration/V10__drop_member_withdrawal_request.sql` |
 | 2026-11-14 | 전체 73개 테이블 | Flyway 기준 스키마. 개발 서버 덤프를 V1로 고정하고 이후 변경은 버전 파일로만 한다 (LLD-0154). 개발 서버는 V1을 적용된 것으로 표시하고, 빈 DB는 V1부터 적용한다. `senior_stay_state`도 V1에 들어 있다 | `db/migration/V1__baseline.sql` |
+| 2026-11-30 | `followup_answer` | `q3_activity VARCHAR(32) NULL`, `q4 VARCHAR(128) NULL` 추가 (LLD-0209). 심박 후속 설문 HR_V2의 3번, 4번 답. 옛 판본 답은 `q3`에 두고 기존 행은 NULL | `db/migration/V16__followup_answer_hr_v2.sql` |
 | 2026-11-30 | `sensor_batch` | `acc_dup_dropped`, `acc_reordered`, `acc_stale_dropped` INT NULL 추가 (LLD-0205). 워치 앱이 가속도 묶음을 만들며 버리거나 바로잡은 표본 수, 기존 행과 싣지 않은 묶음은 NULL | `db/migration/V15__sensor_batch_acc_trim_counts.sql` |
 | 2026-11-23 | `member` | `personal_data_purged_at datetime(6)` 추가 (LLD-0187). 탈퇴 30일 뒤 개인 자료를 지운 시각, 비어 있는 탈퇴 회원만 정리 작업이 고른다 | `db/migration/V11__member_personal_data_purged_at.sql` |
 | 2026-11-28 | `senior_stay_state` | `pending_exit_since DATETIME(6) NULL` 추가 (LLD-0192). 안심구역 안에서 밖으로 처음 찍힌 시각, 기존 행 NULL | `db/migration/V9__senior_stay_state_pending_exit.sql` |

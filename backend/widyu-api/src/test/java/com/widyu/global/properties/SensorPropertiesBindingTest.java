@@ -59,6 +59,21 @@ class SensorPropertiesBindingTest {
         // then
         assertThat(properties.followup().enabled()).isFalse();
         assertThat(properties.followup().rewardEnabled()).isFalse();
+        assertThat(properties.followup().closeAllowed()).isFalse();
+    }
+
+    @Test
+    @DisplayName("설문 닫기 허용 환경변수를 켜면 closeAllowed에 참을 바인딩한다")
+    void 설문_닫기_허용_환경변수를_켜면_참을_바인딩한다() throws IOException {
+        // given
+        Binder binder = binderOf("application-sensor.yml",
+                Map.of("SENSOR_FOLLOWUP_CLOSE_ALLOWED", "true"));
+
+        // when
+        SensorProperties properties = binder.bind("sensor", SensorProperties.class).get();
+
+        // then
+        assertThat(properties.followup().closeAllowed()).isTrue();
     }
 
     @Test

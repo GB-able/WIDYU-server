@@ -43,8 +43,18 @@ public class FollowupAnswer extends BaseTimeEntity {
     @Column(name = "q2", length = 32)
     private FollowupQ2 q2;
 
+    /** 옛 판본(HR_V1, FALL_V1)의 3번 「기억나는 상황」. HR_V2 답은 아래 두 칸에만 둔다. */
     @Column(name = "q3", length = 128)
     private String q3;
+
+    /** HR_V2 3번 「그때 무엇을 하고 계셨나요?」 */
+    @Enumerated(EnumType.STRING) @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "q3_activity", length = 32)
+    private FollowupQ3Activity q3Activity;
+
+    /** HR_V2 4번 「기억나는 일이 있나요?」. 고른 순서대로 쉼표로 잇는다 */
+    @Column(name = "q4", length = 128)
+    private String q4;
 
     @Column(name = "device_submitted_at_ms", nullable = false)
     private long deviceSubmittedAtMs;
@@ -53,13 +63,15 @@ public class FollowupAnswer extends BaseTimeEntity {
     private long serverReceivedAtMs;
 
     public static FollowupAnswer of(FollowupCard card, FollowupQ1 q1, FollowupQ2 q2, String q3,
-            long deviceSubmittedAtMs, long serverReceivedAtMs) {
+            FollowupQ3Activity q3Activity, String q4, long deviceSubmittedAtMs, long serverReceivedAtMs) {
         FollowupAnswer answer = new FollowupAnswer();
         answer.card = card;
         answer.questionSetVersion = card.getQuestionSetVersion();
         answer.q1 = q1;
         answer.q2 = q2;
         answer.q3 = q3;
+        answer.q3Activity = q3Activity;
+        answer.q4 = q4;
         answer.deviceSubmittedAtMs = deviceSubmittedAtMs;
         answer.serverReceivedAtMs = serverReceivedAtMs;
         return answer;
