@@ -75,7 +75,7 @@
 | `acc_reordered` | INT NULL | 요청 `acc.reordered`. 없으면 NULL |
 | `acc_stale_dropped` | INT NULL | 요청 `acc.stale_dropped`. 없으면 NULL |
 
-- Flyway: `db/migration/V12__sensor_batch_acc_trim_counts.sql`. 기존 행은 NULL이다.
+- Flyway: `db/migration/V15__sensor_batch_acc_trim_counts.sql`. 기존 행은 NULL이다.
 - 요청 DTO: `SensorBatchRequest.Axis`에 `dupDropped`, `reordered`, `staleDropped`(Integer) 세 성분.
 - 심박 묶음, 자이로 보강 묶음(`acc` 없음)은 세 칸이 NULL이다.
 
@@ -132,11 +132,11 @@
 - [x] 기간 내보내기 `sensor_batches.csv` 머리글 끝에 세 열이 있고 묶음 값이 실린다
 - [x] Swagger 설명에 세 필드가 반영된다
 - [x] 기존 센서 수신, 내보내기 테스트가 통과한다
-- [x] `FlywayMigrationMySqlTest`로 V12가 일회용 MySQL에 적용된다(로컬 Docker)
+- [x] `FlywayMigrationMySqlTest`로 V15가 일회용 MySQL에 적용된다(로컬 Docker)
 
 ## 8. 영향 범위 / 마이그레이션
 
-- DB: `V12__sensor_batch_acc_trim_counts.sql`(NULL 허용 INT 세 칸 추가, 기존 행 영향 없음). 열린 PR의 Flyway 번호(#1162 V6·V7, #1160 V10)와 병렬 작업에 따라 머지 순서대로 번호를 다시 매겨야 할 수 있다. Flyway는 순서 밖 적용을 허용하지 않는다.
+- DB: `V15__sensor_batch_acc_trim_counts.sql`(NULL 허용 INT 세 칸 추가, 기존 행 영향 없음). V11(#1162), V12(#1203), V13(#1206), V14(#1204)가 먼저 예약되어 V15를 쓴다. 앞 번호가 머지되지 않은 채 이 PR이 먼저 머지되면, 늦게 머지되는 쪽은 V15보다 큰 번호로 바꿔야 한다. Flyway는 순서 밖 적용을 허용하지 않는다.
 - 앱: 필드를 보내지 않는 지금 앱은 그대로 동작한다. 앱이 필드를 보내기 시작하면 바로 저장된다.
 - 함께 바뀌는 파일 중 `SensorBatchRequest`, `SensorBatchValidator`, `SensorWindowCsv`, `SensorBatchDocs`는 기압 센서 작업(#1203)도 고친다. 이 변경은 `Axis` 성분, `validateAxis` 끝, `BATCH_HEADER`/`batch()` 끝, 설명 문단 하나로 좁혔다.
 
