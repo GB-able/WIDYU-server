@@ -16,6 +16,7 @@ import com.widyu.member.repository.FamilyMembershipRepository;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.member.repository.SeniorProfileRepository;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
@@ -126,6 +127,20 @@ class FamilyAccessServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BAD_REQUEST)
                 .hasMessageContaining("시니어의 리소스만 접근할 수 있습니다.");
+    }
+
+    @Test
+    @DisplayName("30일 뒤 삭제로 프로필이 지워진 탈퇴 시니어에 접근하면 FORBIDDEN 예외가 발생한다")
+    void 프로필이_지워진_탈퇴_시니어에_접근하면_예외가_발생한다() {
+        // given
+        Member senior = member(2L, MemberType.SENIOR);
+        senior.markWithdrawn(LocalDateTime.now());
+        given(memberRepository.findById(2L)).willReturn(Optional.of(senior));
+
+        // when & then
+        assertThatThrownBy(() -> familyAccessService.verifyFamilyAccess(1L, 2L))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
     }
 
     @Test
