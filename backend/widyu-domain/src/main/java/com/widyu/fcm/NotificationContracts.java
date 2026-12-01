@@ -183,6 +183,8 @@ public final class NotificationContracts {
         put(NotificationType.LOCATION_ACCESS_NOTICE, senior);
         put(NotificationType.LOCATION_ACCESS_DIGEST, senior);
         put(NotificationType.FOLLOWUP_SURVEY_REQUESTED, senior, req("entityId", FOLLOWUP_CARD_ID));
+        // 어르신 탈퇴 알림. 어르신 화면이 없어져 딥링크와 식별 키 없이 가족 보호자에게 보낸다(LLD-0186).
+        put(NotificationType.SENIOR_WITHDRAWN, guardian);
     }
 
     private NotificationContracts() {

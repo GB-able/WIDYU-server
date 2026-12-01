@@ -814,6 +814,18 @@
         }
       }
     },
+    "SENIOR_WITHDRAWN" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "INTERACTION",
+      "presentation" : "BANNER",
+      "channel" : "widyu_default_channel",
+      "appMustHandle" : false,
+      "deepLinks" : {
+        "GUARDIAN" : [ ]
+      },
+      "keys" : { }
+    },
     "WALK_DATA_SYNC" : {
       "recipients" : [ "SENIOR" ],
       "delivery" : "DATA_ONLY",
