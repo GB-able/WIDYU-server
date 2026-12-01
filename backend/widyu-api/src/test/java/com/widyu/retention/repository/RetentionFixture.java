@@ -109,7 +109,7 @@ final class RetentionFixture {
     }
 
     static FollowupAnswer followupAnswer(FollowupCard card) {
-        return FollowupAnswer.of(card, FollowupQ1.YES, FollowupQ2.NOT_NEEDED, null,
+        return FollowupAnswer.of(card, FollowupQ1.YES, FollowupQ2.NOT_NEEDED, null, null, null,
                 1_760_000_002_000L, 1_760_000_003_000L);
     }
 
