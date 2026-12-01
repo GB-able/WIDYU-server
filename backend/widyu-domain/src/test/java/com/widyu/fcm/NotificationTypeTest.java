@@ -16,7 +16,7 @@ class NotificationTypeTest {
         NotificationType[] types = NotificationType.values();
 
         // then
-        assertThat(types).hasSize(39);
+        assertThat(types).hasSize(40);
         assertThat(Arrays.stream(types).map(NotificationType::deliveryMode).distinct())
                 .containsExactlyInAnyOrder(DeliveryMode.values());
         assertThat(Arrays.stream(types).map(NotificationType::name))
@@ -195,7 +195,8 @@ class NotificationTypeTest {
                         NotificationType.ALBUM_OPENED_BY_SENIOR, NotificationType.HEART_MESSAGE_RECEIVED,
                         NotificationType.CHEER_MESSAGE_RECEIVED, NotificationType.FAMILY_LEADER_CHANGED,
                         NotificationType.GOAL_ACHIEVED, NotificationType.GOALS_ACHIEVED_GROUPED,
-                        NotificationType.POINT_EARNED, NotificationType.POINT_USED));
+                        NotificationType.POINT_EARNED, NotificationType.POINT_USED,
+                        NotificationType.SENIOR_WITHDRAWN));
 
         // when
         List<NotificationType> listed = table.values().stream().flatMap(List::stream).toList();

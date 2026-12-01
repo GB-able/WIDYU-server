@@ -21,7 +21,7 @@
 
 ### In scope
 - widyu-domain: `FollowupQ3Activity`, `FollowupQ4` enum, `FollowupAnswer`의 `q3_activity`, `q4` 칸
-- widyu-api: 심박 카드 발급 판본을 `HR_V2`로 바꾸고 판본별 답 검증, 카드 응답의 새 문구, 선택지, `closeAllowed`, `sensor.followup.close-allowed` 설정, Flyway `V13__followup_answer_hr_v2.sql`, Swagger
+- widyu-api: 심박 카드 발급 판본을 `HR_V2`로 바꾸고 판본별 답 검증, 카드 응답의 새 문구, 선택지, `closeAllowed`, `sensor.followup.close-allowed` 설정, Flyway `V16__followup_answer_hr_v2.sql`, Swagger
 
 ### Out of scope
 - 낙상 카드(`FALL_V1`). 이번 문항 변경은 심박 설문만이다.
@@ -80,7 +80,7 @@
 
 ## 4. 데이터 모델
 
-`followup_answer`에 칸 두 개를 더한다(`V13__followup_answer_hr_v2.sql`). 기존 행은 NULL이다.
+`followup_answer`에 칸 두 개를 더한다(`V16__followup_answer_hr_v2.sql`). 기존 행은 NULL이다.
 
 | 칸 | 타입 | 뜻 |
 | --- | --- | --- |
@@ -117,10 +117,10 @@
 
 ## 8. 영향 범위 / 마이그레이션
 
-- 스키마: `V13__followup_answer_hr_v2.sql`이 nullable 칸 두 개를 더한다. 기존 행과 옛 버전 서버의 INSERT에 영향이 없다.
+- 스키마: `V16__followup_answer_hr_v2.sql`이 nullable 칸 두 개를 더한다. 기존 행과 옛 버전 서버의 INSERT에 영향이 없다.
 - 배포 순서: 앱이 HR_V2를 그리기 전에 서버를 먼저 배포해도 된다. 기능이 꺼져 있으면(`SENSOR_FOLLOWUP_ENABLED=false`) 카드가 생기지 않는다. 켜진 환경에서는 배포 뒤 새 심박 카드가 HR_V2이므로 앱이 HR_V2를 그릴 수 있을 때 함께 켠다.
 - 앱 계약: 요청 `q3Activity`, `q4`와 응답 `q4Question`, `q4Options`, `closeAllowed`가 새로 생긴다. 옛 필드 뜻은 그대로다.
-- Flyway 버전: 작성 시점에 V10~V12를 다른 열린 작업이 쓰고 있어 V13을 골랐다. 머지 순서에 따라 번호를 다시 확인한다.
+- Flyway 버전: 처음에는 V13이었으나, V15(#1209)가 먼저 머지되어 V16으로 올렸다(`out-of-order`를 켜지 않았으므로 적용된 번호보다 낮은 파일은 기동 때 거부된다). 머지 순서에 따라 번호를 다시 확인한다.
 
 ## 9. 미결정 사항 (Open Questions)
 

@@ -100,9 +100,14 @@ public class GuardianHomeService {
             if (member.getType() != MemberType.SENIOR) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "시니어 회원만 조회할 수 있습니다.");
             }
+            // 탈퇴한 어르신은 30일 뒤 삭제로 프로필이 없어져도 같은 403이다(LLD-0186, LLD-0187).
+            if (member.getWithdrawnAt() != null) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "해당 시니어에 대한 접근 권한이 없습니다.");
+            }
             SeniorProfile seniorProfile = seniorProfileRepository.findByMemberId(memberId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "시니어 프로필이 없습니다."));
-            if (!familyMembershipRepository.existsByFamilyIdAndGuardianId(
+            // 탈퇴했거나 방장 보호자 탈퇴로 가족이 해체된 어르신은 가족이 없다(LLD-0186).
+            if (seniorProfile.getFamily() == null || !familyMembershipRepository.existsByFamilyIdAndGuardianId(
                     seniorProfile.getFamily().getId(), guardian.getId())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "해당 시니어에 대한 접근 권한이 없습니다.");
             }
