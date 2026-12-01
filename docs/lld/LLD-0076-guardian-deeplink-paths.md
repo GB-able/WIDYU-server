@@ -48,6 +48,7 @@
 | 시니어 목표 여러 개 달성 G02-C | `GOALS_ACHIEVED_GROUPED` | `GoalPointNotificationListener` | `/goal?seniorId={seniorId}` (#1135) |
 | 하트·응원 메시지(보호자 수신) | 비타입(기존 `HeartMessageService`, `/api/v1/fcm/send`) | data에 직접 | `/notification` |
 | 방장 변경 R01 | `FAMILY_LEADER_CHANGED` | `FamilyLeaderChangedNotificationListener`(enum 템플릿) | `/family-manage` |
+| 어르신 건강일정 임박 H01-C-SENIOR | `HEALTH_SCHEDULE_UPCOMING` | `HealthScheduleNotificationListener` | `/goal?seniorId={seniorId}` (#1200, 정책서 착지 화면 목표 탭) |
 | 보호자 본인 건강일정 임박 H01-C-SELF | — | `HealthScheduleNotificationListener` | **분기 제거**(보호자 소유 일정은 알림 없음) |
 | 전원 소진 최종 알림 | — | W12 미구현 | 문서에만 기록 |
 

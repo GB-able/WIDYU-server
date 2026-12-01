@@ -76,7 +76,7 @@ HTTP 경로·요청·응답 래퍼는 바뀌지 않는다. 입력은 앨범 도�
 >
 > - 언제, 누구에게: 어르신 일정 H01과 같은 회차(LLD-0105의 10분 주기, 일정 60~70분 전)에 그 어르신 가족(`SeniorProfile.family`)의 보호자 각각에게 1건. 가족이 없으면 보내지 않는다. 보호자 본인 일정(H01-C-SELF)은 지금처럼 보내지 않는다.
 > - 문구: 잠금화면(`title/content`) H01-C-SENIOR-OS 「{시니어 이름} 님의 건강 일정이 곧 있어요.」 / 「앱에서 일정 시간과 내용을 확인해주세요.」. 센터와 `data.inAppTitle/inAppBody`는 H01-C-SENIOR-INAPP 「{오전/오후 시각}에 {시니어 이름} 님의 일정이 있어요.」 / 「{일정명} 일정을 확인해보세요.」. 시니어 이름이 비면 「가족」.
-> - 전달: 타입은 어르신과 같은 `HEALTH_SCHEDULE_UPCOMING`(목표 칩, `PUSH_AND_CENTER`, INTERACTION, 딥링크 `/goal`). `seniorId`, `entityId=scheduleId`, `relatedMemberId=어르신`을 싣는다. 접수 단계가 같은 가족, 활성 회원인지 다시 확인한다.
+> - 전달: 타입은 어르신과 같은 `HEALTH_SCHEDULE_UPCOMING`(목표 칩, `PUSH_AND_CENTER`, INTERACTION). 딥링크는 처음에 템플릿 `/goal`이었으나, 위듀케어가 목표 탭의 시니어를 URL `seniorId`로 고르므로 여러 어르신을 보는 보호자가 다른 어르신 화면을 보게 되어 `/goal?seniorId={일정 주인}`으로 바꿨다(#1200, `GuardianDeepLinks.goal`). `seniorId`, `entityId=scheduleId`, `relatedMemberId=어르신`을 싣는다. 접수 단계가 같은 가족, 활성 회원인지 다시 확인한다.
 > - 수신 스위치: 정책서의 보호자 「건강일정 임박」 단독 스위치는 아직 없다. 타입의 설정 그룹 `GENERAL`을 따르며, 끄면 푸시만 빠지고 센터 행은 남는다(ADR-0037 결정 5 현행). 단독 스위치와 「끄면 센터에도 안 남김」은 보호자 스위치 재편 결정 뒤에 다룬다.
 > - 중복: eventId는 `H01C:{scheduleId}:{scheduledAt}`의 이름 기반 UUID라 같은 회차를 다시 실행해도 보호자의 센터 행은 1건이다(outbox 푸시는 실행마다 생길 수 있어 어르신 H01과 같은 성질). 일정 시각을 바꿔 다시 창에 들면 새 알림이다.
 > - 실패 격리: 보호자 한 명의 접수가 실패하면 로그를 남기고 다음 보호자로 간다.
