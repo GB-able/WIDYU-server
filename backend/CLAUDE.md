@@ -73,6 +73,7 @@
 - **보호자의 `/heart-rate/status`는 지연 재생이다**: 조회자가 `GUARDIAN`이면 지금 − `heart.status.live-delay`(기본 10초) 이전에 잰 가장 늦은 `heart_rate_event`를 그 샘플의 저장 판정으로 준다. 워치가 5초 묶음으로 보내도 1초 조회마다 측정 시각이 1초씩 나아간다. 그런 샘플이 없거나 30초보다 오래됐으면 최신값으로 돌아간다. 어르신 본인 조회는 워치에 판정을 띄우므로 지연하지 않는다. 홈 카드, 그래프는 그대로다 → LLD-0198
 - `heart_rate_event`는 자동 삭제하지 않는다(#650). 보존 기간은 법률 검토 뒤 ADR로 정한다.
 - AI: Docker `ryuchanghoon/widyu-ai-ver7:latest` port 5000, multi-arch. → LLD-0010·0019·0020, ADR-0008·0013·0014
+- **본인 기준(낮, 밤 평소 값, 변동 폭, 기준이 선 날짜)은 `heart_baseline`에 둔다**. `ai.baseline-sync-enabled`(기본 false)를 켜면 `HeartRateAnomalyDetector`가 AI 요청마다 그 회원의 기준을 `baselines`로 싣고 응답의 `baselines` 중 바뀐 구간만 저장한다. 계산은 AI가 하고 서버는 저장만 한다(계산 주체는 미결정). 형식 오류, DB 실패가 판정을 막지 않고 기준 값은 로그에 남기지 않는다 → LLD-0208
 - **배치 위급 판정은 `decision_record`에 한 줄 남고 그 `decision_id`가 FCM outbox 행을 타고 흘러간다**. 전송이 성공하면 그 판정의 `alert_delivered`·`alert_at_ms`가 채워진다. 단건 경로는 판정 기록을 남기지 않아 `decision_id`가 null이다 → LLD-0053
 - **로그에 bpm 값·AI 응답 본문·판정 사유를 남기지 않는다** (#639, 정책 1.6.7·완료기준 C9-6). 사유와 심박 값이 사는 곳은 판정 기록 행뿐이다
 - **착용 게이트**(`sensor.heart-ai.wear-gate-enabled`, 기본 false): 켜면 `on_body=false`이거나 `wear_state`가 `UNKNOWN`·`WORN_INVALID`·`PLANNED_NOT_WORN`·`ACTUAL_NOT_WORN`인 배치는 저장만 하고 AI를 부르지 않는다. 회차 배치는 `ABSTAIN`(`reason=WEAR_UNCERTAIN`, `decision_id=dec-ab-<batch_id>`), 단건은 착용 정보가 없어 판정하지 않고 DB 장애 때도 저하 알림 없이 예외를 낸다. 앱 #109 실기기 확인과 단건 트래픽 0(`heart.websocket.processing{path=single}`) 확인 뒤 켠다 → LLD-0126

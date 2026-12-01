@@ -891,6 +891,7 @@ erDiagram
 | `sensor_dropped_range` | UK `uk_sensor_dropped_range` | `(member_id, session_id, from_seq)` | 워치가 같은 구간을 다시 보내도 한 행 (LLD-0124) |
 | `sensor_dropped_range` | `idx_sensor_dropped_range_member_time` | `(member_id, ts_ms)` | 참가자별 시각순 조회 |
 | `activity_window` | UK `uk_activity_window_member_start` | `(member_id, window_start_ms)` | 5초 구간 멱등 키이자 심박 시각 범위 조회 (LLD-0138) |
+| `heart_baseline` | UK `uk_heart_baseline_member_period` | `(member_id, period)` | 회원별 낮, 밤 본인 기준 한 행씩. AI 요청마다 회원 기준 조회 (LLD-0208) |
 | `sensor_batch_rejection` | `idx_sensor_batch_rejection_member_time` | `(member_id, received_at_ms)` | 회원별 거절 기록 수신 시각순 조회 (LLD-0128) |
 | `clock_mapping` | UK `uk_clock_mapping_id` | `(clock_mapping_id)` | 한 식별자의 다섯 값은 불변. 다르면 409 (LLD-0044) |
 | `clock_mapping` | `idx_clock_mapping_device` | `(device_id)` | 기기별 매핑 조회 |
@@ -974,6 +975,7 @@ erDiagram
 
 | 날짜 | 테이블 | 변경 내용 | DDL |
 |------|--------|-----------|-----|
+| 2026-11-30 | `heart_baseline` | 신규 테이블 (LLD-0208). 회원별 낮, 밤(`period` VARCHAR) 평소 심박(`usual_bpm`), 변동 폭(`spread_bpm`), 기준이 선 날짜(`established_on`, 서기 전 NULL). AI가 계산해 응답으로 준 값을 저장한다 | `db/migration/V17__heart_baseline.sql` |
 | 2026-11-13 | `senior_stay_state` | 신규 테이블 (LLD-0141). 체류, 안전구역 판정 상태와 30분 알림 묶음. `alert_state` VARCHAR. 배포 때 서버가 예전 Redis 체류 키를 한 번 옮긴다(`location.stay-state.import-legacy-redis`) | `scripts/mysql/create_senior_stay_state.sql` |
 | 2026-11-23 | `member_withdrawal_request` | 표 삭제 (LLD-0186). 어르신 탈퇴가 본인 즉시 탈퇴로 바뀌어 운영자 처리 요청을 기록하지 않는다 | `db/migration/V10__drop_member_withdrawal_request.sql` |
 | 2026-11-14 | 전체 73개 테이블 | Flyway 기준 스키마. 개발 서버 덤프를 V1로 고정하고 이후 변경은 버전 파일로만 한다 (LLD-0154). 개발 서버는 V1을 적용된 것으로 표시하고, 빈 DB는 V1부터 적용한다. `senior_stay_state`도 V1에 들어 있다 | `db/migration/V1__baseline.sql` |

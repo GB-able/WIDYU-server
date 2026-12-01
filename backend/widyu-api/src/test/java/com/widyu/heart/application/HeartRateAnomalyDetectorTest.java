@@ -19,11 +19,13 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.global.properties.AiProperties;
 import com.widyu.heart.HeartRateStatus;
 import com.widyu.heart.application.HeartRateAnomalyDetector.DetectionResult;
+import com.widyu.heart.dto.request.AiHeartBaseline;
 import com.widyu.heart.dto.request.HeartRateMeasurement;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.SocketTimeoutException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +43,7 @@ import org.springframework.web.client.RestTemplate;
 class HeartRateAnomalyDetectorTest {
 
     @Mock private RestTemplate aiRestTemplate;
+    @Mock private HeartBaselineService heartBaselineService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
@@ -129,6 +132,172 @@ class HeartRateAnomalyDetectorTest {
                         .atZone(ZoneId.of("Asia/Seoul"))
                         .toEpochSecond()
         );
+        // 기준 스위치가 꺼져 있으면 LLD-0019 계약 그대로다(LLD-0208).
+        assertThat(request.has("baselines")).isFalse();
+        then(heartBaselineService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("기준 스위치를 켜면 저장된 낮과 밤 기준을 요청에 싣고 응답의 기준을 저장에 넘긴다")
+    void 기준_스위치를_켜면_저장된_기준을_요청에_싣고_응답의_기준을_저장에_넘긴다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        Map<String, AiHeartBaseline> stored = Map.of(
+                "DAY", new AiHeartBaseline(68.5, 4.0, "2026-11-20"),
+                "NIGHT", new AiHeartBaseline(58.0, 3.5, null));
+        given(heartBaselineService.find(1023L)).willReturn(stored);
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\","
+                        + "\"baselines\":{\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,"
+                        + "\"established_on\":\"2026-11-20\"}}}");
+
+        // when
+        DetectionResult result = detector.detect(1023L, measurement(), "UNKNOWN");
+
+        // then
+        assertThat(result.status()).isEqualTo(HeartRateStatus.NORMAL);
+        @SuppressWarnings("rawtypes")
+        ArgumentCaptor<HttpEntity> requestCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        then(aiRestTemplate).should().postForObject(eq("http://ai-server/api/hr"), requestCaptor.capture(),
+                eq(String.class));
+        JsonNode baselines = objectMapper.valueToTree(requestCaptor.getValue().getBody()).get("baselines");
+        assertThat(baselines.get("DAY").get("usual_bpm").asDouble()).isEqualTo(68.5);
+        assertThat(baselines.get("DAY").get("spread_bpm").asDouble()).isEqualTo(4.0);
+        assertThat(baselines.get("DAY").get("established_on").asText()).isEqualTo("2026-11-20");
+        assertThat(baselines.get("NIGHT").get("established_on").isNull()).isTrue();
+        then(heartBaselineService).should().save(1023L, stored,
+                Map.of("DAY", new AiHeartBaseline(69.0, 4.2, "2026-11-20")));
+    }
+
+    @Test
+    @DisplayName("응답의 한 구간 형식이 틀리면 그 구간만 버리고 나머지 구간은 저장에 넘긴다")
+    void 응답의_한_구간_형식이_틀리면_그_구간만_버린다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,\"established_on\":null},"
+                        + "\"NIGHT\":{\"usual_bpm\":\"invalid\",\"spread_bpm\":3.0,\"established_on\":null}}}");
+
+        // when
+        detector.detect(1L, measurement(), "UNKNOWN");
+
+        // then
+        then(heartBaselineService).should().save(1L, Map.of(),
+                Map.of("DAY", new AiHeartBaseline(69.0, 4.2, null)));
+    }
+
+    @Test
+    @DisplayName("따옴표로 감싼 숫자나 날짜 키가 빠진 구간은 버린다")
+    void 따옴표로_감싼_숫자나_날짜_키가_빠진_구간은_버린다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":\"69.0\",\"spread_bpm\":4.2,\"established_on\":null},"
+                        + "\"NIGHT\":{\"usual_bpm\":58.0,\"spread_bpm\":3.5}}}");
+
+        // when
+        detector.detect(1L, measurement(), "UNKNOWN");
+
+        // then: 날짜 키가 빠진 응답이 저장된 기준이 선 날짜를 지우지 않는다
+        then(heartBaselineService).should().save(1L, Map.of(), Map.of());
+    }
+
+    @Test
+    @DisplayName("확장 연도 날짜는 계약 형식이 아니라서 그 구간을 버린다")
+    void 확장_연도_날짜는_그_구간을_버린다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,\"established_on\":\"+02026-11-20\"}}}");
+
+        // when
+        detector.detect(1L, measurement(), "UNKNOWN");
+
+        // then
+        then(heartBaselineService).should().save(1L, Map.of(), Map.of());
+    }
+
+    @Test
+    @DisplayName("기준 동기화를 끄고 부르면 스위치가 켜져 있어도 기준을 읽거나 쓰지 않는다")
+    void 기준_동기화를_끄고_부르면_기준을_읽거나_쓰지_않는다() {
+        // given: DB 장애 중 단건 저하 경로가 이렇게 부른다
+        HeartRateAnomalyDetector detector = detector(true);
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":true,\"level\":\"EMERGENCY\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,\"established_on\":null}}}");
+
+        // when
+        DetectionResult result = detector.detect(1L, measurement(), "UNKNOWN", false);
+
+        // then
+        assertThat(result.emergency()).isTrue();
+        then(heartBaselineService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("AI 요청의 문자열 표현에는 심박 값과 본인 기준이 없다")
+    void AI_요청의_문자열_표현에는_심박_값과_본인_기준이_없다() {
+        // given: RestTemplate은 DEBUG에서 요청 본문을 toString()으로 남긴다
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(
+                Map.of("DAY", new AiHeartBaseline(68.5, 4.25, "2026-11-20")));
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\"}");
+
+        // when
+        detector.detect(1L, new HeartRateMeasurement(173, LocalDateTime.of(2026, 7, 26, 12, 0)), "UNKNOWN");
+
+        // then
+        @SuppressWarnings("rawtypes")
+        ArgumentCaptor<HttpEntity> requestCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        then(aiRestTemplate).should().postForObject(eq("http://ai-server/api/hr"), requestCaptor.capture(),
+                eq(String.class));
+        assertThat(requestCaptor.getValue().getBody().toString())
+                .doesNotContain("173", "68.5", "4.25", "2026-11-20");
+    }
+
+    @Test
+    @DisplayName("저장된 기준이 없으면 요청에 baselines 키를 넣지 않는다")
+    void 저장된_기준이_없으면_요청에_baselines_키를_넣지_않는다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1023L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\"}");
+
+        // when
+        detector.detect(1023L, measurement(), "UNKNOWN");
+
+        // then
+        @SuppressWarnings("rawtypes")
+        ArgumentCaptor<HttpEntity> requestCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        then(aiRestTemplate).should().postForObject(eq("http://ai-server/api/hr"), requestCaptor.capture(),
+                eq(String.class));
+        assertThat(objectMapper.valueToTree(requestCaptor.getValue().getBody()).has("baselines")).isFalse();
+        then(heartBaselineService).should(times(0)).save(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("응답의 기준 형식이 틀려도 판정 결과는 그대로 돌려주고 기준은 저장하지 않는다")
+    void 응답의_기준_형식이_틀려도_판정_결과는_그대로_돌려준다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":true,\"level\":\"EMERGENCY\",\"baselines\":\"broken\"}");
+
+        // when
+        DetectionResult result = detector.detect(1L, measurement(), "UNKNOWN");
+
+        // then
+        assertThat(result.emergency()).isTrue();
+        then(heartBaselineService).should(times(0)).save(any(), any(), any());
     }
 
     @Test
@@ -202,8 +371,13 @@ class HeartRateAnomalyDetectorTest {
     }
 
     private HeartRateAnomalyDetector detector() {
-        AiProperties properties = new AiProperties(new AiProperties.Server("http://ai-server"));
-        return new HeartRateAnomalyDetector(aiRestTemplate, properties, objectMapper, meterRegistry);
+        return detector(false);
+    }
+
+    private HeartRateAnomalyDetector detector(boolean baselineSyncEnabled) {
+        AiProperties properties = new AiProperties(new AiProperties.Server("http://ai-server"), baselineSyncEnabled);
+        return new HeartRateAnomalyDetector(
+                aiRestTemplate, properties, objectMapper, meterRegistry, heartBaselineService);
     }
 
     private HeartRateMeasurement measurement() {
