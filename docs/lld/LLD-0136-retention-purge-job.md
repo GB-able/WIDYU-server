@@ -95,6 +95,7 @@
 - `fcm_notification`의 `expires_at`은 생성 때 `FcmOutboxService.centerExpiresAt`이 `NotificationType.retentionClass()`(일반 90일, 건강 변화 180일, 안심구역 90일)로 채운다. 그래서 종류별 기간을 다시 계산하지 않고 이 칸을 읽는다. `created_at < 실행 시각 - 90일`은 가장 짧은 기간으로 훑을 PK 범위만 좁힌다.
 - `fcm_notification`의 `expires_at`이 비어 있는 옛 행(종류가 없던 시절)은 **세지 않는다**(9절 3번).
 - 2단계부터 `fcm_outbox.notification_id`가 가리키는 `fcm_notification`은 세지도 지우지도 않는다(`id NOT IN (SELECT notification_id FROM fcm_outbox WHERE notification_id IS NOT NULL)`). 같은 `eventId`로 다시 접수하면 옛 항목에 새 발송 행이 붙는다(`FcmOutboxService`의 `findByRecipientMemberIdAndEventId`). 그 발송이 끝나 30일이 지나면 같은 실행에서 `fcm_outbox`(1번)가 먼저 지우고, 그다음 실행부터 항목이 대상이 된다. `notification_id`에 인덱스가 없지만 하위 질의는 한 번 구체화되고 `fcm_outbox`는 30일치만 남는다.
+  - 알려진 한계(#1222 Codex 검수): 같은 `eventId` 재접수가 옛 항목을 잠금 없이 읽은 뒤 발송 행을 저장하기 전에 이 작업이 그 항목을 지우면, 지워진 항목 ID를 가진 발송 행이 커밋된다(기준 스키마에 FK가 없다). 만료(90일 이상)된 항목에 같은 `eventId`가 다시 오고 그것이 03:30 묶음 삭제와 밀리초 단위로 겹쳐야 생긴다. 결과는 푸시가 없는 알림센터 항목을 가리키는 것이고 자료가 새거나 남지 않는다. 막으려면 `FcmOutboxService`가 재사용할 항목을 공유 잠금으로 읽어야 해서 알림 접수 경로를 바꾸므로 이 PR에서 하지 않고 후속으로 둔다.
 - `fcm_outbox`의 끝나지 않은 상태(`PENDING`, `CLAIMED`)는 30일이 지나도 세지 않는다. 발송 중인 행을 지우면 발송기가 사라진 행을 처리하게 된다.
 - `consent_record`는 **세지 않는다**. 「탈퇴 뒤 1년」의 기준인 탈퇴 시각 칸이 아직 없다(LLD-0137이 만든다, 9절 4번).
 
