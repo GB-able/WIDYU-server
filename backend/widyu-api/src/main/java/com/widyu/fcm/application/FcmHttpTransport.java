@@ -240,6 +240,8 @@ public class FcmHttpTransport implements FcmTransport {
         }
         addTypeData(data, type);
         // 긴급 알림만 이 전송 건 ID를 실어 앱이 폰 도착을 알려 올 수 있게 한다(LLD-0181).
+        // 저장된 data에 남은 옛 값은 지우고, 도착을 추적하는 발송일 때만 현재 행의 ID를 싣는다.
+        data.remove("deliveryId");
         if (deliveryId != null && FcmDeliveryReceiptService.tracksDeviceReceipt(type)) {
             data.put("deliveryId", deliveryId.toString());
         }

@@ -191,7 +191,7 @@ class FcmHttpTransportTest {
         FcmSendDto message = FcmSendDto.builder().title("복약 일정 등록").content("내일부터 적용돼요.")
                 .notificationType(NotificationType.MEDICATION_SCHEDULE_CREATED)
                 .data(Map.of("eventId", "event-2", "type", "stale-type",
-                        "revision", "42",
+                        "revision", "42", "deliveryId", "stale-delivery",
                         "effectiveFromDate", "2026-10-02", "actorDisplayName", "보호자",
                         "deepLink", "/goal"))
                 .build();
