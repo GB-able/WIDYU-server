@@ -1,14 +1,14 @@
 """개발 서버 배포가 끝나면, 그 배포에 반영된 서버 PR을 앱 개발자가 읽기 쉬운 슬랙 메시지로 팀 채널에 보낸다(#1220, #1224).
 
-메시지 순서: 변경 요약(「한눈에 보기」) → 앱 대응 사항(「앱 대응」) → API 변경 상세(「API 변경 상세」) → 노션 요청.
+메시지 순서: 변경 요약(「한눈에 보기」) → 앱 대응 사항(「앱 대응」) → API 변경 상세(「API 변경 상세」).
+저장소가 공개라 노션 주소는 PR, 이슈에 쓰지 않으며 이 알림도 노션 링크를 붙이지 않는다(#1226).
 앱 개발자가 5초 안에 자기 할 일이 있는지, 30초 안에 무엇이 바뀌었는지 알게 하는 것이 목적이다.
 서버 내부 변경은 보내지 않는다. 앱 대응이 있거나, 내부 라벨 없이 Feature, bug 라벨일 때만 보낸다.
 
 배포 모드(DEPLOY_HEAD_SHA가 있을 때): 직전 성공 배포 커밋부터 이번 배포 커밋까지 머지된 PR을 GitHub API로 찾아 PR마다 보낸다.
 새 push가 이전 배포를 취소하면 한 번의 배포에 여러 PR이 들어가기 때문이다.
   입력: DEPLOY_HEAD_SHA, GITHUB_REPOSITORY, GITHUB_TOKEN, DEPLOY_WORKFLOW(기본 deploy-dev.yml), SLACK_SERVER_CHANGES_WEBHOOK_URL
-단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분),
-  LINKED_ISSUE_BODIES(선택, PR이 닫는 이슈 본문. 배포 모드에서는 API로 채운다).
+단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분).
 DRY_RUN=1이면 보내지 않고 슬랙 JSON만 출력한다. 알림 실패가 워크플로를 실패시키지 않도록 항상 0으로 끝낸다.
 PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않는다.
 """
@@ -37,7 +37,6 @@ COMMENT = re.compile(r"<!--.*?-->", re.S)
 DETAILS = re.compile(r"<details>.*?</details>", re.S | re.I)
 LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 BOLD = re.compile(r"\*\*(.+?)\*\*")
-NOTION_URL = re.compile(r"https://(?:www\.)?(?:[\w-]+\.)?notion\.(?:so|site)/[^\s)\]>\"']+")
 SIGNATURE = re.compile(r"^🤖 Generated with .*$", re.M)
 TABLE_SEPARATOR = re.compile(r"^\|[\s:|-]+\|$")
 BULLET = re.compile(r"^(\s*)[-*]\s+")
@@ -74,11 +73,6 @@ def first_paragraph(body):
         if text and not HEADING.match(text.split("\n")[0]):
             return text
     return ""
-
-
-def notion_links(body):
-    """PR 본문 어디에 있든 노션 주소를 순서대로 중복 없이 모은다."""
-    return list(dict.fromkeys(NOTION_URL.findall(body or "")))
 
 
 def has_app_work(app):
@@ -204,11 +198,6 @@ def build_payload(env):
     api = section(body, API_KEYS)
     if api:
         lines.append(f"🔧 *API 변경 상세*\n{by_items(to_slack(api), API_LIMIT, url)}")
-    # 노션 요청은 PR보다 PR이 닫는 이슈에 붙어 있는 경우가 많아 연결 이슈 본문도 본다.
-    links = notion_links(body + "\n" + env.get("LINKED_ISSUE_BODIES", ""))
-    if links:
-        refs = ", ".join(f"<{link}|노션 {index}>" for index, link in enumerate(links, 1))
-        lines.append(f"📝 *노션 요청* {refs}")
     lines.append(f"_작성: {env.get('PR_AUTHOR', '')} · 개발 서버 배포 완료_")
     return {"text": "\n\n".join(lines), "unfurl_links": False, "unfurl_media": False}
 
@@ -237,25 +226,6 @@ def github(path, token):
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, timeout=15) as response:
         return json.loads(response.read())
-
-
-CLOSING_ISSUE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
-
-
-def closing_issues(body):
-    """PR 본문의 Closes #N, Fixes #N, Resolves #N 번호를 순서대로 중복 없이 모은다."""
-    return list(dict.fromkeys(int(number) for number in CLOSING_ISSUE.findall(body or "")))
-
-
-def linked_issue_bodies(pr_values, env):
-    """PR이 닫는 이슈의 본문을 이어 붙인다. 이슈를 못 읽어도 알림은 보낸다."""
-    bodies = []
-    for number in closing_issues(pr_values.get("PR_BODY", "")):
-        try:
-            bodies.append(github(f"/repos/{env['GITHUB_REPOSITORY']}/issues/{number}", env["GITHUB_TOKEN"]).get("body") or "")
-        except Exception as error:
-            print(f"Could not read linked issue #{number} ({type(error).__name__})", file=sys.stderr)
-    return "\n".join(bodies)
 
 
 def deployed_prs(env):
@@ -310,9 +280,7 @@ def main():
         return
     print(f"Deployed PRs: {[pr['number'] for pr in prs]}")
     for pr in prs:
-        values = pr_env(pr)
-        values["LINKED_ISSUE_BODIES"] = linked_issue_bodies(values, env)
-        notify(values, env)
+        notify(pr_env(pr), env)
 
 
 if __name__ == "__main__":

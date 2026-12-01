@@ -40,8 +40,7 @@ BODY = """## 한눈에 보기
 **`icon`** · 신규 필드
 
 ## 관련 문서와 이슈
-- 노션 요청: https://www.notion.so/widyu/abc123def456 , [회의록](https://widyu.notion.site/meeting-789)
-- 같은 링크 다시: https://www.notion.so/widyu/abc123def456
+- Closes #1158
 
 <details><summary>상세</summary>숨김</details>
 
@@ -64,8 +63,9 @@ class MessageTest(unittest.TestCase):
     def test_order_is_summary_then_app_work_then_api_detail(self):
         text = text_of()
         order = [text.index(part) for part in
-                 ("*서버 변경 알림*", "🛠️", "📱 *앱 대응 사항*", "🔧 *API 변경 상세*", "📝 *노션 요청*", "_작성: dongkyun0713")]
+                 ("*서버 변경 알림*", "🛠️", "📱 *앱 대응 사항*", "🔧 *API 변경 상세*", "_작성: dongkyun0713")]
         self.assertEqual(order, sorted(order))
+        self.assertNotIn("Closes #1158", text)  # 「관련 문서와 이슈」 절은 보내지 않는다
 
     def test_title_summary_and_app_work_are_slack_formatted(self):
         text = text_of()
@@ -81,12 +81,6 @@ class MessageTest(unittest.TestCase):
         self.assertIn("*① 알림 목록 조회*\n`GET /api/v1/fcm` · 응답 `content[]`", text)
         self.assertIn("*`category`* · 값 변경\n변경 전: `ALBUM_UPLOAD`\n변경 후: `ALBUM`", text)
         self.assertNotIn("```", text)
-
-    def test_notion_links_are_deduplicated(self):
-        text = text_of()
-        self.assertIn("📝 *노션 요청* <https://www.notion.so/widyu/abc123def456|노션 1>, "
-                      "<https://widyu.notion.site/meeting-789|노션 2>", text)
-        self.assertEqual(text.count("abc123def456"), 1)
 
     def test_long_api_detail_is_cut_between_apis_with_pr_link(self):
         items = "\n\n".join(f"**{chr(0x2460 + i)} API {i}**\n`GET /api/v1/x{i}`\n\n**`f{i}`** · 신규 필드\n" + "설명 " * 60
@@ -150,17 +144,6 @@ class DeployScopeTest(unittest.TestCase):
                self.pr(1, "old", "2026-11-30T00:00:00Z"), {**self.pr(4, "c4"), "merged_at": None}]
         picked = notify_slack.prs_in_deploy(["c2", "x", "c3", "c4"], prs)
         self.assertEqual([pr["number"] for pr in picked], [2, 3])  # 이전 배포분(1), 머지 안 한 PR(4)은 빠진다
-
-    def test_closing_issue_numbers_are_found_once_in_order(self):
-        body = "- Closes #1158\n- fixes #12, Resolved #1158\n- 관련 #99"
-        self.assertEqual(notify_slack.closing_issues(body), [1158, 12])
-
-    def test_notion_link_in_linked_issue_is_attached_and_deduplicated(self):
-        issue = "기획 요청: https://www.notion.so/widyu/req-1 와 https://www.notion.so/widyu/abc123def456"
-        text = text_of(LINKED_ISSUE_BODIES=issue)
-        self.assertIn("<https://www.notion.so/widyu/abc123def456|노션 1>", text)
-        self.assertIn("<https://www.notion.so/widyu/req-1|노션 3>", text)
-        self.assertEqual(text.count("abc123def456"), 1)
 
     def test_rest_pr_maps_to_single_pr_fields(self):
         values = notify_slack.pr_env(self.pr(7, "c7"))
