@@ -293,8 +293,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/notify-discord-deploy.sh
 
-  # 새 버전이 HTTPS 헬스체크까지 통과한 뒤에만, 이번 배포에 반영된 서버 PR을 팀 슬랙에 알린다(#1224).
-  # 앱 개발자가 알림을 받은 즉시 새 서버로 시험할 수 있게 하려는 것이다. 이전 버전으로 복구된 배포는 실패라 보내지 않는다.
+  # 새 버전이 HTTPS 헬스체크까지 통과한 뒤에만, 이번 배포에 반영된 서버 PR 중 앱 대응이 필요한 것을 팀 슬랙에 즉시 알린다(#1224, #1228).
+  # 앱 대응이 필요 없는 기능, 버그 PR은 server-change-digest.yml이 평일 아침에 묶어서 보낸다. 이전 버전으로 복구된 배포는 실패라 보내지 않는다.
   notify-server-changes:
     name: Notify server changes to Slack
     needs: deploy-to-dev-server
@@ -319,6 +319,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DEPLOY_HEAD_SHA: ${{ github.sha }}
           DEPLOY_WORKFLOW: deploy-dev.yml
+          # 앱별 담당자 슬랙 ID(저장소 변수). 비어 있으면 멘션 없이 보낸다.
+          SLACK_MENTION_WIDYU: ${{ vars.SLACK_MENTION_WIDYU }}
+          SLACK_MENTION_WIDYU_CARE: ${{ vars.SLACK_MENTION_WIDYU_CARE }}
         run: python3 -I scripts/ci/notify-slack-merged-pr.py
 
   renew-development-certificate:
