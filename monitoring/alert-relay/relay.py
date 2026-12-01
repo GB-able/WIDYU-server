@@ -9,6 +9,8 @@
   3. 실패한 단계는 지수 백오프로 재시도한다. 하루 AI 호출 수와 분석 이력도 SQLite에 있어 재시작해도 유지된다.
      분석은 이력으로 계속 보관하고, 같은 원인이면 재사용 기간(기본 7일) 안에서만 다시 쓴다.
 
+지표 이상 알림(kind=metric, LLD-0213)은 1의 저장 뒤 로그 조회와 AI 분석 없이 annotation과 현재 값(values.B)으로 바로 보낸다.
+
 Discord에는 내부 회원 ID와 역할만, Claude에는 회원 ID·traceId·실제 URI 없이 마스킹한 예외·스택·코드만 보낸다.
 
     python relay.py                       # 서버 실행 (포트 8080)
@@ -54,6 +56,8 @@ TITLE_LIMIT = 256
 DESCRIPTION_LIMIT = 4096
 RED, ORANGE = 0xE5484D, 0xF5A524
 AI_KINDS = {"api", "ws", "scheduler", "error"}
+# 지표 이상 알림(LLD-0213). 로그를 다시 조회하지 않고 annotations와 현재 값으로 메시지를 만든다.
+METRIC_KIND = "metric"
 MODULE_SOURCE_ROOTS = ("backend/widyu-api/src/main/java/", "backend/widyu-domain/src/main/java/")
 # 코드가 아니어도 원인에 영향을 주는 파일. 저장 분석 이후 이 중 하나라도 바뀌면 재분석한다.
 CONFIG_PATH_PREFIXES = ("backend/widyu-api/src/main/resources/", "backend/widyu-domain/src/main/resources/")
@@ -475,6 +479,42 @@ def build_embed(kind, labels, details, base_link):
     }
 
 
+def metric_value_text(alert):
+    """Grafana webhook의 values.B(reduce 결과)를 사람이 읽을 숫자로 바꾼다. 값이 없으면(지표 없음) None."""
+    value = (alert.get("values") or {}).get("B")
+    if value is None:
+        return None
+    number = float(value)
+    if number == int(number):
+        return str(int(number))
+    return f"{number:.2f}"
+
+
+def build_metric_embed(alert):
+    labels = alert.get("labels", {})
+    annotations = alert.get("annotations", {})
+    lines = []
+    if annotations.get("description"):
+        lines.append(annotations["description"])
+    value = metric_value_text(alert)
+    if value is not None:
+        lines.append(f"📈 현재 값: **{value}** {annotations.get('unit', '')}".rstrip())
+    if labels.get("status"):
+        lines.append(f"🔢 상태 코드: `{labels['status']}`")
+    if annotations.get("grafana_url"):
+        lines.append(f"🔗 [대시보드 보기]({annotations['grafana_url']})")
+    color = ORANGE
+    if labels.get("severity") == "critical":
+        color = RED
+    summary = annotations.get("summary") or labels.get("alertname", "지표 이상")
+    return {
+        "title": truncate(f"📉 [{ENV_TAG}] {summary}", TITLE_LIMIT),
+        "description": truncate("\n".join(lines), DESCRIPTION_LIMIT),
+        "color": color,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+
+
 def with_analysis(embed, analysis):
     updated = dict(embed)
     section = f"\n\n**🤖 AI 분석**\n{analysis}"
@@ -740,6 +780,13 @@ def process(store, job, now):
     labels = alert.get("labels", {})
     kind = labels.get("kind", "error")
     base_link = alert.get("annotations", {}).get("grafana_url", "")
+    if kind == METRIC_KIND:
+        embed = build_metric_embed(alert)
+        message_id = send_discord(embed)
+        store.update(job["id"], state="done", message_id=message_id, attempts=0, next_at=now,
+                     embed=json.dumps(embed, ensure_ascii=False))
+        print(f"sent job={job['id']} kind={kind} message={message_id}", flush=True)
+        return
     if job["state"] == "pending":
         # 재시도로 처리가 늦어져도 알림을 받은 시각 기준 15분 로그를 본다.
         details = fetch_details(kind, labels, job["created_at"])
@@ -830,6 +877,9 @@ def dry_run(path):
             continue
         labels = alert.get("labels", {})
         kind = labels.get("kind", "error")
+        if kind == METRIC_KIND:
+            print(json.dumps(discord_payload(build_metric_embed(alert)), ensure_ascii=False, indent=2))
+            continue
         details = {"count": 0, "items": []}
         print(json.dumps(discord_payload(build_embed(kind, labels, details, "")), ensure_ascii=False, indent=2))
 

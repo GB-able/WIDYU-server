@@ -274,3 +274,246 @@ groups:
                     params: []
                     type: last
                   type: query
+
+  # 오류 로그 없이 생기는 이상(LLD-0213). Prometheus 지표로 판단하고 kind=metric으로 보낸다.
+  # relay는 로그를 다시 조회하지 않고 annotations와 webhook의 values.B(현재 값)로 메시지를 만든다. AI 분석은 붙이지 않는다.
+  # 기준값은 2026-11-24~12-01 지표로 정했다: 5분 평균 응답 최대 0.50초, 상태별 10분 4xx 최대 16건, 30분 요청 최소 459건, 배포 중 다운 최대 약 2분.
+  - orgId: 1
+    name: widyu-development-anomalies
+    folder: WIDYU Development
+    interval: 1m
+    rules:
+      - uid: widyu-development-app-down
+        title: DEV 앱 응답 없음
+        condition: C
+        # 수집 대상 자체가 사라져도 알린다.
+        noDataState: Alerting
+        execErrState: Error
+        # 배포 중 재시작(최대 약 2분)은 배포 알림(LLD-0112)이 맡으므로 5분 지속될 때만 알린다.
+        for: 5m
+        annotations:
+          summary: "앱이 5분 넘게 응답하지 않습니다"
+          description: "Prometheus가 widyu-api의 지표를 가져오지 못하고 있습니다. 컨테이너가 죽었거나 재시작을 반복하고 있을 수 있습니다. `docker ps`와 `docker logs widyu-api-dev`를 확인하세요."
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: app-down
+          severity: critical
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'max(up{job="widyu-api"})'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [1]
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-no-traffic
+        title: DEV 요청 끊김
+        condition: C
+        # 앱이 내려가 있으면 `and on() up == 1`로 값이 비어 이 규칙은 조용하고, 앱 응답 없음 규칙만 알린다.
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "앱은 살아 있는데 요청이 거의 들어오지 않습니다"
+          description: "최근 30분 HTTP 요청이 100건 미만입니다(평소 약 500건). 앱이나 기기가 다른 서버를 보고 있거나, nginx, 인증서, DNS 문제일 수 있습니다."
+          unit: "건 / 30분"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: no-traffic
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(increase(http_server_requests_seconds_count{job="widyu-api", status!="101"}[30m])) and on() max(up{job="widyu-api"}) == 1'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [100]
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-client-error-surge
+        title: DEV 4xx 급증
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "4xx 응답이 갑자기 늘었습니다"
+          description: "최근 10분 같은 상태 코드의 4xx가 30건을 넘었습니다(평소 최대 16건). 401이면 토큰이나 인증 설정, 400이면 앱과 서버의 요청 형식 불일치를 먼저 보세요."
+          unit: "건 / 10분"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: client-error-surge
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum by (status) (increase(http_server_requests_seconds_count{job="widyu-api", status=~"4.."}[10m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [30]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-slow-responses
+        title: DEV 응답 지연
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "평균 응답 시간이 1초를 넘었습니다"
+          description: "최근 5분 HTTP 평균 응답 시간이 5분 넘게 1초를 넘고 있습니다(평소 최대 0.5초). DB 커넥션 풀, 느린 쿼리, 외부 API 지연을 먼저 보세요."
+          unit: "초"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: slow-responses
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(rate(http_server_requests_seconds_sum{job="widyu-api", status!="101"}[5m])) / sum(rate(http_server_requests_seconds_count{job="widyu-api", status!="101"}[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [1]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query

@@ -185,6 +185,45 @@ class QueueTest(StoreCase):
         self.assertTrue(analysis.startswith("**원인 추정** · 신뢰도 보통\n세션이 만료됐습니다."))
 
 
+METRIC_ALERT = {
+    "fingerprint": "m1", "startsAt": "2026-12-01T01:00:00Z",
+    "labels": {"kind": "metric", "anomaly": "client-error-surge", "severity": "warning", "status": "401"},
+    "annotations": {"summary": "4xx 응답이 갑자기 늘었습니다", "description": "최근 10분 같은 상태 코드의 4xx가 30건을 넘었습니다.",
+                    "unit": "건 / 10분", "grafana_url": "https://grafana.example/d/widyu-development-errors"},
+    "values": {"B": 42.6, "C": 1},
+}
+
+
+class MetricAlertTest(StoreCase):
+    def test_metric_embed_shows_summary_current_value_status_and_link(self):
+        embed = relay.build_metric_embed(METRIC_ALERT)
+        self.assertEqual(embed["title"], "📉 [DEV] 4xx 응답이 갑자기 늘었습니다")
+        self.assertIn("📈 현재 값: **42.60** 건 / 10분", embed["description"])
+        self.assertIn("🔢 상태 코드: `401`", embed["description"])
+        self.assertIn("[대시보드 보기](https://grafana.example/d/widyu-development-errors)", embed["description"])
+        self.assertEqual(embed["color"], relay.ORANGE)
+
+    def test_app_down_without_value_is_red_and_omits_value_line(self):
+        alert = {"labels": {"kind": "metric", "anomaly": "app-down", "severity": "critical"},
+                 "annotations": {"summary": "앱이 5분 넘게 응답하지 않습니다"}, "values": {}}
+        embed = relay.build_metric_embed(alert)
+        self.assertEqual(embed["color"], relay.RED)
+        self.assertNotIn("현재 값", embed["description"])
+        self.assertEqual(relay.metric_value_text({"values": {"B": 0}}), "0")
+
+    def test_metric_alert_is_sent_once_without_loki_lookup_or_ai(self):
+        with mock.patch.object(relay, "loki", side_effect=AssertionError("Loki를 조회하면 안 됩니다")), \
+                mock.patch.object(relay, "send_discord", return_value="m1") as send, \
+                mock.patch.object(relay, "edit_discord") as edit, \
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test"}):
+            self.store.enqueue("m1", METRIC_ALERT, 1000.0)
+            relay.process(self.store, self.store.next_job(2000.0), 2000.0)
+        send.assert_called_once()
+        edit.assert_not_called()
+        self.claude.assert_not_called()
+        self.assertIsNone(self.store.next_job(10_000.0))
+
+
 class AnalysisReuseTest(StoreCase):
     def analyze(self, now=2000.0, **kwargs):
         return relay.analyze(self.store, "api", API_LABELS, item(**kwargs), now)
