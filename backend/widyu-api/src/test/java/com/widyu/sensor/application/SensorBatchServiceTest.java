@@ -210,6 +210,69 @@ class SensorBatchServiceTest {
     }
 
     @Test
+    @DisplayName("가속도에 버린 중복, 역순, 늦은 표본 수를 실어 보내면 인덱스 행에 그대로 남긴다")
+    void 가속도에_버린_중복_역순_늦은_표본_수를_실어_보내면_인덱스_행에_그대로_남긴다() {
+        // given
+        givenMemberExists();
+        String acc = SensorBatchFixture.accWithTrimCounts("1", "0", "2");
+
+        // when
+        service().ingest(MEMBER_ID, batch(acc, "null").getBytes(UTF_8), SensorIngestChannel.WS);
+
+        // then
+        SensorBatch saved = savedBatch();
+        assertThat(saved.getAccDupDropped()).isEqualTo(1);
+        assertThat(saved.getAccReordered()).isZero();
+        assertThat(saved.getAccStaleDropped()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("버린 표본 수를 싣지 않은 묶음은 세 칸을 0이 아니라 null로 남긴다")
+    void 버린_표본_수를_싣지_않은_묶음은_세_칸을_null로_남긴다() {
+        // given
+        givenMemberExists();
+
+        // when
+        service().ingest(MEMBER_ID, batch(ACC, "null").getBytes(UTF_8), SensorIngestChannel.REST);
+
+        // then
+        SensorBatch saved = savedBatch();
+        assertThat(saved.getAccDupDropped()).isNull();
+        assertThat(saved.getAccReordered()).isNull();
+        assertThat(saved.getAccStaleDropped()).isNull();
+    }
+
+    @Test
+    @DisplayName("버린 표본 수가 음수면 묶음 오류로 거부하고 아무것도 저장하지 않는다")
+    void 버린_표본_수가_음수면_묶음_오류로_거부한다() {
+        // given
+        givenMemberExists();
+        String acc = SensorBatchFixture.accWithTrimCounts("0", "-1", "0");
+
+        // when & then
+        assertRejected(batch(acc, "null"), ErrorCode.SENSOR_BATCH_INVALID);
+    }
+
+    @Test
+    @DisplayName("자이로의 버린 표본 수가 음수여도 묶음 오류로 거부한다")
+    void 자이로의_버린_표본_수가_음수여도_묶음_오류로_거부한다() {
+        // given
+        givenMemberExists();
+        String gyro = """
+                {
+                    "fs_hz_requested": 50,
+                    "n": 2,
+                    "t0_elapsed_ns": "993847110000001",
+                    "dt_ns": [19999000],
+                    "mrads": [[3, -12, 5], [4, -11, 6]],
+                    "stale_dropped": -3
+                  }""";
+
+        // when & then
+        assertRejected(batch(ACC, gyro), ErrorCode.SENSOR_BATCH_INVALID);
+    }
+
+    @Test
     @DisplayName("워치 IMU 배치를 저장하면 수신 때 파싱한 가속도를 활동 상태 계산에 넘긴다")
     void 워치_IMU_배치를_저장하면_파싱한_가속도를_활동_상태_계산에_넘긴다() {
         // given

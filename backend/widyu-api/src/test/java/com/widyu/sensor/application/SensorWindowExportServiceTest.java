@@ -103,8 +103,8 @@ class SensorWindowExportServiceTest {
                 "device_events.csv", "dropped_ranges.csv", "rejections.csv", "seq_gaps.csv", "seq_sessions.csv",
                 "hr.csv", "hr_availability.csv", "imu.csv", "summary.csv");
         assertThat(entries.get("sensor_batches.csv").lines().findFirst().orElseThrow())
-                .endsWith(",server_received_at_ms,ingest_channel");
-        assertThat(entries.get("sensor_batches.csv")).contains(",h1,").contains(",WS\n");
+                .endsWith(",server_received_at_ms,ingest_channel,acc_dup_dropped,acc_reordered,acc_stale_dropped");
+        assertThat(entries.get("sensor_batches.csv")).contains(",h1,").contains(",WS,");
         assertThat(entries.get("rejections.csv").lines()).containsExactly(
                 "phase,ts_kst,ts_ms,stream,device_id,batch_id,session_id,seq,error_code,ingest_channel",
                 "during,2026-10-30 09:13:00.000," + (FROM_MS + 180_000)

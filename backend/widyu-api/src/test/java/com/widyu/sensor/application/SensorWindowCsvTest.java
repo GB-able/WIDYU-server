@@ -158,6 +158,25 @@ class SensorWindowCsvTest {
         assertThat(SensorWindowCsv.kst(1_793_319_000_000L)).isEqualTo("2026-10-30 09:10:00.000");
     }
 
+    @Test
+    @DisplayName("묶음 행 끝에 앱이 버린 중복, 역순, 늦은 표본 수를 머리글과 같은 순서로 싣는다")
+    void 묶음_행_끝에_버린_표본_수를_싣는다() {
+        // given
+        SensorBatch batch = SensorBatch.builder()
+                .batchId("b1").stream("imu_watch").deviceId("watch-1").sessionId("s-01").seq(7L)
+                .measuredAtStartMs(1_000L).measuredAtEndMs(1_040L).accN(3).serverReceivedAtMs(2_000L)
+                .accDupDropped(1).accReordered(0).accStaleDropped(2)
+                .build();
+
+        // when
+        String row = SensorWindowCsv.batch(batch, new Window(0, 5_000, 0, 5_000));
+
+        // then
+        assertThat(SensorWindowCsv.BATCH_HEADER)
+                .endsWith(",ingest_channel,acc_dup_dropped,acc_reordered,acc_stale_dropped\n");
+        assertThat(row).endsWith(",2000,,1,0,2\n");
+    }
+
     private SensorBatch batch(String batchId, String stream) {
         SensorBatch batch = mock(SensorBatch.class);
         given(batch.getBatchId()).willReturn(batchId);

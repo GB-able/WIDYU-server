@@ -184,6 +184,10 @@ public final class SensorBatchValidator {
         return value != null && value < 0;
     }
 
+    private boolean isNegative(Integer value) {
+        return value != null && value < 0;
+    }
+
     private boolean exceedsLength(String value, int maximum) {
         return value != null && value.length() > maximum;
     }
@@ -212,6 +216,10 @@ public final class SensorBatchValidator {
             if (row == null || row.size() != AXIS_COLUMNS || row.contains(null)) {
                 throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
             }
+        }
+        // 앱이 버리거나 바로잡은 표본 수(LLD-0205). 표본이 아니라 묶음 정보라 묶음 오류로 거절한다.
+        if (isNegative(axis.dupDropped()) || isNegative(axis.reordered()) || isNegative(axis.staleDropped())) {
+            throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
         }
         parseElapsedNs(axis.t0ElapsedNs());
     }
