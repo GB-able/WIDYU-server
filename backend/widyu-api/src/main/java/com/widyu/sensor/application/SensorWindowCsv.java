@@ -185,7 +185,7 @@ final class SensorWindowCsv {
                     throw new IllegalArgumentException("기압 표본 손상");
                 }
                 rows.add(line(window.phase(ts), kst(ts), ts, batch.getDeviceId(), batch.getStream(),
-                        batch.getBatchId(), "baro", hpa, null, null, "hPa"));
+                        batch.getBatchId(), "baro", hpa.toPlainString(), null, null, "hPa"));
             }
         } catch (ArithmeticException | NumberFormatException | NullPointerException e) {
             throw new IllegalArgumentException("기압 시각 환산 불가");

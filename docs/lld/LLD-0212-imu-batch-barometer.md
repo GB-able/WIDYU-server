@@ -28,6 +28,7 @@
 - `sensor_batch`에 기압 칸(`baro_n` 등)을 더하는 일. 지금 이 칸을 읽는 곳이 없고 원문에 값이 남는다. 질의가 필요해지면 Flyway 버전 파일로 더한다.
 - 회차 내보내기 `sample_count`에 기압 표본을 더하는 일. 기대 표본 수(`expected-period-ms.imu_watch: 20`)가 가속도 기준이라 섞으면 비율이 틀어진다. 형식서 규칙(`acc.n + gyro.n`)을 유지한다.
 - 워치 앱 구현.
+- 회차 내보내기의 숫자 정밀도. 회차 내보내기는 원문을 트리로 읽어 다시 쓰므로 소수가 double을 거친다. 다른 소수 필드(`uncertainty_ms`, `smv_g`)와 같은 기존 동작이고, 소수 둘째 자리 hPa는 손실이 없다. 17자리를 넘는 표기는 반올림될 수 있다.
 
 ## 3. 인터페이스 / API
 
@@ -59,9 +60,9 @@
 | `baro` | object, 선택 | 생략하거나 `null`이면 기압을 재지 않은 묶음 | - |
 | `fs_hz_requested` | number | `> 0`. 앱이 요청한 표본율 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
 | `n` | int | `1 ≤ n ≤ 1000`. `3.9`를 잘라 받지 않는다 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
-| `t0_elapsed_ns` | string | 10진 정수 문자열, 가속도와 같은 부팅 기준 나노초. number면 거절 | 문자열 아님 `SENSOR_PAYLOAD_INVALID`, 형식 오류 `SENSOR_SAMPLE_INVALID` |
+| `t0_elapsed_ns` | string | 10진 정수 문자열, 가속도와 같은 부팅 기준 나노초. number면 거절 | number `SENSOR_PAYLOAD_INVALID`, 누락, null, 숫자 아닌 문자열, 범위 밖 `SENSOR_SAMPLE_INVALID`(가속도 축과 같음) |
 | `dt_ns` | int[] | 길이 `n-1`, 각 `1 ~ 4294967295`. 마지막 시각과 그 epoch 환산이 64비트를 넘으면 거절 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
-| `hpa` | number[] | 길이 `n`, null 금지. 문자열은 `"1013.25"`도 거절(타입 `SENSOR_PAYLOAD_INVALID`). 받은 십진 값 그대로(`BigDecimal`) 내보낸다. 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1) | `SENSOR_SAMPLE_INVALID` |
+| `hpa` | number[] | 길이 `n`, null 금지. 문자열은 `"1013.25"`도 거절(타입 `SENSOR_PAYLOAD_INVALID`). 받은 값을 `BigDecimal`로 읽어 기간 내보내기 CSV에 지수 표기 없는 십진수(`toPlainString`)로 쓴다. 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1) | `SENSOR_SAMPLE_INVALID` |
 
 - 자이로 보강 묶음(`gyro_backfill: true`)은 자이로만 싣는다. `baro`가 있으면 `SENSOR_BATCH_INVALID`.
 - 시각 환산은 가속도와 같다: `anchor_epoch_ms + floor((t0 + 누적 dt - anchor_elapsed_ns) / 1e6)`.
@@ -118,7 +119,7 @@
 - [x] 자이로 보강 묶음에 `baro`가 있으면 `SENSOR_BATCH_INVALID`다.
 - [x] `n`이 소수이거나 `hpa`가 문자열(숫자로 바뀌든 아니든)이면 `SENSOR_PAYLOAD_INVALID`, 기압 마지막 시각이 64비트를 넘으면 `SENSOR_SAMPLE_INVALID`다.
 - [x] 기압이 가속도보다 늦게 끝나도 묶음 측정 범위는 가속도 기준이다.
-- [x] 기간 내보내기 `imu.csv`의 기압 값은 받은 십진 표기 그대로다.
+- [x] 기간 내보내기 `imu.csv`의 기압 값은 반올림 없이 지수 표기 없는 십진수다.
 - [x] `baro.fs_hz_requested`가 설정과 다르면 저장하고 `config_mismatch=true`, 같으면 false다.
 - [x] 수집 설정 응답에 `baroEnabled`, `baroFsHz`가 서버 설정값으로 나온다.
 - [x] 회차 내보내기 IMU 줄에 원문 `baro`가 그대로 실린다.

@@ -49,7 +49,7 @@ class SensorWindowCsvTest {
                 {"batch_id":"b1","stream":"imu_watch",
                  "clock":{"anchor_elapsed_ns":"1000000000","anchor_epoch_ms":1000},
                  "baro":{"fs_hz_requested":10,"n":3,"t0_elapsed_ns":"1000000000",
-                         "dt_ns":[100000000,100000000],"hpa":[1013.25,1013.26,1013.31000000000001]}}
+                         "dt_ns":[100000000,100000000],"hpa":[1013.25,1.01326E3,1013.31000000000001]}}
                 """, SensorBatchRequest.class);
         Window window = new Window(1050, 1150, 1100, 1200);
 
