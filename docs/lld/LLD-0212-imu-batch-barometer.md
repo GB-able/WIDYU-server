@@ -38,7 +38,7 @@
 - 워치가 가속도와 같은 묶음 주기, 같은 시각 기준으로 보낸다. 자이로도 같은 묶음에 오되 시간축이 독립인 선례가 있다(ADR-0030 v2). 기압도 같은 모양(`t0_elapsed_ns`, `dt_ns`)이면 시계 환산·회차 귀속·멱등(`batch_id`)·재전송 계보·버린 구간·빠진 번호 대조를 그대로 탄다.
 - 별도 stream이면 기압 10 Hz에 묶음당 수십 바이트인데 메시지 수와 `sensor_batch` 행이 초당 하나씩 늘고, 새 DTO·검증·`seq` 공간·내보내기 기대 주기·빠진 번호 대조 대상까지 새로 정해야 한다.
 - 감수한 점: 기압만 보내고 싶어도 가속도가 필수다(지금 IMU 규칙). 기압 표본 수는 `sensor_batch` 행에 없고 원문에만 있다.
-- 묶음 측정 범위(`measured_at_start/end_ms`)와 시계 매핑 관측 범위는 가속도, 자이로, 기압을 모두 덮는다. 기간 내보내기가 이 범위로 묶음을 고르므로 기압이 빠지면 구간 끝에 걸친 기압 표본이 누락된다.
+- 묶음 측정 범위(`measured_at_start/end_ms`)와 시계 매핑 관측 범위는 지금처럼 가속도와 자이로만 덮는다. 낙상 판정 창 끝, 회차 귀속, 빠진 번호 대조가 이 범위를 쓰므로 보조 센서인 기압이 넓히면 AI 입력과 귀속이 달라진다. 대가로 기간 내보내기(측정 범위로 묶음을 고름)에서 가속도 범위가 여유 구간 밖이고 기압 표본만 안에 걸친 묶음은 `imu.csv`에 기압 행이 빠진다. 기본 여유가 10분이라 요청 구간 자체에는 영향이 없고, 원문은 S3와 회차 내보내기에 그대로 있다.
 
 ### 3.2 요청: IMU 묶음의 `baro`
 
@@ -57,11 +57,11 @@
 | 필드 | 타입 | 규칙 | 위반 시 |
 | --- | --- | --- | --- |
 | `baro` | object, 선택 | 생략하거나 `null`이면 기압을 재지 않은 묶음 | - |
-| `fs_hz_requested` | number | `> 0`. 앱이 요청한 표본율. 원문이 숫자여야 한다 | `SENSOR_SAMPLE_INVALID` |
-| `n` | int | `1 ≤ n ≤ 1000`. 원문이 정수여야 한다(`3.9`를 잘라 받지 않음) | `SENSOR_SAMPLE_INVALID` |
+| `fs_hz_requested` | number | `> 0`. 앱이 요청한 표본율 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
+| `n` | int | `1 ≤ n ≤ 1000`. `3.9`를 잘라 받지 않는다 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
 | `t0_elapsed_ns` | string | 10진 정수 문자열, 가속도와 같은 부팅 기준 나노초. number면 거절 | 문자열 아님 `SENSOR_PAYLOAD_INVALID`, 형식 오류 `SENSOR_SAMPLE_INVALID` |
-| `dt_ns` | int[] | 길이 `n-1`, 각 `1 ~ 4294967295`, 원문이 정수. 마지막 시각과 그 epoch 환산이 64비트를 넘으면 거절 | `SENSOR_SAMPLE_INVALID` |
-| `hpa` | number[] | 길이 `n`, null 금지, 원문이 숫자(`"1013.25"` 문자열 거절). 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1) | `SENSOR_SAMPLE_INVALID` |
+| `dt_ns` | int[] | 길이 `n-1`, 각 `1 ~ 4294967295`. 마지막 시각과 그 epoch 환산이 64비트를 넘으면 거절 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
+| `hpa` | number[] | 길이 `n`, null 금지. 문자열은 `"1013.25"`도 거절(타입 `SENSOR_PAYLOAD_INVALID`). 받은 십진 값 그대로(`BigDecimal`) 내보낸다. 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1) | `SENSOR_SAMPLE_INVALID` |
 
 - 자이로 보강 묶음(`gyro_backfill: true`)은 자이로만 싣는다. `baro`가 있으면 `SENSOR_BATCH_INVALID`.
 - 시각 환산은 가속도와 같다: `anchor_epoch_ms + floor((t0 + 누적 dt - anchor_elapsed_ns) / 1e6)`.
@@ -97,7 +97,7 @@
 ## 5. 처리 흐름
 
 1. `SensorBatchService.ingestImu`가 지금처럼 DTO로 읽고 `SensorBatchValidator.validate`를 부른다.
-2. 검증기가 가속도·자이로 다음에 `baro`를 3.2 규칙으로 본다. 없으면 건너뛴다. DTO 변환이 소수를 자르고 문자열을 숫자로 바꾸므로 타입은 원문 JSON에서 본다. 묶음 측정 범위에 기압 시간축도 넣는다.
+2. 검증기가 가속도·자이로 다음에 `baro`를 3.2 규칙으로 본다. 없으면 건너뛴다. DTO 변환이 소수를 자르고 문자열을 숫자로 바꾸므로 타입은 원문 JSON에서 보고, 타입 오류는 기존 계약대로 형식 오류(`SENSOR_4002`)다. 기압은 측정 범위에 들지 않으므로 마지막 표본 시각의 넘침을 따로 본다.
 3. 설정 대조에서 `baro.fs_hz_requested`가 `baroFsHz`와 다르면 불일치 필드 목록에 `baro.fs_hz_requested`를 더한다. `baro`가 없으면 대조하지 않는다(지금 앱 묶음이 전부 불일치로 찍히지 않게).
 4. S3 업로드, 인덱스 저장, 낙상 훅, 활동 상태 계산은 그대로다. 기압은 쓰지 않는다.
 5. 회차 내보내기는 원문에 `_server{}`만 붙여 쓰므로 `streams/imu_watch_<기기>.jsonl` 줄에 `baro`가 그대로 실린다(코드 변경 없음).
@@ -116,8 +116,9 @@
 - [x] `hpa` 길이가 `n`과 다르거나 `dt_ns`에 0이 있으면 `SENSOR_SAMPLE_INVALID`로 거절하고 S3·DB에 아무것도 남지 않는다.
 - [x] `t0_elapsed_ns`를 number로 보내면 `SENSOR_PAYLOAD_INVALID`다.
 - [x] 자이로 보강 묶음에 `baro`가 있으면 `SENSOR_BATCH_INVALID`다.
-- [x] `n`이 소수이거나 `hpa`가 문자열이면, 기압 마지막 시각이 64비트를 넘으면 `SENSOR_SAMPLE_INVALID`다.
-- [x] 기압이 가속도보다 늦게 끝나면 묶음 측정 범위가 기압 끝까지 늘어난다.
+- [x] `n`이 소수이거나 `hpa`가 문자열(숫자로 바뀌든 아니든)이면 `SENSOR_PAYLOAD_INVALID`, 기압 마지막 시각이 64비트를 넘으면 `SENSOR_SAMPLE_INVALID`다.
+- [x] 기압이 가속도보다 늦게 끝나도 묶음 측정 범위는 가속도 기준이다.
+- [x] 기간 내보내기 `imu.csv`의 기압 값은 받은 십진 표기 그대로다.
 - [x] `baro.fs_hz_requested`가 설정과 다르면 저장하고 `config_mismatch=true`, 같으면 false다.
 - [x] 수집 설정 응답에 `baroEnabled`, `baroFsHz`가 서버 설정값으로 나온다.
 - [x] 회차 내보내기 IMU 줄에 원문 `baro`가 그대로 실린다.

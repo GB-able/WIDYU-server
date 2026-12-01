@@ -225,11 +225,12 @@ public final class SensorBatchValidator {
         if (Boolean.TRUE.equals(request.gyroBackfill())) {
             throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
         }
-        // DTO 변환은 2.9를 2로 자르고 "1013.25"를 숫자로 바꾼다. 원문이 그대로 저장되므로 원문 타입을 본다.
+        // DTO 변환은 2.9를 2로 자르고 "1013.25"를 숫자로 바꾼다. 원문이 그대로 저장되므로 원문 타입을 보고,
+        // 타입 오류는 숫자로 못 바꾸는 문자열과 같은 형식 오류로 거절한다.
         if (!baroNode.path("n").isIntegralNumber() || !baroNode.path("fs_hz_requested").isNumber()
                 || !allMatch(baroNode.path("dt_ns"), JsonNode::isIntegralNumber)
                 || !allMatch(baroNode.path("hpa"), JsonNode::isNumber)) {
-            throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
+            throw new BusinessException(ErrorCode.SENSOR_PAYLOAD_INVALID);
         }
         if (baro.n() == null || baro.n() < 1 || baro.n() > MAX_SAMPLES
                 || baro.fsHzRequested() == null || baro.fsHzRequested() <= 0
@@ -242,7 +243,16 @@ public final class SensorBatchValidator {
                 throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
             }
         }
-        parseElapsedNs(baro.t0ElapsedNs());
+        // 측정 범위에 들지 않으므로 마지막 표본 시각의 넘침은 여기서 본다. 넘치면 내보내기에서 묶음째 빠진다.
+        Timeline timeline = new Timeline(baro.t0ElapsedNs(), baro.dtNs());
+        long anchorElapsedNs = parseElapsedNs(request.clock().anchorElapsedNs());
+        try {
+            long lastElapsedNs = Math.addExact(parseElapsedNs(baro.t0ElapsedNs()), sumIntervals(timeline));
+            epochMs(lastElapsedNs, request.clock(), anchorElapsedNs);
+            epochMs(parseElapsedNs(baro.t0ElapsedNs()), request.clock(), anchorElapsedNs);
+        } catch (ArithmeticException e) {
+            throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
+        }
     }
 
     private static boolean allMatch(JsonNode array, java.util.function.Predicate<JsonNode> condition) {
@@ -375,7 +385,10 @@ public final class SensorBatchValidator {
         return total;
     }
 
-    /** 축 하나의 시간축. 묶음 시각 범위는 가속도, 자이로, 기압을 모두 덮는다(LLD-0212). */
+    /**
+     * 축 하나의 시간축. 묶음 측정 범위는 가속도와 자이로만 덮는다. 낙상 판정 창, 회차 귀속, 빠진 번호 대조가
+     * 이 범위를 쓰므로 보조 센서인 기압이 바꾸지 않게 한다(LLD-0212).
+     */
     private record Timeline(String t0ElapsedNs, List<Long> dtNs) {}
 
     private static List<Timeline> presentTimelines(SensorBatchRequest request) {
@@ -385,9 +398,6 @@ public final class SensorBatchValidator {
         }
         if (request.gyro() != null) {
             timelines.add(new Timeline(request.gyro().t0ElapsedNs(), request.gyro().dtNs()));
-        }
-        if (request.baro() != null) {
-            timelines.add(new Timeline(request.baro().t0ElapsedNs(), request.baro().dtNs()));
         }
         return timelines;
     }

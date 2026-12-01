@@ -133,18 +133,18 @@ class SensorBatchBaroTest {
     }
 
     @Test
-    @DisplayName("기압 표본이 가속도보다 늦게 끝나면 묶음 측정 범위가 기압 끝까지 늘어난다")
-    void 기압_표본이_가속도보다_늦게_끝나면_측정_범위가_기압_끝까지_늘어난다() {
+    @DisplayName("기압 표본이 가속도보다 늦게 끝나도 묶음 측정 범위는 가속도 기준으로 남는다")
+    void 기압_표본이_가속도보다_늦게_끝나도_측정_범위는_가속도_기준이다() {
         // given: 가속도는 기준점 뒤 12~52ms, 기압은 12~212ms(100ms 간격 세 표본)
         givenMemberExists();
 
         // when
         service().ingest(MEMBER_ID, withBaro(batch(ACC, "null"), BARO).getBytes(UTF_8), SensorIngestChannel.REST);
 
-        // then: 기간 내보내기가 측정 범위로 묶음을 고르므로 기압 끝이 빠지면 그 표본이 누락된다
+        // then: 낙상 판정 창, 회차 귀속이 이 범위를 쓰므로 보조 센서가 넓히지 않는다
         SensorBatch saved = savedBatch();
         assertThat(saved.getMeasuredAtStartMs()).isEqualTo(1_760_000_000_012L);
-        assertThat(saved.getMeasuredAtEndMs()).isEqualTo(1_760_000_000_212L);
+        assertThat(saved.getMeasuredAtEndMs()).isEqualTo(1_760_000_000_052L);
     }
 
     @Test
@@ -158,17 +158,24 @@ class SensorBatchBaroTest {
     }
 
     @Test
-    @DisplayName("기압 개수가 소수이면 잘라 받지 않고 표본 오류로 거절한다")
-    void 기압_개수가_소수이면_표본_오류로_거절한다() {
+    @DisplayName("기압 개수가 소수이면 잘라 받지 않고 형식 오류로 거절한다")
+    void 기압_개수가_소수이면_형식_오류로_거절한다() {
         assertRejected(withBaro(batch(ACC, "null"), BARO.replace("\"n\": 3", "\"n\": 3.9")),
-                ErrorCode.SENSOR_SAMPLE_INVALID);
+                ErrorCode.SENSOR_PAYLOAD_INVALID);
     }
 
     @Test
-    @DisplayName("기압 값을 문자열로 보내면 숫자로 바꿔 받지 않고 표본 오류로 거절한다")
-    void 기압_값을_문자열로_보내면_표본_오류로_거절한다() {
+    @DisplayName("기압 값을 숫자로 바뀌는 문자열로 보내도 숫자로 바꿔 받지 않고 형식 오류로 거절한다")
+    void 기압_값을_숫자_문자열로_보내면_형식_오류로_거절한다() {
         assertRejected(withBaro(batch(ACC, "null"), BARO.replace("1013.25", "\"1013.25\"")),
-                ErrorCode.SENSOR_SAMPLE_INVALID);
+                ErrorCode.SENSOR_PAYLOAD_INVALID);
+    }
+
+    @Test
+    @DisplayName("기압 값을 숫자가 아닌 문자열로 보내면 형식 오류로 거절한다")
+    void 기압_값을_숫자가_아닌_문자열로_보내면_형식_오류로_거절한다() {
+        assertRejected(withBaro(batch(ACC, "null"), BARO.replace("1013.25", "\"unknown\"")),
+                ErrorCode.SENSOR_PAYLOAD_INVALID);
     }
 
     /** 원문 표기를 그대로 검증하려고 문자열에 끼운다. */

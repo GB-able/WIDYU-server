@@ -8,6 +8,7 @@ import com.widyu.sensor.SensorBatchRejection;
 import com.widyu.sensor.SensorDroppedRange;
 import com.widyu.sensor.dto.request.HeartRateBatchRequest;
 import com.widyu.sensor.dto.request.SensorBatchRequest;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -179,7 +180,7 @@ final class SensorWindowCsv {
                 if (!window.contains(ts)) {
                     continue;
                 }
-                Double hpa = baro.hpa().get(index);
+                BigDecimal hpa = baro.hpa().get(index);
                 if (hpa == null) {
                     throw new IllegalArgumentException("기압 표본 손상");
                 }
