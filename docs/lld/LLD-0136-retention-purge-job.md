@@ -37,7 +37,7 @@
 ### In scope (2단계, #1222)
 - `retention.purge.dry-run` 스위치(기본 `true`)와 실제 삭제 경로(5.3절). 테이블당 하룻밤 상한 `retention.purge.max-rows-per-table`.
 - `incident` 딸린 표 6개를 사건과 함께 지우기(5.4절). 발송 대기 행(`fcm_outbox`)이 가리키는 `fcm_notification`은 미루기(4.1절).
-- `data_purge_log`에 지운 건수(`deleted_rows`)와 상한 도달(`capped`) 칸 추가(Flyway `V16`).
+- `data_purge_log`에 지운 건수(`deleted_rows`)와 상한 도달(`capped`) 칸 추가(Flyway `V18`).
 - `backend/CLAUDE.md`의 「자동 삭제하지 않는다」 문장 갱신(8.4절).
 - 범위 밖: `sensor_batch` 행 삭제. S3 원문을 먼저 지우지 않고 인덱스 행을 지우면 원문이 고아가 된다(5.5절). 2단계는 `dry-run=false`여도 `sensor_batch`를 세기만 한다.
 
@@ -137,7 +137,7 @@
 
 인덱스 `idx_data_purge_log_started (started_at)`. 생성 SQL은 `scripts/mysql/create_data_purge_log.sql`. 이 표 자체는 자동 삭제하지 않는다. 하루 11행이다.
 
-2단계 칸(`deleted_rows`, `capped`)은 Flyway 버전 파일 `V16__data_purge_log_deleted_rows.sql`로 더한다(LLD-0154 뒤라 `scripts/mysql`을 고치지 않는다). 둘 다 NULL 허용이라 기존 행과 탈퇴 삭제(LLD-0187)의 `withdrawn.*` 행에 영향이 없다. 3단계가 더할 칸(`deleted_objects`, `failed_objects`)은 3단계에서 만든다.
+2단계 칸(`deleted_rows`, `capped`)은 Flyway 버전 파일 `V18__data_purge_log_deleted_rows.sql`로 더한다(LLD-0154 뒤라 `scripts/mysql`을 고치지 않는다). 둘 다 NULL 허용이라 기존 행과 탈퇴 삭제(LLD-0187)의 `withdrawn.*` 행에 영향이 없다. 3단계가 더할 칸(`deleted_objects`, `failed_objects`)은 3단계에서 만든다.
 
 한 실행에서 `dry_run`은 테이블마다 다를 수 있다. `dry-run=false`여도 `sensor_batch`는 세기만 하므로 그 행은 `dry_run=1`, `deleted_rows`가 `NULL`이다.
 
@@ -285,7 +285,7 @@
 - 신규 테이블 `data_purge_log`: `scripts/mysql/create_data_purge_log.sql`.
   - 개발 서버(`ddl-auto: update`)는 배포 때 Hibernate가 만든다. 스크립트를 따로 돌리지 않아도 된다.
   - 운영 서버는 아직 없다. **운영 구축 때 적용**한다. 운영은 `ddl-auto: validate`라 이 표가 없으면 기동이 실패한다.
-- 2단계: `V16__data_purge_log_deleted_rows.sql`이 `data_purge_log`에 `deleted_rows BIGINT NULL`, `capped BIT(1) NULL`을 더한다. 하루 11행인 작은 표라 잠금 부담이 없다. 열린 PR이 `V11`(#1162), `V13`(#1212), `V14`(#1217), `V15`(#1209)를 쓰므로 이 PR은 그 뒤에 머지한다. 번호가 낮은 버전이 나중에 머지되면 이미 `V16`을 적용한 DB에서 Flyway가 기동을 거부한다(`out-of-order` 꺼짐).
+- 2단계: `V18__data_purge_log_deleted_rows.sql`이 `data_purge_log`에 `deleted_rows BIGINT NULL`, `capped BIT(1) NULL`을 더한다. 하루 11행인 작은 표라 잠금 부담이 없다. 처음에는 `V16`이었으나 `V15`(#1209)가 먼저 머지되고 #1212가 `V16`, #1217이 `V17`을 쓰게 되어 `V18`로 올렸다. 이 PR은 #1212, #1217 뒤에 머지한다. 번호가 낮은 버전이 나중에 머지되면 이미 `V18`을 적용한 DB에서 Flyway가 기동을 거부한다(`out-of-order` 꺼짐).
 - 대상 테이블에는 칸과 인덱스를 더하지 않는다. 대형 테이블 DDL이 없다(5.2절).
 - 사건 딸린 표와 `fcm_outbox.notification_id`의 FK는 기준 스키마에 없다(5.3, 5.4절). 운영 DB는 Flyway 기준 스키마로 만드므로 같다. 삭제 순서는 FK가 있어도 없어도 오류가 나지 않게 딸린 쪽부터다.
 
