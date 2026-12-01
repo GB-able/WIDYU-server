@@ -207,6 +207,7 @@ class RetentionPurgeServiceTest {
         assertThat(logs.get("fcm_outbox").isDryRun()).isFalse();
         assertThat(logs.get("fcm_outbox").getDeletedRows()).isEqualTo(2L);
         assertThat(logs.get("fcm_outbox").getErrorType()).isEqualTo("CannotAcquireLockException");
+        assertThat(logs.get("fcm_outbox").getTargetRows()).isNull();
         assertThat(logs.get("location_access_log").getErrorType()).isNull();
         assertThat(logs.get("location_access_log").getDeletedRows()).isZero();
     }

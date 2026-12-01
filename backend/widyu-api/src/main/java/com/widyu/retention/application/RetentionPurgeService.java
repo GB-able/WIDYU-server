@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -35,6 +36,8 @@ public class RetentionPurgeService {
     public void purgeExpired(LocalDateTime now) {
         String runId = UUID.randomUUID().toString();
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        // 참가 기록 잠금이 간격까지 잡아 참가 등록을 막으려면 REPEATABLE READ여야 한다(LLD-0136 5.3).
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         for (RetentionTarget target : RetentionTarget.values()) {
             purgeTarget(runId, target, now, transaction);
         }
@@ -44,12 +47,11 @@ public class RetentionPurgeService {
         LocalDateTime startedAt = LocalDateTime.now();
         LocalDateTime cutoff = target.cutoff(now);
         boolean deleting = !properties.dryRun() && target.deletesRows();
-        Long targetRows = null;
-        Long exemptRows = null;
         long deleted = 0;
         try {
             long bound = retentionPurgeRepository.findBoundary(target, cutoff);
-            targetRows = retentionPurgeRepository.countTargets(target, bound, cutoff, now);
+            long targetRows = retentionPurgeRepository.countTargets(target, bound, cutoff, now);
+            Long exemptRows = null;
             if (target.exemptsParticipants()) {
                 exemptRows = retentionPurgeRepository.countExempt(target, bound, cutoff, now);
             }
@@ -84,8 +86,9 @@ public class RetentionPurgeService {
             log.warn("[RETENTION] 보관 기간 정리 실패 target={} deletedRows={} cause={}",
                     target.table(), deleted, errorType);
             if (deleting) {
-                dataPurgeLogRepository.save(DataPurgeLog.purged(runId, target.table(), cutoff, targetRows,
-                        exemptRows, deleted, false, errorType, startedAt, LocalDateTime.now()));
+                // 실패한 테이블의 건수 칸은 비운다(LLD-0136 4.3). 이미 커밋된 삭제 수는 남긴다.
+                dataPurgeLogRepository.save(DataPurgeLog.purged(runId, target.table(), cutoff, null, null,
+                        deleted, false, errorType, startedAt, LocalDateTime.now()));
                 return;
             }
             dataPurgeLogRepository.save(DataPurgeLog.failed(
