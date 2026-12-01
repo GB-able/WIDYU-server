@@ -6,6 +6,7 @@ import com.widyu.admin.dto.response.AdminMemberDetailFullResponse.FamilyInfo;
 import com.widyu.admin.dto.response.AdminMemberDetailFullResponse.RecentAlbum;
 import com.widyu.admin.dto.response.AdminMemberDetailFullResponse.RecentPayment;
 import com.widyu.album.repository.AlbumRepository;
+import com.widyu.auth.application.guardian.MemberWithdrawService;
 import com.widyu.fcm.repository.MemberFcmTokenRepository;
 import com.widyu.global.entity.Status;
 import com.widyu.global.error.BusinessException;
@@ -37,6 +38,7 @@ public class AdminMemberService {
     private final PaymentRepository paymentRepository;
     private final HeartRateEmergencyRepository heartRateEmergencyRepository;
     private final AdminAuditLogService adminAuditLogService;
+    private final MemberWithdrawService memberWithdrawService;
 
     @Transactional(readOnly = true)
     public AdminMemberDetailFullResponse getMemberDetail(Long memberId) {
@@ -78,8 +80,13 @@ public class AdminMemberService {
 
     @Transactional
     public Status changeStatus(Long memberId, Status newStatus) {
-        Member member = memberRepository.findById(memberId)
+        // 어르신 탈퇴와 같은 회원 행 잠금으로 줄 세워, 탈퇴 직전에 읽은 상태로 탈퇴를 덮어쓰지 않는다(LLD-0186).
+        Member member = memberRepository.findByIdForUpdate(memberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
+        // 탈퇴한 어르신은 가족 연결과 위치 기록이 지워져 되살릴 수 없다(기획 결정: 복구 없음, LLD-0186).
+        if (newStatus == Status.ACTIVE && member.getType() == MemberType.SENIOR && member.getWithdrawnAt() != null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "탈퇴한 어르신은 되살릴 수 없습니다.");
+        }
         Status before = member.getStatus();
         if (newStatus == Status.ACTIVE) {
             member.reactivate();
@@ -95,11 +102,33 @@ public class AdminMemberService {
         return member.getStatus();
     }
 
+    /**
+     * 앱을 못 쓰는 어르신이 메일로 탈퇴를 요청하면 운영자가 본인 확인 뒤 부른다. 본인 탈퇴와 같은 처리를 실행하고
+     * 같은 트랜잭션에 감사 로그를 남긴다. 탈퇴가 롤백되면 기록도 남지 않는다. 이미 탈퇴했으면 기록 없이 {@code false}.
+     */
+    @Transactional
+    public boolean withdrawSenior(Long memberId) {
+        boolean withdrawn = memberWithdrawService.withdrawSenior(memberId);
+        if (withdrawn) {
+            adminAuditLogService.logInCurrentTransaction(
+                    AdminAction.SENIOR_WITHDRAWN_BY_ADMIN, "MEMBER", memberId, "memberId=" + memberId);
+        }
+        return withdrawn;
+    }
+
+    /** 탈퇴했거나 방장 보호자 탈퇴로 가족이 해체된 어르신은 가족이 없다(LLD-0186). */
+    private static String familyCode(SeniorProfile profile) {
+        if (profile.getFamily() == null) {
+            return null;
+        }
+        return profile.getFamily().getFamilyCode();
+    }
+
     private FamilyInfo buildFamilyInfo(Member member) {
         if (member.getType() == MemberType.SENIOR) {
             return seniorProfileRepository.findByMemberId(member.getId())
                     .map(sp -> new FamilyInfo(
-                            sp.getFamily().getFamilyCode(),
+                            familyCode(sp),
                             sp.getInviteCode(),
                             sp.getAddress(),
                             sp.getPoints(),
