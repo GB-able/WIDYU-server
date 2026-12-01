@@ -4,8 +4,25 @@ import com.widyu.fcm.FcmCategory;
 import com.widyu.fcm.FcmNotification;
 import com.widyu.fcm.FcmOutbox;
 import com.widyu.fcm.MemberFcmToken;
+import com.widyu.followup.FollowupAnswer;
+import com.widyu.followup.FollowupCard;
+import com.widyu.followup.FollowupQ1;
+import com.widyu.followup.FollowupQ2;
 import com.widyu.heart.HeartRateEvent;
 import com.widyu.heart.HeartRateStatus;
+import com.widyu.incident.AnnotatorType;
+import com.widyu.incident.EventOccurrence;
+import com.widyu.incident.GuardianResponseType;
+import com.widyu.incident.HelpNeed;
+import com.widyu.incident.Incident;
+import com.widyu.incident.IncidentGuardianResponse;
+import com.widyu.incident.IncidentKind;
+import com.widyu.incident.IncidentLabel;
+import com.widyu.incident.IncidentResponseAttempt;
+import com.widyu.incident.IncidentResponseValue;
+import com.widyu.incident.LabelAnnotation;
+import com.widyu.incident.ResponseAttemptOutcome;
+import com.widyu.incident.ResponseVia;
 import com.widyu.location.access.LocationAccessLog;
 import com.widyu.location.access.LocationAccessPath;
 import com.widyu.location.raw.LocationFix;
@@ -71,5 +88,42 @@ final class RetentionFixture {
 
     static LocationAccessLog accessLog(LocalDateTime accessedAt) {
         return LocationAccessLog.of(1L, 2L, LocationAccessPath.REST_LAST, accessedAt);
+    }
+
+    static FcmOutbox outboxFor(MemberFcmToken token, Long notificationId) {
+        LocalDateTime anyTime = LocalDateTime.of(2026, 10, 1, 0, 0);
+        return FcmOutbox.builder()
+                .recipientMember(token.getMember()).memberFcmToken(token).title("알림")
+                .fcmCategory(FcmCategory.HEART_MESSAGE).state(FcmOutbox.State.SENT)
+                .availableAt(anyTime).expiresAt(anyTime).notificationId(notificationId)
+                .build();
+    }
+
+    static Incident incident(String incidentRef, Long memberId) {
+        return Incident.builder().incidentRef(incidentRef).memberId(memberId).kind(IncidentKind.HR_ANOMALY)
+                .openedAtMs(1_760_000_000_000L).respondByMs(1_760_000_060_000L).build();
+    }
+
+    static FollowupCard followupCard(String incidentRef, Long memberId) {
+        return FollowupCard.issue(incidentRef, memberId, "v1", 1_760_000_000_000L, 1_760_000_001_000L);
+    }
+
+    static FollowupAnswer followupAnswer(FollowupCard card) {
+        return FollowupAnswer.of(card, FollowupQ1.YES, FollowupQ2.NOT_NEEDED, null, null, null,
+                1_760_000_002_000L, 1_760_000_003_000L);
+    }
+
+    static LabelAnnotation labelAnnotation(IncidentLabel label) {
+        return LabelAnnotation.of(label, AnnotatorType.HUMAN, 1L, null, "rubric-v1",
+                EventOccurrence.PRESENT, HelpNeed.NOT_NEEDED, null, null, 1, null);
+    }
+
+    static IncidentResponseAttempt responseAttempt(Long incidentId) {
+        return IncidentResponseAttempt.of(incidentId, IncidentResponseValue.OK, ResponseVia.WATCH, null,
+                1_760_000_004_000L, ResponseAttemptOutcome.ACCEPTED);
+    }
+
+    static IncidentGuardianResponse guardianResponse(Long incidentId) {
+        return IncidentGuardianResponse.of(incidentId, 2L, GuardianResponseType.ACKNOWLEDGED, 1_760_000_005_000L);
     }
 }

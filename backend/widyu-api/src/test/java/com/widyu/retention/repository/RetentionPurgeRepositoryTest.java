@@ -4,19 +4,31 @@ import static com.widyu.retention.repository.RetentionFixture.accessLog;
 import static com.widyu.retention.repository.RetentionFixture.activeParticipation;
 import static com.widyu.retention.repository.RetentionFixture.deletionProcessedParticipation;
 import static com.widyu.retention.repository.RetentionFixture.fcmToken;
+import static com.widyu.retention.repository.RetentionFixture.followupAnswer;
+import static com.widyu.retention.repository.RetentionFixture.followupCard;
+import static com.widyu.retention.repository.RetentionFixture.guardianResponse;
 import static com.widyu.retention.repository.RetentionFixture.heartRate;
+import static com.widyu.retention.repository.RetentionFixture.incident;
+import static com.widyu.retention.repository.RetentionFixture.labelAnnotation;
 import static com.widyu.retention.repository.RetentionFixture.locationFix;
 import static com.widyu.retention.repository.RetentionFixture.notification;
 import static com.widyu.retention.repository.RetentionFixture.outbox;
+import static com.widyu.retention.repository.RetentionFixture.outboxFor;
+import static com.widyu.retention.repository.RetentionFixture.responseAttempt;
 import static com.widyu.retention.repository.RetentionFixture.senior;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.widyu.fcm.FcmNotification;
 import com.widyu.fcm.FcmOutbox;
+import com.widyu.followup.FollowupCard;
 import com.widyu.fcm.MemberFcmToken;
 import com.widyu.global.config.JpaAuditingConfig;
+import com.widyu.incident.Incident;
+import com.widyu.incident.IncidentLabel;
 import com.widyu.member.Member;
 import com.widyu.retention.application.RetentionTarget;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,7 +41,7 @@ import org.springframework.test.context.ActiveProfiles;
 @DataJpaTest
 @ActiveProfiles("test")
 @Import({JpaAuditingConfig.class, RetentionPurgeRepository.class})
-@DisplayName("보관 기간 경과 건수 조회 테스트")
+@DisplayName("보관 기간 경과 건수 조회와 삭제 테스트")
 class RetentionPurgeRepositoryTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 12, 3, 30);
@@ -173,6 +185,148 @@ class RetentionPurgeRepositoryTest {
         // then
         assertThat(count).isEqualTo(1);
         assertThat(target.exemptsParticipants()).isFalse();
+    }
+
+    @Test
+    @DisplayName("모든 삭제 대상의 고르기와 삭제 문장이 빈 테이블에서 0건을 반환한다")
+    void 모든_삭제_대상의_고르기와_삭제_문장이_빈_테이블에서_0건을_반환한다() {
+        for (RetentionTarget target : RetentionTarget.values()) {
+            // given
+            LocalDateTime cutoff = target.cutoff(NOW);
+            long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+
+            // when
+            retentionPurgeRepository.lockParticipants();
+            List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
+            long deleted = retentionPurgeRepository.deleteByIds(target, List.of(1L), bound, cutoff, NOW);
+
+            // then
+            assertThat(ids).as(target.table()).isEmpty();
+            assertThat(deleted).as(target.table()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("지울 PK는 세는 조건과 같은 행을 고르고 커서 뒤에서 한도만큼만 고른다")
+    void 지울_PK는_세는_조건과_같은_행을_고르고_커서_뒤에서_한도만큼만_고른다() {
+        // given
+        RetentionTarget target = RetentionTarget.HEART_RATE_EVENT;
+        LocalDateTime cutoff = target.cutoff(NOW);
+        Member participant = entityManager.persist(senior("01011110006"));
+        Member ordinary = entityManager.persist(senior("01011110007"));
+        entityManager.persist(activeParticipation(participant, "part-0003"));
+        persistHeartRate(ordinary, cutoff.minusDays(2));
+        persistHeartRate(participant, cutoff.minusDays(2).plusSeconds(1));
+        persistHeartRate(ordinary, cutoff.minusDays(1));
+        persistHeartRate(ordinary, cutoff.minusSeconds(1));
+        persistHeartRate(ordinary, cutoff);
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+
+        // when
+        List<Long> all = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
+        List<Long> afterFirst = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, all.get(0), 1);
+
+        // then
+        assertThat(all).hasSize((int) retentionPurgeRepository.countTargets(target, bound, cutoff, NOW));
+        assertThat(all).hasSize(3).isSorted();
+        assertThat(afterFirst).containsExactly(all.get(1));
+    }
+
+    @Test
+    @DisplayName("고른 PK를 지울 때 조건을 다시 걸어 고른 뒤 참가자가 된 회원과 기간 안의 행은 남긴다")
+    void 고른_PK를_지울_때_조건을_다시_걸어_고른_뒤_참가자가_된_회원과_기간_안의_행은_남긴다() {
+        // given
+        RetentionTarget target = RetentionTarget.HEART_RATE_EVENT;
+        LocalDateTime cutoff = target.cutoff(NOW);
+        Member participant = entityManager.persist(senior("01011110008"));
+        Member ordinary = entityManager.persist(senior("01011110009"));
+        persistHeartRate(ordinary, cutoff.minusDays(1));
+        persistHeartRate(participant, cutoff.minusDays(1).plusSeconds(1));
+        persistHeartRate(ordinary, cutoff.plusDays(1));
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+        List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
+        entityManager.persistAndFlush(activeParticipation(participant, "part-0004"));
+
+        // when
+        long deleted = retentionPurgeRepository.deleteByIds(target, ids, bound, cutoff, NOW);
+
+        // then
+        assertThat(ids).hasSize(2);
+        assertThat(deleted).isEqualTo(1);
+        assertThat(rows("heart_rate_event")).isEqualTo(2);
+        assertThat(retentionPurgeRepository.countTargets(target, bound, cutoff, NOW)).isZero();
+        assertThat(retentionPurgeRepository.countExempt(target, bound, cutoff, NOW)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("발송 대기 행이 가리키는 알림센터 항목은 만료됐어도 고르지도 지우지도 않는다")
+    void 발송_대기_행이_가리키는_알림센터_항목은_만료됐어도_고르지도_지우지도_않는다() {
+        // given
+        RetentionTarget target = RetentionTarget.FCM_NOTIFICATION;
+        LocalDateTime created = NOW.minusDays(100);
+        MemberFcmToken token = entityManager.persist(fcmToken(entityManager.persist(senior("01011110010"))));
+        FcmNotification free = notification("evt-free", NOW.minusDays(1));
+        FcmNotification referenced = notification("evt-ref", NOW.minusDays(1));
+        persistWithCreatedAt(free, "fcm_notification", "id", created);
+        persistWithCreatedAt(referenced, "fcm_notification", "id", created);
+        entityManager.persistAndFlush(outboxFor(token, referenced.getId()));
+        LocalDateTime cutoff = target.cutoff(NOW);
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+
+        // when
+        List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
+        long deleted = retentionPurgeRepository.deleteByIds(target,
+                List.of(free.getId(), referenced.getId()), bound, cutoff, NOW);
+
+        // then
+        assertThat(ids).containsExactly(free.getId());
+        assertThat(deleted).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM fcm_notification", Long.class))
+                .containsExactly(referenced.getId());
+        assertThat(rows("fcm_outbox")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("사건을 지우면 딸린 표 6개의 그 사건 행을 함께 지우고 다른 사건의 행은 남긴다")
+    void 사건을_지우면_딸린_표_6개의_그_사건_행을_함께_지우고_다른_사건의_행은_남긴다() {
+        // given
+        RetentionTarget target = RetentionTarget.INCIDENT;
+        LocalDateTime cutoff = target.cutoff(NOW);
+        Incident expired = persistIncidentWithChildren("inc-del", 10L);
+        persistIncidentWithChildren("inc-keep", 10L);
+        jdbcTemplate.update("UPDATE incident SET created_at = ? WHERE incident_id = ?",
+                cutoff.minusDays(1), expired.getId());
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+
+        // when
+        long deleted = retentionPurgeRepository.deleteByIds(target, List.of(expired.getId()), bound, cutoff, NOW);
+
+        // then
+        assertThat(deleted).isEqualTo(1);
+        for (String table : List.of("incident", "followup_card", "followup_answer", "incident_label",
+                "label_annotation", "incident_response_attempt", "incident_guardian_response")) {
+            assertThat(rows(table)).as(table).isEqualTo(1);
+        }
+        assertThat(jdbcTemplate.queryForList("SELECT incident_ref FROM followup_card", String.class))
+                .containsExactly("inc-keep");
+        assertThat(jdbcTemplate.queryForList("SELECT incident_ref FROM incident_label", String.class))
+                .containsExactly("inc-keep");
+    }
+
+    private Incident persistIncidentWithChildren(String incidentRef, Long memberId) {
+        Incident incident = entityManager.persist(incident(incidentRef, memberId));
+        FollowupCard card = entityManager.persist(followupCard(incidentRef, memberId));
+        entityManager.persist(followupAnswer(card));
+        IncidentLabel label = entityManager.persist(IncidentLabel.unreviewed(incidentRef));
+        entityManager.persist(labelAnnotation(label));
+        entityManager.persist(responseAttempt(incident.getId()));
+        entityManager.persist(guardianResponse(incident.getId()));
+        entityManager.flush();
+        return incident;
+    }
+
+    private long rows(String table) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
     }
 
     private long countTargets(RetentionTarget target) {
