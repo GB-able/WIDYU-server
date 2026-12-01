@@ -4,6 +4,8 @@ import com.widyu.retention.application.WithdrawnMemberPurgeStep;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -21,23 +23,27 @@ public class WithdrawnMemberPurgeRepository {
     private static final String OTHERS_ALBUM_COMMENTS = "member_id = :memberId AND content <> :masked"
             + " AND album_id NOT IN (SELECT album_id FROM album WHERE member_id = :memberId)";
 
+    /** 이름 뒤에 붙은 「이전상태 → 새상태」. 이름 없는 지금 형식은 맞지 않는다. 이름에 공백이 있어도 끝의 두 상태만 잡는다. */
+    private static final Pattern NAMED_STATUS_DETAIL = Pattern.compile(".+ (\\S+ → \\S+)");
+
     private final NamedParameterJdbcTemplate jdbc;
 
     /**
-     * 탈퇴 시각이 컷오프보다 앞서고 아직 지우지 않은 회원. 관리자 정지는 탈퇴 시각이 없어 고르지 않는다.
-     * 회차 내보내기가 대기 중이거나 만드는 중인 회원은 다음 날로 미룬다. 아직 S3 키가 없어 지금 지우면
-     * 워커가 나중에 올린 zip이 남는다(LLD-0187 5.2). 소셜 연동 해제가 아직 대기 중인 회원도 미룬다.
+     * 탈퇴 시각이 컷오프보다 앞서고 아직 지우지 않은 회원을 {@code afterId} 다음부터 ID 순으로 고른다. 관리자 정지는 탈퇴
+     * 시각이 없어 고르지 않는다. 회차 내보내기가 대기 중이거나 만드는 중인 회원과 소셜 연동 해제가 대기 중인 회원은
+     * 다음 날로 미룬다(LLD-0187 5.1). 고른 뒤 시작된 내보내기는 {@link #lockRunsAndHasActiveExport}가 다시 본다.
      */
-    // ponytail: 고른 뒤 그 회원 정리 전에 내보내기가 새로 시작되는 틈은 막지 않는다. 탈퇴 30일 뒤 회차 내보내기는 드물다
-    public List<Long> findDueMemberIds(LocalDateTime cutoff, int limit) {
+    public List<Long> findDueMemberIds(LocalDateTime cutoff, long afterId, int limit) {
         return jdbc.queryForList(
                 "SELECT m.id FROM member m WHERE m.withdrawn_at < :cutoff AND m.personal_data_purged_at IS NULL"
+                        + " AND m.id > :afterId"
                         + " AND NOT EXISTS (SELECT 1 FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
                         + " WHERE r.member_id = m.id AND e.status IN ('QUEUED', 'RUNNING'))"
                         + " AND NOT EXISTS (SELECT 1 FROM social_unlink_task t"
                         + " WHERE t.member_id = m.id AND t.status = 'PENDING')"
                         + " ORDER BY m.id LIMIT :limit",
-                new MapSqlParameterSource().addValue("cutoff", cutoff).addValue("limit", limit),
+                new MapSqlParameterSource().addValue("cutoff", cutoff).addValue("afterId", afterId)
+                        .addValue("limit", limit),
                 Long.class);
     }
 
@@ -50,6 +56,42 @@ public class WithdrawnMemberPurgeRepository {
                 "SELECT id FROM member WHERE id = :memberId AND withdrawn_at < :cutoff"
                         + " AND personal_data_purged_at IS NULL FOR UPDATE",
                 member(memberId).addValue("cutoff", cutoff), Long.class).isEmpty();
+    }
+
+    /**
+     * 그 회원의 회차 행을 쓰기 잠금하고 대기 중이거나 만드는 중인 내보내기가 있는지 본다. 내보내기 요청도 같은 회차 행을
+     * 쓰기 잠금한 뒤 대기 행을 저장하므로, 잠근 뒤에는 새 내보내기가 생기지 않고 정리가 커밋되면 요청은 회차를 찾지
+     * 못한다. 고른 뒤 잠그기 전에 시작된 내보내기는 여기서 보고 그 회원을 미룬다.
+     */
+    public boolean lockRunsAndHasActiveExport(Long memberId) {
+        jdbc.queryForList("SELECT id FROM collection_run WHERE member_id = :memberId FOR UPDATE",
+                member(memberId), Long.class);
+        Long active = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
+                        + " WHERE r.member_id = :memberId AND e.status IN ('QUEUED', 'RUNNING')",
+                member(memberId), Long.class);
+        return active != null && active > 0;
+    }
+
+    /**
+     * 관리자 상태 변경 감사 로그의 옛 상세(「이름 이전상태 → 새상태」)에서 이름을 걷어 상태 변화만 남긴다. 감사 로그는
+     * 남기는 기록이라 대상 회원은 ID로만 남아야 한다(ADR-0043 결정 7). 지금 상세는 이름 없이 저장한다.
+     */
+    public long stripNameFromStatusAuditLogs(Long memberId) {
+        List<Map<String, Object>> logs = jdbc.queryForList(
+                "SELECT audit_log_id, detail FROM admin_audit_log WHERE action = 'MEMBER_STATUS_CHANGE'"
+                        + " AND target_type = 'MEMBER' AND target_id = :memberId AND detail IS NOT NULL",
+                member(memberId));
+        long stripped = 0;
+        for (Map<String, Object> log : logs) {
+            Matcher named = NAMED_STATUS_DETAIL.matcher((String) log.get("detail"));
+            if (named.matches()) {
+                stripped += jdbc.update("UPDATE admin_audit_log SET detail = :detail WHERE audit_log_id = :id",
+                        new MapSqlParameterSource().addValue("detail", named.group(1))
+                                .addValue("id", log.get("audit_log_id")));
+            }
+        }
+        return stripped;
     }
 
     /**

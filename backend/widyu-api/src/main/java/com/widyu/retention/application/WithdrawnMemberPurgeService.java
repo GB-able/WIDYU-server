@@ -27,9 +27,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class WithdrawnMemberPurgeService {
 
     static final Period GRACE = Period.ofDays(30);
-    // ponytail: 하룻밤 100명. 밀리면 다음 날 이어서 한다. 한 회원의 자료를 한 트랜잭션에 지우므로 센서 묶음이 아주 많으면 길어진다
-    static final int MEMBERS_PER_RUN = 100;
+    // ponytail: 한 회원의 자료를 한 트랜잭션에 지우므로 센서 묶음이 아주 많으면 길어진다
+    static final int MEMBERS_PER_PAGE = 100;
     static final String MASK_TARGET = "withdrawn.album_comment_mask";
+    static final String AUDIT_NAME_TARGET = "withdrawn.admin_audit_log_name";
     static final String FAILURE_TARGET = "withdrawn.member";
 
     private final WithdrawnMemberPurgeRepository repository;
@@ -40,7 +41,7 @@ public class WithdrawnMemberPurgeService {
     public void purge(LocalDateTime now) {
         LocalDateTime startedAt = LocalDateTime.now();
         LocalDateTime cutoff = now.minus(GRACE);
-        List<Long> memberIds = repository.findDueMemberIds(cutoff, MEMBERS_PER_RUN);
+        List<Long> memberIds = repository.findDueMemberIds(cutoff, 0L, MEMBERS_PER_PAGE);
         if (memberIds.isEmpty()) {
             return;
         }
@@ -52,21 +53,26 @@ public class WithdrawnMemberPurgeService {
             targets.add(step.logTarget());
         }
         targets.add(MASK_TARGET);
+        targets.add(AUDIT_NAME_TARGET);
         transaction.executeWithoutResult(status -> repository.startLog(runId, targets, cutoff, startedAt));
 
         int purged = 0;
         int failed = 0;
-        for (Long memberId : memberIds) {
-            try {
-                if (Boolean.TRUE.equals(transaction.execute(status -> purgeMember(memberId, cutoff, now, runId)))) {
-                    purged++;
+        // 실패한 회원 다음부터 이어 고른다. 앞쪽 회원이 계속 실패해도 뒤 회원이 막히지 않고, 실패 회원은 다음 날 다시 고른다.
+        while (!memberIds.isEmpty()) {
+            for (Long memberId : memberIds) {
+                try {
+                    if (Boolean.TRUE.equals(transaction.execute(status -> purgeMember(memberId, cutoff, now, runId)))) {
+                        purged++;
+                    }
+                } catch (RuntimeException e) {
+                    failed++;
+                    // 예외 메시지에는 SQL 값이 섞일 수 있어 클래스 이름만 남긴다(LLD-0136 6절).
+                    log.warn("[WITHDRAWAL_PURGE] 회원 자료 삭제 실패 memberId={} cause={}",
+                            memberId, e.getClass().getSimpleName());
                 }
-            } catch (RuntimeException e) {
-                failed++;
-                // 예외 메시지에는 SQL 값이 섞일 수 있어 클래스 이름만 남긴다(LLD-0136 6절).
-                log.warn("[WITHDRAWAL_PURGE] 회원 자료 삭제 실패 memberId={} cause={}",
-                        memberId, e.getClass().getSimpleName());
             }
+            memberIds = repository.findDueMemberIds(cutoff, memberIds.get(memberIds.size() - 1), MEMBERS_PER_PAGE);
         }
         if (failed > 0) {
             dataPurgeLogRepository.save(DataPurgeLog.deleted(
@@ -75,9 +81,9 @@ public class WithdrawnMemberPurgeService {
         log.info("[WITHDRAWAL_PURGE] cutoff={} members={} failed={}", cutoff, purged, failed);
     }
 
-    /** 고른 뒤 되살렸거나 이미 지운 회원이면 아무것도 하지 않고 false. */
+    /** 고른 뒤 되살렸거나 이미 지웠거나 회차 내보내기가 시작된 회원이면 아무것도 하지 않고 false. */
     private boolean purgeMember(Long memberId, LocalDateTime cutoff, LocalDateTime now, String runId) {
-        if (!repository.lockIfDue(memberId, cutoff)) {
+        if (!repository.lockIfDue(memberId, cutoff) || repository.lockRunsAndHasActiveExport(memberId)) {
             return false;
         }
         // 행을 지우기 전에 파일 목록을 읽는다. 작업은 이 트랜잭션과 함께 커밋되고 커밋 뒤 지워진다.
@@ -95,6 +101,7 @@ public class WithdrawnMemberPurgeService {
             addLogRows(runId, step.logTarget(), repository.delete(step, memberId), finishedAt);
         }
         addLogRows(runId, MASK_TARGET, repository.maskComments(memberId), finishedAt);
+        addLogRows(runId, AUDIT_NAME_TARGET, repository.stripNameFromStatusAuditLogs(memberId), finishedAt);
         repository.markPurged(memberId, now);
         return true;
     }

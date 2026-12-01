@@ -3,9 +3,14 @@ package com.widyu.retention.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.willReturn;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.verify;
 
+import com.widyu.admin.AdminAction;
+import com.widyu.admin.AdminAuditLog;
 import com.widyu.album.Album;
 import com.widyu.album.AlbumComment;
 import com.widyu.album.AlbumLike;
@@ -113,7 +118,7 @@ class WithdrawnMemberPurgeServiceTest {
         service.purge(NOW);
 
         // when
-        List<Long> due = repository.findDueMemberIds(NOW.minusDays(30), 100);
+        List<Long> due = repository.findDueMemberIds(NOW.minusDays(30), 0L, 100);
 
         // then
         assertThat(due).doesNotContain(fixture.due().getId());
@@ -179,7 +184,8 @@ class WithdrawnMemberPurgeServiceTest {
     void 고른_뒤_되살린_회원은_지우지_않는다() {
         // given: 대상을 고른 시점에는 탈퇴 상태였다
         Fixture fixture = fixture(false);
-        willReturn(List.of(fixture.due().getId())).given(repository).findDueMemberIds(any(), anyInt());
+        willReturn(List.of(fixture.due().getId()), List.of())
+                .given(repository).findDueMemberIds(any(), anyLong(), anyInt());
         jdbcTemplate.update("UPDATE member SET status = 'ACTIVE', withdrawn_at = NULL WHERE id = ?",
                 fixture.due().getId());
 
@@ -225,6 +231,62 @@ class WithdrawnMemberPurgeServiceTest {
         // then
         verify(s3ObjectDeletionTaskService).scheduleKeys(fixture.due().getId(),
                 List.of("exports/run-due/exp-due/run_run-due.zip"));
+    }
+
+    @Test
+    @DisplayName("고른 뒤 회차 내보내기가 시작된 회원은 회차를 잠근 뒤 다시 보고 미룬다")
+    void 고른_뒤_내보내기가_시작된_회원은_미룬다() {
+        // given: 대상을 고른 시점에는 내보내기가 없었다
+        Fixture fixture = fixture(true);
+        willReturn(List.of(fixture.due().getId()), List.of())
+                .given(repository).findDueMemberIds(any(), anyLong(), anyInt());
+        jdbcTemplate.update("UPDATE run_export SET status = 'QUEUED', s3_key = NULL");
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(albumsOf(fixture.due())).isEqualTo(1);
+        assertThat(rows("run_export")).isEqualTo(1);
+        assertThat(purgedAt(fixture.due())).isNull();
+    }
+
+    @Test
+    @DisplayName("앞 회원이 실패해도 뒤 회원을 지우고 실패 수를 남긴다")
+    void 앞_회원이_실패해도_뒤_회원을_지운다() {
+        // given
+        Fixture fixture = fixture(false);
+        Member later = withdrawn("01020000004", NOW.minusDays(31));
+        entityManager.flush();
+        willThrow(new IllegalStateException("삭제 실패")).given(repository).markPurged(eq(fixture.due().getId()), any());
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(purgedAt(fixture.due())).isNull();
+        assertThat(purgedAt(later)).isEqualTo(NOW);
+        assertThat(log(WithdrawnMemberPurgeService.FAILURE_TARGET).getErrorType()).isEqualTo("FAILED_MEMBERS=1");
+    }
+
+    @Test
+    @DisplayName("관리자 상태 변경 감사 로그의 옛 상세에서 탈퇴 회원 이름을 걷고 다른 회원 기록은 남긴다")
+    void 상태_변경_감사_로그에서_이름을_걷는다() {
+        // given
+        Fixture fixture = fixture(false);
+        AdminAuditLog dueLog = entityManager.persist(AdminAuditLog.of(1L, "운영자", AdminAction.MEMBER_STATUS_CHANGE,
+                "MEMBER", fixture.due().getId(), "김 시니어 ACTIVE → INACTIVE"));
+        AdminAuditLog otherLog = entityManager.persist(AdminAuditLog.of(1L, "운영자", AdminAction.MEMBER_STATUS_CHANGE,
+                "MEMBER", fixture.other().getId(), "가족 ACTIVE → INACTIVE"));
+        entityManager.flush();
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(auditDetail(dueLog)).isEqualTo("ACTIVE → INACTIVE");
+        assertThat(auditDetail(otherLog)).isEqualTo("가족 ACTIVE → INACTIVE");
+        assertThat(logRows(WithdrawnMemberPurgeService.AUDIT_NAME_TARGET)).isEqualTo(1L);
     }
 
     private Fixture fixture(boolean dueIsParticipant) {
@@ -309,6 +371,11 @@ class WithdrawnMemberPurgeServiceTest {
     private LocalDateTime purgedAt(Member member) {
         return jdbcTemplate.queryForObject(
                 "SELECT personal_data_purged_at FROM member WHERE id = ?", LocalDateTime.class, member.getId());
+    }
+
+    private String auditDetail(AdminAuditLog auditLog) {
+        return jdbcTemplate.queryForObject(
+                "SELECT detail FROM admin_audit_log WHERE audit_log_id = ?", String.class, auditLog.getId());
     }
 
     private DataPurgeLog log(String target) {
