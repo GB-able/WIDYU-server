@@ -87,7 +87,7 @@ class HealthScheduleNotificationListenerTest {
     }
 
     @Test
-    @DisplayName("가족이 있는 어르신 일정이 임박하면 같은 회차에 가족 보호자마다 H01-C를 보낸다")
+    @DisplayName("가족이 있는 어르신 일정이 임박하면 같은 회차에 가족 보호자마다 일정 주인의 목표 탭으로 가는 H01-C를 보낸다")
     void 어르신_일정이_임박하면_가족_보호자마다_H01C를_보낸다() {
         // given
         HealthSchedule schedule = schedule(MemberType.SENIOR, 1L);
@@ -114,8 +114,10 @@ class HealthScheduleNotificationListenerTest {
         assertThat(guardian.centerBody()).isEqualTo("병원 진료 일정을 확인해보세요.");
         assertThat(guardian.dataForEnqueue("event-1"))
                 .containsEntry("seniorId", "1")
-                .containsEntry("deepLink", "/goal")
+                .containsEntry("deepLink", "/goal?seniorId=1")
                 .containsEntry("entityId", "10");
+        // 어르신 본인 알림의 딥링크는 템플릿 그대로다(#1200).
+        assertThat(captor.getAllValues().get(0).dataForEnqueue("event-0")).containsEntry("deepLink", "/goal");
         assertThat(guardian.relatedMemberId()).isEqualTo(1L);
         assertThat(captor.getAllValues().get(2).eventId()).isEqualTo(guardian.eventId()).isNotBlank();
     }
