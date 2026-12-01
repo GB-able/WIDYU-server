@@ -83,6 +83,10 @@ public class HeartRateAnomalyDetector {
         Iterator<Map.Entry<String, JsonNode>> fields = received.fields();
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> field = fields.next();
+            if (!isBaselineShape(field.getValue())) {
+                log.warn("심박 본인 기준 응답 형식 오류: memberId={}", memberId);
+                continue;
+            }
             try {
                 values.put(field.getKey(), objectMapper.convertValue(field.getValue(), AiHeartBaseline.class));
             } catch (IllegalArgumentException e) {
@@ -91,6 +95,21 @@ public class HeartRateAnomalyDetector {
             }
         }
         heartBaselineService.save(memberId, sent, values);
+    }
+
+    /**
+     * 두 bpm은 JSON 숫자, {@code established_on}은 키가 있고 날짜 문자열이나 null이어야 한다. 따옴표로 감싼 숫자를
+     * 바꿔 읽지 않고, 날짜 키가 빠진 응답이 저장된 날짜를 지우지 않게 한다(LLD-0208 3절).
+     */
+    private boolean isBaselineShape(JsonNode value) {
+        if (value == null || !value.isObject()) {
+            return false;
+        }
+        JsonNode establishedOn = value.get("established_on");
+        if (establishedOn == null || !(establishedOn.isNull() || establishedOn.isTextual())) {
+            return false;
+        }
+        return value.path("usual_bpm").isNumber() && value.path("spread_bpm").isNumber();
     }
 
     /**

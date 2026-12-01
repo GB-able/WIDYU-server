@@ -178,7 +178,7 @@ class HeartRateAnomalyDetectorTest {
         given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
                 .willReturn("{\"alert\":false,\"level\":\"NORMAL\",\"baselines\":{"
                         + "\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,\"established_on\":null},"
-                        + "\"NIGHT\":{\"usual_bpm\":\"invalid\",\"spread_bpm\":3.0}}}");
+                        + "\"NIGHT\":{\"usual_bpm\":\"invalid\",\"spread_bpm\":3.0,\"established_on\":null}}}");
 
         // when
         detector.detect(1L, measurement(), "UNKNOWN");
@@ -186,6 +186,24 @@ class HeartRateAnomalyDetectorTest {
         // then
         then(heartBaselineService).should().save(1L, Map.of(),
                 Map.of("DAY", new AiHeartBaseline(69.0, 4.2, null)));
+    }
+
+    @Test
+    @DisplayName("따옴표로 감싼 숫자나 날짜 키가 빠진 구간은 버린다")
+    void 따옴표로_감싼_숫자나_날짜_키가_빠진_구간은_버린다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":\"69.0\",\"spread_bpm\":4.2,\"established_on\":null},"
+                        + "\"NIGHT\":{\"usual_bpm\":58.0,\"spread_bpm\":3.5}}}");
+
+        // when
+        detector.detect(1L, measurement(), "UNKNOWN");
+
+        // then: 날짜 키가 빠진 응답이 저장된 기준이 선 날짜를 지우지 않는다
+        then(heartBaselineService).should().save(1L, Map.of(), Map.of());
     }
 
     @Test
