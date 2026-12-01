@@ -1,0 +1,38 @@
+name: Server change digest to Slack
+
+# 앱 대응이 필요 없는 서버 기능, 버그 변경을 평일 아침 한 메시지로 묶어 팀 슬랙에 보낸다(#1228).
+# 앱 대응이 필요한 변경은 deploy-dev.yml이 배포 직후 따로 보낸다. PR마다 알리면 하루 20건이 넘는 날이 있어서다.
+# 범위: 직전 묶음 시각에 마지막이던 성공 배포 커밋 다음부터 지금 마지막 성공 배포 커밋까지. 보낼 것이 없으면 보내지 않는다.
+on:
+  schedule:
+    - cron: "0 0 * * 1-5" # 평일 09:00 KST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: server-change-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout notification script
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Send digest
+        env:
+          DIGEST: "1"
+          SLACK_SERVER_CHANGES_WEBHOOK_URL: ${{ secrets.SLACK_SERVER_CHANGES_WEBHOOK_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEPLOY_WORKFLOW: deploy-dev.yml
+          DIGEST_WORKFLOW: server-change-digest.yml
+        run: python3 -I scripts/ci/notify-slack-merged-pr.py
