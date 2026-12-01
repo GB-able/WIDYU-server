@@ -101,6 +101,7 @@ annotation은 `summary`(Discord 제목), `description`(의미와 먼저 볼 곳)
 
 - 배포: `docker-compose.dev-server.yml`의 Grafana가 provisioning을 다시 읽어야 한다. 개발 배포 워크플로가 컨테이너를 다시 띄우면 적용된다. relay 이미지도 다시 빌드된다.
 - 한계: 평균 응답 시간은 소수의 느린 요청을 가린다. p95가 필요하면 `management.metrics.distribution.percentiles-histogram.http.server.requests=true`를 켜고 규칙을 바꾼다(지표 수가 늘어난다).
+- 한계: Grafana, Prometheus, relay가 앱과 같은 서버에 있다. 앱 컨테이너만 죽으면 알리지만, 서버 전체가 멈추거나 네트워크가 끊기면 알림도 함께 멈춘다. 이를 막으려면 서버 밖의 외부 감시가 필요하며 이 문서 범위가 아니다.
 - 한계: 기준값은 7일 관측에 맞췄다. 트래픽이 크게 바뀌면(실증 참가자 증가 등) 다시 정한다.
 
 ## 9. 미결정 사항 (Open Questions)
