@@ -58,6 +58,14 @@ class NotifySlackMergedPrTest(unittest.TestCase):
         signed = json.loads(run(PR_BODY="## 앱 영향\n없습니다.\n\n🤖 Generated with [Claude Code](https://claude.com)").stdout)
         self.assertNotIn("Generated with", signed["text"])
 
+    def test_markdown_table_becomes_bullets_without_header(self):
+        body = ("## 한눈에 보기\n요약\n\n## 앱 영향\n| 필드 | 변경 |\n| --- | --- |\n"
+                "| `icon` | 새 필드 |\n| `category` | 탭 값 |")
+        text = json.loads(run(PR_BODY=body).stdout)["text"]
+        self.assertIn("• `icon` / 새 필드\n• `category` / 탭 값", text)
+        self.assertNotIn("| ---", text)
+        self.assertNotIn("필드 / 변경", text)
+
     def test_body_without_summary_section_falls_back_to_first_paragraph(self):
         text = json.loads(run(PR_BODY="## 배경\n\n첫 문단 설명입니다.\n\n## 검증\n- 통과").stdout)["text"]
         self.assertIn("첫 문단 설명입니다.", text)

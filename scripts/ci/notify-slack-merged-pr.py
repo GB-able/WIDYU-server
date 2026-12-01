@@ -90,9 +90,33 @@ def escape(text):
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+TABLE_SEPARATOR = re.compile(r"^\|[\s:|-]+\|$")
+
+
+def tables_to_bullets(text):
+    """슬랙은 마크다운 표를 그리지 못한다. 머리행과 구분행을 버리고 각 행을 한 줄 항목으로 바꾼다."""
+    lines = text.split("\n")
+    result = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            result.append(line)
+            continue
+        if TABLE_SEPARATOR.match(stripped):
+            continue
+        following = ""
+        if index + 1 < len(lines):
+            following = lines[index + 1].strip()
+        if TABLE_SEPARATOR.match(following):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|") if cell.strip()]
+        result.append("• " + " / ".join(cells))
+    return "\n".join(result)
+
+
 def to_slack(text):
-    """GitHub 마크다운의 굵게, 링크를 슬랙 mrkdwn으로 바꾸고 슬랙 제어 문자를 이스케이프한다."""
-    text = LINK.sub(lambda m: f"<{m.group(2)}|{m.group(1)}>", escape(text))
+    """GitHub 마크다운의 표, 굵게, 링크를 슬랙 mrkdwn으로 바꾸고 슬랙 제어 문자를 이스케이프한다."""
+    text = LINK.sub(lambda m: f"<{m.group(2)}|{m.group(1)}>", escape(tables_to_bullets(text)))
     return BOLD.sub(r"*\1*", text)
 
 
