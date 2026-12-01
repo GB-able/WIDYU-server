@@ -15,7 +15,9 @@ import com.widyu.album.Album;
 import com.widyu.album.AlbumComment;
 import com.widyu.album.AlbumLike;
 import com.widyu.auth.SocialUnlinkTask;
+import com.widyu.fcm.FcmCategory;
 import com.widyu.fcm.FcmNotification;
+import com.widyu.fcm.FcmOutbox;
 import com.widyu.fcm.MemberFcmToken;
 import com.widyu.global.config.JpaAuditingConfig;
 import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionTaskService;
@@ -287,6 +289,46 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(auditDetail(dueLog)).isEqualTo("ACTIVE → INACTIVE");
         assertThat(auditDetail(otherLog)).isEqualTo("가족 ACTIVE → INACTIVE");
         assertThat(logRows(WithdrawnMemberPurgeService.AUDIT_NAME_TARGET)).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("탈퇴자가 가족에게 보낸 메시지의 발송 사본은 지우고 가족의 알림센터 기록은 남긴다")
+    void 탈퇴자가_보낸_메시지의_발송_사본을_지운다() {
+        // given
+        Fixture fixture = fixture(false);
+        MemberFcmToken familyToken = entityManager.persist(MemberFcmToken.builder()
+                .token("family-token").member(fixture.other()).active(true).build());
+        FcmNotification received = entityManager.persist(FcmNotification.builder()
+                .recipientMember(fixture.other()).memberFcmToken(familyToken).title("응원 메시지").build());
+        LocalDateTime anyTime = NOW.minusDays(40);
+        entityManager.persist(FcmOutbox.builder()
+                .recipientMember(fixture.other()).memberFcmToken(familyToken).notificationId(received.getId())
+                .relatedMemberId(fixture.due().getId()).title("응원 메시지").fcmCategory(FcmCategory.HEART_MESSAGE)
+                .state(FcmOutbox.State.SENT).availableAt(anyTime).expiresAt(anyTime).build());
+        entityManager.flush();
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(rows("fcm_outbox")).isZero();
+        assertThat(rowsOf("fcm_notification", "recipient_member_id", fixture.other())).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("줄바꿈이 든 이름이 담긴 옛 감사 로그도 이름을 걷는다")
+    void 줄바꿈이_든_이름도_감사_로그에서_걷는다() {
+        // given
+        Fixture fixture = fixture(false);
+        AdminAuditLog dueLog = entityManager.persist(AdminAuditLog.of(1L, "운영자", AdminAction.MEMBER_STATUS_CHANGE,
+                "MEMBER", fixture.due().getId(), "김\n시니어 ACTIVE → INACTIVE"));
+        entityManager.flush();
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(auditDetail(dueLog)).isEqualTo("ACTIVE → INACTIVE");
     }
 
     private Fixture fixture(boolean dueIsParticipant) {

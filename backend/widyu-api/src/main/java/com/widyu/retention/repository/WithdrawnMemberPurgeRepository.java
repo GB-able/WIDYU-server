@@ -23,8 +23,8 @@ public class WithdrawnMemberPurgeRepository {
     private static final String OTHERS_ALBUM_COMMENTS = "member_id = :memberId AND content <> :masked"
             + " AND album_id NOT IN (SELECT album_id FROM album WHERE member_id = :memberId)";
 
-    /** 이름 뒤에 붙은 「이전상태 → 새상태」. 이름 없는 지금 형식은 맞지 않는다. 이름에 공백이 있어도 끝의 두 상태만 잡는다. */
-    private static final Pattern NAMED_STATUS_DETAIL = Pattern.compile(".+ (\\S+ → \\S+)");
+    /** 이름 뒤에 붙은 「이전상태 → 새상태」. 이름 없는 지금 형식은 맞지 않는다. 이름에 공백, 줄바꿈이 있어도 끝의 두 상태만 잡는다. */
+    private static final Pattern NAMED_STATUS_DETAIL = Pattern.compile(".+ (\\S+ → \\S+)", Pattern.DOTALL);
 
     private final NamedParameterJdbcTemplate jdbc;
 

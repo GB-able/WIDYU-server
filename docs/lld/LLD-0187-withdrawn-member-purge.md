@@ -63,7 +63,7 @@ FK를 가리키는 쪽부터 지운다. 조건은 이 enum에만 있다.
 | 탈퇴자 앨범 | `album_comment`(답글 먼저, 다음 원댓글), `album_like`, `album_view`, `album_unlock`, `album_duration`, `album_media_url`, `album_thumbnail_url`, `album` | 탈퇴자가 올린 앨범에 딸린 행 전부 |
 | 복약 | `medication_proof_images`, `medication_proof`, `medicine_schedule_detail`, `medicine_category`, `medicine_schedule` | 회원의 일정과 인증 |
 | 일상 | `health_schedule`, `walk`, `address_bookmark`, `parent_location`, `senior_stay_state`, `member_notification_setting` | `member_id` |
-| 알림 | `fcm_outbox`, `fcm_notification`, `member_fcm_token` | 받는 사람이 회원이거나 회원의 기기 토큰을 가리키는 행 |
+| 알림 | `fcm_outbox`, `fcm_notification`, `member_fcm_token` | 받는 사람이 회원이거나 회원의 기기 토큰을 가리키는 행. 발송 대기는 탈퇴자가 관련 회원(`related_member_id`)인 행도 지운다. 탈퇴자가 가족에게 보낸 메시지의 발송 사본에 이름과 미리보기가 남아서다(보내는 중인 `CLAIMED` 행은 남김). 받은 가족의 알림센터 행은 남긴다(2026-12-01 Codex 검수) |
 | 계정 | `social_refresh_token`, `social_account`, `local_account`, `family_membership` | 회원의 계정과 가족 연결 |
 | 위치 열람 | `location_access_log` | `senior_member_id`. 탈퇴 보호자가 본 행(`viewer_member_id`)은 어르신의 열람 확인 자료라 남긴다 |
 | 어르신 프로필 | `point_history`, `senior_profile` | 주소, 생년월일, 포인트 |
@@ -133,6 +133,7 @@ ADR-0043 대안 3은 전체 센서 정리(약 81만 행)에 큐를 기각했다.
 - 기존 삭제 작업 큐(`S3ObjectDeletionTaskService.schedule`)는 주소에서 키를 뽑지 못하면 WARN만 남긴다. 저장된 주소의 호스트가 지금 `S3_BASE_URL`과 다르면 그 사진은 S3에 남고, 행은 지워져 다시 시도할 수 없다(Codex 8차 검수). 앨범 삭제 등 기존 경로와 같은 동작이고 주소 형식은 한 가지만 써 왔으므로 수용한다.
 - DB 장애 중 저하 경로로 보낸 위급 알림의 Redis Stream(`fcm:degraded:stream`) 항목은 건수 기준으로만 잘려, 어르신 이름과 보호자 토큰이 30일 뒤에도 남을 수 있다. 탈퇴 직전에 쌓여 재시도 중인 저하 경로 알림이 탈퇴 뒤 이전 보호자에게 갈 수도 있다(Codex 8차 검수). DB 장애 중에만 쓰는 경로이고 직전까지 가족이던 보호자라 수용하고, 스트림 보존 기간은 저하 경로(LLD-0087) 후속으로 정한다.
 - 탈퇴 어르신의 프로필이 이 작업으로 지워진 뒤에도 가족 권한 확인(`FamilyAccessService`, `@ValidateFamilyAccess`)과 홈 카드(`GuardianHomeService`)를 거치는 보호자 요청은 탈퇴 직후와 같은 403이다. 이 둘은 프로필을 찾기 전에 회원 행의 탈퇴 시각을 본다(2026-11-30 Codex 3, 5차 검수). 이 둘을 거치지 않는 방장의 가족 구성원 삭제(404)와 위치 조회(400)는 위 「일부 요청은 403이 아니라 다른 오류다」 항목의 예외다.
+- `withdrawn_at`이 생기기 전(LLD-0137)에 탈퇴한 회원은 탈퇴 시각이 비어 있어 이 작업이 고르지 않는다(2026-12-01 Codex 검수). 백필 스크립트(`scripts/mysql/alter_member_withdrawn_at.sql`)는 있지만 기준 시각(`updated_at`으로 채울지, 적용 시각으로 채워 30일을 새로 줄지)이 LLD-0137 9절 3번 사용자 결정으로 남아 있어 V11에 넣지 않았다. 운영 서버가 없어 개발 DB에만 해당하고, 결정이 나면 새 버전 파일로 백필한다.
 - 고친 한계(2026-12-01 PR #1162 리뷰): 고른 뒤 시작된 회차 내보내기는 5.2 0번이 회차 행을 잠근 뒤 다시 본다(옛 Codex 4차 지적). 앞쪽 회원이 계속 실패해도 5.1 1번이 그 다음 ID부터 이어 골라 뒤 회원이 막히지 않는다(옛 Codex 4차 지적). 관리자 상태 변경 감사 로그의 옛 상세에 남은 이름은 5.2 4번이 걷는다(Codex 9차 지적).
 
 ## 6. 예외 / 에러 처리
