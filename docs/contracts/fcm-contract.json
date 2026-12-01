@@ -868,12 +868,5 @@
       "keys" : { }
     }
   },
-  "knownViolations" : {
-    "typed:HEALTH_SCHEDULE_UPCOMING:deeplink:GUARDIAN" : "#1200",
-    "untyped:SAFETY_SELF_CHECK:missing:deepLink" : "#1198",
-    "untyped:SAFETY_SELF_CHECK:missing:deliveryId" : "#1198",
-    "untyped:SAFETY_SELF_CHECK:missing:entityId" : "#1198",
-    "untyped:SAFETY_SELF_CHECK:missing:eventId" : "#1198",
-    "untyped:SAFETY_SELF_CHECK:unexpected:notificationId" : "#1198"
-  }
+  "knownViolations" : { }
 }

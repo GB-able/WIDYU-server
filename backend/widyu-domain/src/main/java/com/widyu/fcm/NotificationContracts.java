@@ -76,15 +76,9 @@ public final class NotificationContracts {
      * 키는 "경로:타입:규칙"이고, 경로 untyped는 DTO 타입 없이 data에만 타입을 실은 푸시, typed는 타입이 있는 푸시다.
      * 같은 타입의 정상 경로에서 같은 위반이 나면 면제하지 않는다.
      */
-    public static final Map<String, String> KNOWN_VIOLATIONS = Map.of(
-            "untyped:SAFETY_SELF_CHECK:missing:entityId", "#1198",
-            "untyped:SAFETY_SELF_CHECK:missing:eventId", "#1198",
-            "untyped:SAFETY_SELF_CHECK:missing:deepLink", "#1198",
-            "untyped:SAFETY_SELF_CHECK:unexpected:notificationId", "#1198",
-            // 공통 키 deliveryId는 조건부라 런타임이 내지 않는다. 낙상 경로는 타입이 없어 도착 확인 ID가 빠진다.
-            "untyped:SAFETY_SELF_CHECK:missing:deliveryId", "#1198",
-            // 런타임은 딥링크 값을 보지 않아 이 위반을 내지 않는다. 내보낸 계약 파일에서 앱 팀이 보도록 적는다.
-            "typed:HEALTH_SCHEDULE_UPCOMING:deeplink:GUARDIAN", "#1200");
+    // #1198(낙상 본인확인 타입과 사건 ID), #1200(보호자 건강 일정 딥링크)은 고쳐져 지웠다.
+    // 고친 위반을 남겨 두면 같은 회귀가 strict 검사를 통과하므로 고치는 PR에서 함께 지운다.
+    public static final Map<String, String> KNOWN_VIOLATIONS = Map.of();
 
     private static final Map<NotificationType, NotificationContract> CONTRACTS = new EnumMap<>(NotificationType.class);
 

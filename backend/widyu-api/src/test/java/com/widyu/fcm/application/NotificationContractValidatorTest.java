@@ -54,15 +54,17 @@ class NotificationContractValidatorTest {
     }
 
     @Test
-    @DisplayName("이슈로 등록한 알려진 위반은 strict 모드에서도 예외 없이 지표만 올린다")
-    void 알려진_위반은_strict에서도_예외가_발생하지_않는다() {
-        // given: 낙상 본인확인은 DTO 타입 없이 data에만 타입을 싣는다(#1198)
+    @DisplayName("고쳐진 낙상 본인확인이 다시 타입 없이 사건 ID를 빼고 나가면 strict 모드에서 예외가 난다")
+    void 고쳐진_위반이_다시_생기면_strict에서_예외가_발생한다() {
+        // given: #1198 전처럼 DTO 타입 없이 data에만 타입을 싣는 회귀
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         NotificationContractValidator validator = new NotificationContractValidator(true, registry);
 
         // when / then
-        assertThatCode(() -> validator.checkEnqueue(null, MemberType.SENIOR,
-                Map.of("notificationType", "SAFETY_SELF_CHECK"))).doesNotThrowAnyException();
+        assertThatThrownBy(() -> validator.checkEnqueue(null, MemberType.SENIOR,
+                Map.of("notificationType", "SAFETY_SELF_CHECK")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("missing:entityId");
         assertThat(registry.get(NotificationContractValidator.METRIC)
                 .tags("type", "SAFETY_SELF_CHECK", "rule", "missing:entityId").counter().count()).isEqualTo(1.0);
     }

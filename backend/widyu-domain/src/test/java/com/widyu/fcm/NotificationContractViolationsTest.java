@@ -181,8 +181,6 @@ class NotificationContractViolationsTest {
         assertThat(none).isNull();
         assertThat(oldKey).isEqualTo(NotificationType.HEALTH_SCHEDULE_UPCOMING);
         assertThat(rules).containsExactlyInAnyOrder("missing:eventId", "missing:deepLink", "missing:entityId");
-        assertThat(rules).allMatch(
-                rule -> NotificationContracts.KNOWN_VIOLATIONS.containsKey("untyped:" + resolved + ":" + rule));
     }
 
     @Test
