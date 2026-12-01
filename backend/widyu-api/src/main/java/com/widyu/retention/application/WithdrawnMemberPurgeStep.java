@@ -41,10 +41,11 @@ public enum WithdrawnMemberPurgeStep {
     MEMBER_NOTIFICATION_SETTING("member_notification_setting", "member_id = :memberId"),
 
     // 발송 대기가 알림센터 행과 기기 토큰을 가리키므로 먼저 지운다. 탈퇴자가 가족에게 보낸 메시지의 발송 사본도
-    // 이름과 미리보기를 담아 지운다. 받은 가족의 기록은 알림센터 행으로 남는다. 보내는 중(CLAIMED)인 행만 남긴다.
+    // 이름과 미리보기를 담아 지운다. 받은 가족의 기록은 알림센터 행으로 남는다. 보내는 중인 행을 지워도
+    // 발송 완료 처리(FcmOutboxTransactions.finish)는 사라진 행을 건너뛴다.
     FCM_OUTBOX("fcm_outbox",
             "recipient_member_id = :memberId"
-                    + " OR (related_member_id = :memberId AND state <> 'CLAIMED')"
+                    + " OR related_member_id = :memberId"
                     + " OR member_fcm_token_id IN (SELECT id FROM member_fcm_token WHERE member_id = :memberId)"
                     + " OR notification_id IN (SELECT id FROM fcm_notification WHERE recipient_member_id = :memberId)"),
     FCM_NOTIFICATION("fcm_notification",
