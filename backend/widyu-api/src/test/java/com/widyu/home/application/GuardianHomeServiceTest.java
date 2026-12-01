@@ -95,6 +95,21 @@ class GuardianHomeServiceTest {
                 .isEqualTo(ErrorCode.FORBIDDEN);
     }
 
+    @Test
+    @DisplayName("30일 뒤 삭제로 프로필이 없어진 탈퇴 어르신의 홈 카드를 열면 권한 예외가 발생한다")
+    void 프로필이_지워진_탈퇴_어르신의_홈_카드를_열면_권한_예외가_발생한다() {
+        // given
+        givenEmptyHomeCards();
+        memberRepository.findById(SENIOR_ID).orElseThrow().markWithdrawn(LocalDateTime.now());
+        given(seniorProfileRepository.findByMemberId(SENIOR_ID)).willReturn(Optional.empty());
+
+        // when & then
+        assertThatThrownBy(() -> guardianHomeService().getHomeCards(SENIOR_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
     private SeniorProfile seniorProfileOf(Long memberId) {
         return seniorProfileRepository.findByMemberId(memberId).orElseThrow();
     }

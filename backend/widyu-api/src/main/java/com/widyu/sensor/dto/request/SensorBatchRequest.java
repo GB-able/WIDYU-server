@@ -158,6 +158,8 @@ public record SensorBatchRequest(
     /**
      * 가속도·자이로 축. 값 배열 이름만 다르다(가속도 {@code mg}, 자이로 {@code mrads}).
      * 두 축은 시간축이 독립이라 샘플 수가 달라도 된다.
+     *
+     * <p>끝 세 값은 앱이 이 묶음을 만들며 버리거나 바로잡은 표본 수다(LLD-0205). 선택이며 없으면 null이다.
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Axis(
@@ -166,7 +168,10 @@ public record SensorBatchRequest(
             @JsonProperty("t0_elapsed_ns") String t0ElapsedNs,
             @JsonProperty("dt_ns") List<Long> dtNs,
             List<List<Integer>> mg,
-            List<List<Integer>> mrads
+            List<List<Integer>> mrads,
+            @JsonProperty("dup_dropped") Integer dupDropped,
+            Integer reordered,
+            @JsonProperty("stale_dropped") Integer staleDropped
     ) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)

@@ -49,6 +49,12 @@ retention:
     max-rows-per-table: ${RETENTION_PURGE_MAX_ROWS_PER_TABLE:300000}
     # 매일 03:30(Asia/Seoul).
     cron: ${RETENTION_PURGE_CRON:0 30 3 * * *}
+  # 탈퇴 30일 뒤 개인 자료 삭제(LLD-0187). 바로 지우고 지운 건수를 data_purge_log에 남긴다.
+  # false면 스케줄러 빈을 만들지 않는다(긴급 정지).
+  withdrawal-purge:
+    enabled: ${RETENTION_WITHDRAWAL_PURGE_ENABLED:true}
+    # 매일 03:50(Asia/Seoul). 보관 기간 정리(03:30) 뒤.
+    cron: ${RETENTION_WITHDRAWAL_PURGE_CRON:0 50 3 * * *}
 
 # 보호자의 심박 상태 조회 지연 재생(LLD-0198). 지금에서 이만큼 앞선 샘플을 1초 단위로 보여준다. 어르신 본인 조회는 지연하지 않는다.
 # 개발 서버 7일, 실시간 묶음 샘플 31,748개의 「측정 → 저장」 지연 p99가 9.8초라 10초로 둔다. 줄이면 묶음이 늦을 때 값이 멈춘다.

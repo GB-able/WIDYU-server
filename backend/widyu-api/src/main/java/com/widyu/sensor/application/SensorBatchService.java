@@ -526,7 +526,10 @@ public class SensorBatchService {
         if (request.acc() != null) {
             builder.accN(request.acc().n())
                     .accT0ElapsedNs(parseElapsedNs(request.acc().t0ElapsedNs()))
-                    .accFsHzRequested(request.acc().fsHzRequested());
+                    .accFsHzRequested(request.acc().fsHzRequested())
+                    .accDupDropped(request.acc().dupDropped())
+                    .accReordered(request.acc().reordered())
+                    .accStaleDropped(request.acc().staleDropped());
         }
         if (request.gyro() != null) {
             builder.gyroN(request.gyro().n())

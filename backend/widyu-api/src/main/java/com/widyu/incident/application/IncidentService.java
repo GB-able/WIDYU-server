@@ -63,7 +63,6 @@ import org.springframework.transaction.annotation.Isolation;
 @RequiredArgsConstructor
 public class IncidentService {
 
-    private static final String SELF_CHECK_SCHEME_PREFIX = "widyu://incident/";
     private static final long MILLIS_PER_SECOND = 1000L;
     private static final long MILLIS_PER_MINUTE = 60_000L;
 
@@ -530,22 +529,25 @@ public class IncidentService {
         return incidents.stream().map(IncidentResponse::from).toList();
     }
 
-    /** 본인확인 푸시. 건강값을 담지 않고 사건 식별자만 들려 보낸다. */
+    /**
+     * 본인확인 푸시. 건강값을 담지 않고 사건 식별자만 들려 보낸다. 위듀 앱은 data의 notificationType과
+     * entityId(사건 ID)로 확인 화면을 열므로 낙상도 심박과 같은 타입으로 보낸다(#1198).
+     */
     private FcmSendDto selfCheckMessage(Incident incident) {
+        String title;
+        String content;
         if (incident.getKind() == IncidentKind.FALL_SUSPECTED) {
-            return FcmSendDto.builder()
-                    .title("괜찮으세요?")
-                    .content("지금 상태를 알려주세요. 답이 없으면 가족에게 알립니다.")
-                    .fcmCategory(FcmCategory.INCIDENT_SELF_CHECK)
-                    .scheme(SELF_CHECK_SCHEME_PREFIX + incident.getIncidentRef())
-                    .data(Map.of("notificationType", NotificationType.SAFETY_SELF_CHECK.name()))
-                    .emergency(true)
-                    .build();
+            // 낙상 문구 정책은 심박 S01 범위 밖이라 기존 일반 문구를 유지한다(LLD-0070).
+            title = "괜찮으세요?";
+            content = "지금 상태를 알려주세요. 답이 없으면 가족에게 알립니다.";
+        } else {
+            NotificationCopy copy = NotificationCopy.of(NotificationType.SAFETY_SELF_CHECK, "S01", null);
+            title = copy.title();
+            content = copy.body();
         }
-        NotificationCopy copy = NotificationCopy.of(NotificationType.SAFETY_SELF_CHECK, "S01", null);
         return FcmSendDto.builder()
-                .title(copy.title())
-                .content(copy.body())
+                .title(title)
+                .content(content)
                 .fcmCategory(FcmCategory.INCIDENT_SELF_CHECK)
                 .notificationType(NotificationType.SAFETY_SELF_CHECK)
                 .eventId(incident.getIncidentRef())
