@@ -30,7 +30,7 @@ ADR-0042 결정 1은 서버가 매일 04:00에 지난 7일 쉬는 중 기록으�
 
 ### In scope
 - 변경 모듈: widyu-domain(엔티티 `HeartBaseline`), widyu-api
-- 새 테이블 `heart_baseline`(회원 × 낮·밤 한 행), Flyway `V14__heart_baseline.sql`
+- 새 테이블 `heart_baseline`(회원 × 낮·밤 한 행), Flyway `V17__heart_baseline.sql`
 - AI `POST /api/hr` 요청에 `baselines`를 싣고 응답의 `baselines`를 저장(`HeartRateAnomalyDetector`, `HeartBaselineService`)
 - 스위치 `ai.baseline-sync-enabled`(기본 false)
 
@@ -164,12 +164,12 @@ AI 재시작 시나리오: 재시작 전 응답으로 받은 기준이 DB에 있
 - [x] 모르는 구간, 값 누락, 날짜 형식 오류 항목은 버리고 나머지는 저장한다.
 - [x] 보낸 값과 같은 값이 돌아오면 쓰지 않는다.
 - [x] 읽기, 쓰기 중 DB가 실패해도 예외를 던지지 않는다.
-- [x] 빈 MySQL에 develop의 버전 파일과 V14를 모두 적용하면 Hibernate validate를 통과한다(`FlywayMigrationMySqlTest`).
+- [x] 빈 MySQL에 develop의 버전 파일과 V17을 모두 적용하면 Hibernate validate를 통과한다(`FlywayMigrationMySqlTest`).
 - [ ] AI가 `baselines`를 받고 돌려주도록 배포한 뒤 스위치를 켜고, AI 재시작 전후 같은 입력에 같은 판정이 나오는지 확인한다(AI 배포 뒤, 서버 단독 검증 불가).
 
 ## 8. 영향 범위 / 마이그레이션
 
-- 새 테이블 `heart_baseline`: `V14__heart_baseline.sql`. dev·prod는 `ddl-auto: validate`라 Flyway가 먼저 만든다.
+- 새 테이블 `heart_baseline`: `V17__heart_baseline.sql`. dev·prod는 `ddl-auto: validate`라 Flyway가 먼저 만든다.
 - `AiProperties`에 `baselineSyncEnabled`가 는다. 생성자를 쓰는 곳은 `HeartRateAnomalyDetectorTest` 하나다.
 - `HeartRateAnomalyDetector` 생성자에 `HeartBaselineService`가 는다. `HeartRateBatchService`는 바뀌지 않는다. `HeartRateService`는 DB 장애 저하 경로의 판정 호출 한 곳만 기준을 건너뛰는 호출로 바꾼다.
 - 스위치를 켜는 순서: (1) AI가 `baselines` 수용과 응답, 메모리 비었을 때 복원을 배포 (2) `AI_BASELINE_SYNC_ENABLED=true` (3) AI 재시작 전후 판정 비교 기록. 활동 상태 스위치(LLD-0138)보다 먼저 켜도 된다. 지금 AI는 `context=REST`일 때만 본인 기준을 쓰므로 그 전까지는 기준이 쌓이기만 한다.

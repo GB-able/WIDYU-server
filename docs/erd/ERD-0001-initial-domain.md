@@ -973,7 +973,7 @@ erDiagram
 
 | 날짜 | 테이블 | 변경 내용 | DDL |
 |------|--------|-----------|-----|
-| 2026-11-30 | `heart_baseline` | 신규 테이블 (LLD-0208). 회원별 낮, 밤(`period` VARCHAR) 평소 심박(`usual_bpm`), 변동 폭(`spread_bpm`), 기준이 선 날짜(`established_on`, 서기 전 NULL). AI가 계산해 응답으로 준 값을 저장한다 | `db/migration/V14__heart_baseline.sql` |
+| 2026-11-30 | `heart_baseline` | 신규 테이블 (LLD-0208). 회원별 낮, 밤(`period` VARCHAR) 평소 심박(`usual_bpm`), 변동 폭(`spread_bpm`), 기준이 선 날짜(`established_on`, 서기 전 NULL). AI가 계산해 응답으로 준 값을 저장한다 | `db/migration/V17__heart_baseline.sql` |
 | 2026-11-13 | `senior_stay_state` | 신규 테이블 (LLD-0141). 체류, 안전구역 판정 상태와 30분 알림 묶음. `alert_state` VARCHAR. 배포 때 서버가 예전 Redis 체류 키를 한 번 옮긴다(`location.stay-state.import-legacy-redis`) | `scripts/mysql/create_senior_stay_state.sql` |
 | 2026-11-23 | `member_withdrawal_request` | 표 삭제 (LLD-0186). 어르신 탈퇴가 본인 즉시 탈퇴로 바뀌어 운영자 처리 요청을 기록하지 않는다 | `db/migration/V10__drop_member_withdrawal_request.sql` |
 | 2026-11-14 | 전체 73개 테이블 | Flyway 기준 스키마. 개발 서버 덤프를 V1로 고정하고 이후 변경은 버전 파일로만 한다 (LLD-0154). 개발 서버는 V1을 적용된 것으로 표시하고, 빈 DB는 V1부터 적용한다. `senior_stay_state`도 V1에 들어 있다 | `db/migration/V1__baseline.sql` |
