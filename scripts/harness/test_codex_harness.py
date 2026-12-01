@@ -136,7 +136,7 @@ class HarnessTest(unittest.TestCase):
 
     def test_harness_change_selection_and_nonrecursive_static_check(self):
         for path in ("scripts/harness/removed.py", ".agents/skills/write/SKILL.md",
-                     "backend/AGENTS.md", ".codex/config.toml", ".github/workflows/ci.yml"):
+                     "backend/AGENTS.md", ".codex/config.toml", ".github/workflows/harness.yml"):
             self.assertTrue(verify.harness_changed([path]), path)
         self.write("scripts/harness/new_policy.py")
         with mock.patch.object(verify, "test_harness") as regression:

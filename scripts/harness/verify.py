@@ -60,7 +60,7 @@ def test_modules(root, modules):
 
 def harness_changed(paths):
     return any(p.startswith(("scripts/harness/", ".agents/skills/")) or
-               p in (".codex/config.toml", ".github/workflows/ci.yml") or
+               p in (".codex/config.toml", ".github/workflows/harness.yml") or
                Path(p).name == "AGENTS.md" for p in paths)
 
 
