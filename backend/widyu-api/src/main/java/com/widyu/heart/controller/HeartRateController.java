@@ -38,7 +38,8 @@ public class HeartRateController implements HeartRateDocs {
     public ApiResponseTemplate<HeartRateStatusResponse> getHeartRateStatus(
             @RequestParam(required = false) Long memberId
     ) {
-        HeartRateStatusResponse response = heartRateService.getHeartRateStatus(resolveMemberId(memberId));
+        HeartRateStatusResponse response = heartRateService.getHeartRateStatusForViewer(
+                securityUtil.getCurrentMemberId(), resolveMemberId(memberId));
         return ApiResponseTemplate.ok()
                 .code("HEART_2001")
                 .message("심박수 이상치 조회 완료")

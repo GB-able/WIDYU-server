@@ -46,6 +46,12 @@ retention:
     # 매일 03:30(Asia/Seoul).
     cron: ${RETENTION_PURGE_CRON:0 30 3 * * *}
 
+# 보호자의 심박 상태 조회 지연 재생(LLD-0198). 지금에서 이만큼 앞선 샘플을 1초 단위로 보여준다. 어르신 본인 조회는 지연하지 않는다.
+# 개발 서버 7일, 실시간 묶음 샘플 31,748개의 「측정 → 저장」 지연 p99가 9.8초라 10초로 둔다. 줄이면 묶음이 늦을 때 값이 멈춘다.
+heart:
+  status:
+    live-delay: ${HEART_STATUS_LIVE_DELAY:10s}
+
 # WebSocket 느린 처리 전용 실행기(LLD-0091). 스레드 수는 고정(core = max)이고 대기열이 차면 과부하 오류를 돌려준다.
 websocket:
   executor:

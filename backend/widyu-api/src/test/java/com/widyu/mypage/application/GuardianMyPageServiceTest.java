@@ -1286,6 +1286,41 @@ class GuardianMyPageServiceTest {
     }
 
     @Test
+    @DisplayName("방장이 시니어를 삭제할 때 그 사이 탈퇴로 가족에서 빠졌으면 FORBIDDEN 예외가 발생하고 지우지 않는다")
+    void 가족_멤버_삭제_잠금_사이_탈퇴한_시니어는_지우지_않는다() {
+        // given: 처음 읽을 때는 같은 가족이었지만 잠근 목록에는 없다
+        Member guardian = mock(Member.class);
+        FamilyMembership myMembership = mock(FamilyMembership.class);
+        Family family = mock(Family.class);
+        Member targetMember = mock(Member.class);
+        SeniorProfile targetSeniorProfile = mock(SeniorProfile.class);
+        SeniorProfile otherSeniorProfile = mock(SeniorProfile.class);
+        SeniorProfile anotherSeniorProfile = mock(SeniorProfile.class);
+
+        given(memberUtil.getCurrentMember()).willReturn(guardian);
+        given(guardian.getId()).willReturn(1L);
+        given(familyMembershipRepository.findByGuardianId(1L)).willReturn(Optional.of(myMembership));
+        given(myMembership.isLeader()).willReturn(true);
+        given(myMembership.getFamily()).willReturn(family);
+        given(family.getId()).willReturn(10L);
+        given(memberRepository.findById(2L)).willReturn(Optional.of(targetMember));
+        given(targetMember.getType()).willReturn(MemberType.SENIOR);
+        given(seniorProfileRepository.findByMemberId(2L)).willReturn(Optional.of(targetSeniorProfile));
+        given(targetSeniorProfile.getFamily()).willReturn(family);
+        given(targetSeniorProfile.getId()).willReturn(200L);
+        given(otherSeniorProfile.getId()).willReturn(201L);
+        given(anotherSeniorProfile.getId()).willReturn(202L);
+        given(seniorProfileRepository.findAllByFamilyIdWithLock(10L))
+                .willReturn(List.of(otherSeniorProfile, anotherSeniorProfile));
+
+        // when & then
+        assertThatThrownBy(() -> guardianMyPageService.deleteFamilyMember(2L))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+        verify(seniorProfileRepository, never()).deleteByIdDirectly(200L);
+    }
+
+    @Test
     @DisplayName("방장이 시니어를 삭제할 때 마지막 시니어이면 예외가 발생한다")
     void 가족_멤버_삭제_마지막_시니어_삭제_불가() {
         // given

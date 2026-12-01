@@ -49,12 +49,15 @@ public class JwtHandshakeInterceptor implements HandshakeInterceptor {
                 log.warn("WebSocket handshake 실패 - WS 토큰 만료 또는 존재하지 않음");
                 return false;
             }
+            // 활성 확인 전에 시각을 잡는다. 탈퇴 연결 닫기보다 먼저 확인을 통과한 연결만 등록 때 닫힌다(LLD-0186).
+            long checkedAtNanos = System.nanoTime();
             if (!activeMemberValidator.isActive(memberId)) {
                 log.warn("WebSocket handshake 실패 - 비활성 회원 memberId: {}", memberId);
                 return false;
             }
             attributes.put("memberId", memberId);
             attributes.put("memberRole", MemberRole.USER);
+            attributes.put(MemberWebSocketSessions.HANDSHAKE_AT_NANOS, checkedAtNanos);
             log.info("WebSocket handshake 성공 (WS 토큰) - memberId: {}", memberId);
             return true;
         } catch (UnsupportedEncodingException e) {
