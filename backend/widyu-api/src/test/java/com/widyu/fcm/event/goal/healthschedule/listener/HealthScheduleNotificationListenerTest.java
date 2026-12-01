@@ -125,11 +125,8 @@ class HealthScheduleNotificationListenerTest {
         assertThat(FcmContractAssertions.violations(captor.getAllValues().get(0), Recipient.SENIOR)).isEmpty();
         assertThat(FcmContractAssertions.deepLinkMatches(captor.getAllValues().get(0), Recipient.SENIOR)).isTrue();
         assertThat(FcmContractAssertions.violations(guardian, Recipient.GUARDIAN)).isEmpty();
-        // 알려진 위반(#1200): 보호자 딥링크에 seniorId가 없어 위듀케어가 일정 주인을 고르지 못한다.
-        // 고치면 이 검사가 실패하므로 isTrue로 바꾼다.
-        assertThat(FcmContractAssertions.deepLinkMatches(guardian, Recipient.GUARDIAN)).isFalse();
-        assertThat(com.widyu.fcm.NotificationContracts.KNOWN_VIOLATIONS)
-                .containsEntry("typed:HEALTH_SCHEDULE_UPCOMING:deeplink:GUARDIAN", "#1200");
+        // #1200이 고쳐져 보호자 딥링크에 일정 주인 seniorId가 실린다.
+        assertThat(FcmContractAssertions.deepLinkMatches(guardian, Recipient.GUARDIAN)).isTrue();
     }
 
     @Test
