@@ -1,12 +1,15 @@
-"""develop에 머지된 서버 PR을 앱 개발자가 읽기 쉬운 슬랙 메시지로 팀 채널에 보낸다(#1220).
+"""개발 서버 배포가 끝나면, 그 배포에 반영된 서버 PR을 앱 개발자가 읽기 쉬운 슬랙 메시지로 팀 채널에 보낸다(#1220, #1224).
 
 메시지 순서: 변경 요약(「한눈에 보기」) → 앱 대응 사항(「앱 대응」) → API 변경 상세(「API 변경 상세」) → 노션 요청.
 앱 개발자가 5초 안에 자기 할 일이 있는지, 30초 안에 무엇이 바뀌었는지 알게 하는 것이 목적이다.
 서버 내부 변경은 보내지 않는다. 앱 대응이 있거나, 내부 라벨 없이 Feature, bug 라벨일 때만 보낸다.
 
-입력(환경변수): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분), SLACK_SERVER_CHANGES_WEBHOOK_URL.
+배포 모드(DEPLOY_HEAD_SHA가 있을 때): 직전 성공 배포 커밋부터 이번 배포 커밋까지 머지된 PR을 GitHub API로 찾아 PR마다 보낸다.
+새 push가 이전 배포를 취소하면 한 번의 배포에 여러 PR이 들어가기 때문이다.
+  입력: DEPLOY_HEAD_SHA, GITHUB_REPOSITORY, GITHUB_TOKEN, DEPLOY_WORKFLOW(기본 deploy-dev.yml), SLACK_SERVER_CHANGES_WEBHOOK_URL
+단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분).
 DRY_RUN=1이면 보내지 않고 슬랙 JSON만 출력한다. 알림 실패가 워크플로를 실패시키지 않도록 항상 0으로 끝낸다.
-PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않고 환경변수로만 받는다.
+PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않는다.
 """
 import json
 import os
@@ -203,16 +206,66 @@ def build_payload(env):
     if links:
         refs = ", ".join(f"<{link}|노션 {index}>" for index, link in enumerate(links, 1))
         lines.append(f"📝 *노션 요청* {refs}")
-    lines.append(f"_작성: {env.get('PR_AUTHOR', '')} · 머지 완료 · 개발 서버 배포 예정_")
+    lines.append(f"_작성: {env.get('PR_AUTHOR', '')} · 개발 서버 배포 완료_")
     return {"text": "\n\n".join(lines), "unfurl_links": False, "unfurl_media": False}
 
 
-def main():
-    env = os.environ
-    if not should_notify(env):
-        print("Slack notification skipped: internal server change (no app work, no user-facing label)")
+def pr_env(pr):
+    """GitHub REST의 PR 객체를 단일 PR 모드와 같은 키로 바꾼다."""
+    return {
+        "PR_NUMBER": str(pr["number"]),
+        "PR_TITLE": pr.get("title") or "",
+        "PR_URL": pr.get("html_url") or "",
+        "PR_AUTHOR": (pr.get("user") or {}).get("login", ""),
+        "PR_BODY": pr.get("body") or "",
+        "PR_LABELS": ",".join(label["name"] for label in pr.get("labels") or []),
+    }
+
+
+def prs_in_deploy(commit_shas, prs):
+    """이번 배포 범위의 커밋으로 머지된 PR을 머지 순서대로 고른다."""
+    shas = set(commit_shas)
+    merged = [pr for pr in prs if pr.get("merged_at") and pr.get("merge_commit_sha") in shas]
+    return sorted(merged, key=lambda pr: pr["merged_at"])
+
+
+def github(path, token):
+    request = urllib.request.Request(f"https://api.github.com{path}", headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.loads(response.read())
+
+
+def deployed_prs(env):
+    """직전 성공 배포부터 이번 배포까지 develop에 머지된 PR. 직전 배포를 못 찾으면 이번 커밋의 PR만 본다."""
+    repo, token, head = env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"], env["DEPLOY_HEAD_SHA"]
+    workflow = env.get("DEPLOY_WORKFLOW", "deploy-dev.yml")
+    runs = github(f"/repos/{repo}/actions/workflows/{workflow}/runs?branch=develop&event=push"
+                  f"&status=success&per_page=10", token)["workflow_runs"]
+    previous = next((run["head_sha"] for run in runs if run["head_sha"] != head), None)
+    commit_shas = [head]
+    if previous:
+        compare = github(f"/repos/{repo}/compare/{previous}...{head}", token)
+        commit_shas = [commit["sha"] for commit in compare.get("commits", [])] or [head]
+    prs = github(f"/repos/{repo}/pulls?state=closed&base=develop&sort=updated&direction=desc&per_page=50", token)
+    return prs_in_deploy(commit_shas, prs)
+
+
+def send(payload, webhook):
+    request = urllib.request.Request(webhook, data=json.dumps(payload).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            print(f"Slack notification sent: HTTP {response.status}")
+    except Exception as error:  # 알림 실패는 배포 결과와 무관하다. URL은 출력하지 않는다.
+        print(f"Slack notification failed: {type(error).__name__}", file=sys.stderr)
+
+
+def notify(pr_values, env):
+    if not should_notify(pr_values):
+        print(f"Slack notification skipped for #{pr_values.get('PR_NUMBER')}: internal server change")
         return
-    payload = build_payload(env)
+    payload = build_payload(pr_values)
     if env.get("DRY_RUN") == "1":
         print(json.dumps(payload, ensure_ascii=False))
         return
@@ -220,13 +273,22 @@ def main():
     if not webhook:
         print("Slack notification skipped: SLACK_SERVER_CHANGES_WEBHOOK_URL is not set")
         return
-    request = urllib.request.Request(webhook, data=json.dumps(payload).encode(), method="POST",
-                                     headers={"Content-Type": "application/json"})
+    send(payload, webhook)
+
+
+def main():
+    env = os.environ
+    if not env.get("DEPLOY_HEAD_SHA"):
+        notify(env, env)
+        return
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            print(f"Slack notification sent: HTTP {response.status}")
-    except Exception as error:  # 알림 실패는 머지 결과와 무관하다. URL은 출력하지 않는다.
-        print(f"Slack notification failed: {type(error).__name__}", file=sys.stderr)
+        prs = deployed_prs(env)
+    except Exception as error:  # GitHub API 실패는 배포 결과와 무관하다.
+        print(f"Slack notification skipped: could not list deployed PRs ({type(error).__name__})", file=sys.stderr)
+        return
+    print(f"Deployed PRs: {[pr['number'] for pr in prs]}")
+    for pr in prs:
+        notify(pr_env(pr), env)
 
 
 if __name__ == "__main__":

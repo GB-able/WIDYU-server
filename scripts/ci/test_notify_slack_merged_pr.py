@@ -1,4 +1,5 @@
 """머지 PR 슬랙 알림 스크립트를 전송 없이(DRY_RUN) 실행해 메시지 모양과 건너뛰기 조건을 확인한다(#1220)."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,9 @@ import subprocess
 import unittest
 
 SCRIPT = Path(__file__).resolve().parent / "notify-slack-merged-pr.py"
+_spec = importlib.util.spec_from_file_location("notify_slack", SCRIPT)
+notify_slack = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(notify_slack)
 
 BODY = """## 한눈에 보기
 알림 목록에 잘못된 카테고리 칩이 표시되는 문제를 고치고, 알림별 아이콘 정보를 추가했습니다. 자세한 기준은 [LLD-0117](https://github.com/x/y/blob/develop/docs/lld/a.md)에 있습니다.
@@ -121,7 +125,7 @@ class FilterTest(unittest.TestCase):
         internal = "## 한눈에 보기\n알림 규칙을 더합니다.\n\n## 앱 대응\n앱 대응 없음."
         for labels in ("Devops", "Refactor,Test", "", "bug,Devops"):
             with self.subTest(labels=labels):
-                self.assertIn("skipped: internal server change", run(PR_LABELS=labels, PR_BODY=internal).stdout)
+                self.assertIn("skipped for #1186: internal server change", run(PR_LABELS=labels, PR_BODY=internal).stdout)
         legacy = "## 한눈에 보기\n요약\n\n## 앱 영향\n앱 변경은 필요 없습니다."
         self.assertIn("skipped", run(PR_LABELS="Setting", PR_BODY=legacy).stdout)
 
@@ -133,6 +137,25 @@ class FilterTest(unittest.TestCase):
 
     def test_missing_webhook_skips_without_failing(self):
         self.assertIn("skipped", run(DRY_RUN="0").stdout)
+
+
+class DeployScopeTest(unittest.TestCase):
+    def pr(self, number, merge_sha, merged_at="2026-12-01T07:00:00Z"):
+        return {"number": number, "merge_commit_sha": merge_sha, "merged_at": merged_at, "title": f"t{number}",
+                "html_url": f"https://github.com/o/r/pull/{number}", "user": {"login": "dev"}, "body": "b",
+                "labels": [{"name": "bug"}, {"name": "Devops"}]}
+
+    def test_only_prs_merged_by_deployed_commits_in_merge_order(self):
+        prs = [self.pr(3, "c3", "2026-12-01T07:30:00Z"), self.pr(2, "c2", "2026-12-01T07:10:00Z"),
+               self.pr(1, "old", "2026-11-30T00:00:00Z"), {**self.pr(4, "c4"), "merged_at": None}]
+        picked = notify_slack.prs_in_deploy(["c2", "x", "c3", "c4"], prs)
+        self.assertEqual([pr["number"] for pr in picked], [2, 3])  # 이전 배포분(1), 머지 안 한 PR(4)은 빠진다
+
+    def test_rest_pr_maps_to_single_pr_fields(self):
+        values = notify_slack.pr_env(self.pr(7, "c7"))
+        self.assertEqual(values["PR_NUMBER"], "7")
+        self.assertEqual(values["PR_AUTHOR"], "dev")
+        self.assertEqual(values["PR_LABELS"], "bug,Devops")
 
 
 if __name__ == "__main__":
