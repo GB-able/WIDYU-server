@@ -20,11 +20,12 @@ public enum RetentionTarget {
             "state IN ('SENT', 'CANCELLED', 'EXHAUSTED', 'EXPIRED')", null),
     /**
      * 종류별 기간은 생성 때 채운 expires_at이 정한다. 90일은 가장 짧은 기간으로 PK 범위만 좁힌다.
-     * expires_at이 빈 옛 행은 세지 않는다(LLD-0136 9절 3번).
+     * expires_at이 빈 옛 행은 세지 않는다(LLD-0136 9절 3번). 발송 대기 행이 아직 가리키는 항목은 미룬다.
+     * 같은 eventId로 다시 접수하면 옛 항목에 새 발송이 붙는다. 끝난 발송 행은 앞 순서 FCM_OUTBOX가 먼저 지운다.
      */
     FCM_NOTIFICATION("fcm_notification", "id", "created_at", Period.ofDays(90),
-            "expires_at < :now", null,
-            "DELETE FROM fcm_outbox WHERE notification_id IN (:ids)"),
+            "expires_at < :now AND id NOT IN (SELECT notification_id FROM fcm_outbox"
+                    + " WHERE notification_id IS NOT NULL)", null),
     HEART_RATE_EVENT("heart_rate_event", "heart_rate_event_id", "created_at", Period.ofDays(30),
             null, "member_id"),
     SENSOR_BATCH("sensor_batch", "sensor_batch_id", "created_at", Period.ofDays(30),

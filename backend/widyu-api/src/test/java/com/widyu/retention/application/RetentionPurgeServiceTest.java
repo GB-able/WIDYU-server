@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -46,7 +47,8 @@ class RetentionPurgeServiceTest {
     void dry_run이면_대상_테이블마다_건수만_센_기록을_남기고_지우지_않는다() {
         // given
         RetentionPurgeService service = service(true, 300_000);
-        given(retentionPurgeRepository.findBoundary(any(), any())).willReturn(100L);
+        given(retentionPurgeRepository.findBoundary(any(), any()))
+                .willReturn(100L);
         given(retentionPurgeRepository.countTargets(any(), eq(100L), any(), eq(NOW))).willReturn(7L);
         given(retentionPurgeRepository.countExempt(any(), eq(100L), any(), eq(NOW))).willReturn(2L);
 
@@ -71,7 +73,7 @@ class RetentionPurgeServiceTest {
                 .countExempt(eq(RetentionTarget.LOCATION_ACCESS_LOG), anyLong(), any(), any());
         then(retentionPurgeRepository).should(never())
                 .findTargetIds(any(), anyLong(), any(), any(), anyLong(), anyInt());
-        then(retentionPurgeRepository).should(never()).deleteByIds(any(), anyList());
+        then(retentionPurgeRepository).should(never()).deleteByIds(any(), anyList(), anyLong(), any(), any());
     }
 
     @Test
@@ -80,7 +82,8 @@ class RetentionPurgeServiceTest {
         // given
         RetentionPurgeService service = service(false, 300_000);
         LocalDateTime cutoff = RetentionTarget.HEART_RATE_EVENT.cutoff(NOW);
-        given(retentionPurgeRepository.findBoundary(any(), any())).willReturn(100L);
+        given(retentionPurgeRepository.findBoundary(any(), any()))
+                .willReturn(100L);
         given(retentionPurgeRepository.countTargets(any(), eq(100L), any(), eq(NOW))).willReturn(0L);
         given(retentionPurgeRepository.countTargets(eq(RetentionTarget.HEART_RATE_EVENT), eq(100L), eq(cutoff), eq(NOW)))
                 .willReturn(3L);
@@ -90,8 +93,12 @@ class RetentionPurgeServiceTest {
         given(retentionPurgeRepository.findTargetIds(
                 eq(RetentionTarget.HEART_RATE_EVENT), eq(100L), eq(cutoff), eq(NOW), eq(9L), eq(1000)))
                 .willReturn(List.of(12L));
-        given(retentionPurgeRepository.deleteByIds(RetentionTarget.HEART_RATE_EVENT, List.of(4L, 9L))).willReturn(2L);
-        given(retentionPurgeRepository.deleteByIds(RetentionTarget.HEART_RATE_EVENT, List.of(12L))).willReturn(1L);
+        given(retentionPurgeRepository.deleteByIds(
+                eq(RetentionTarget.HEART_RATE_EVENT), eq(List.of(4L, 9L)), anyLong(), any(), any()))
+                .willReturn(2L);
+        given(retentionPurgeRepository.deleteByIds(
+                eq(RetentionTarget.HEART_RATE_EVENT), eq(List.of(12L)), anyLong(), any(), any()))
+                .willReturn(1L);
 
         // when
         service.purgeExpired(NOW);
@@ -103,6 +110,7 @@ class RetentionPurgeServiceTest {
         assertThat(heartRate.getDeletedRows()).isEqualTo(3L);
         assertThat(heartRate.getCapped()).isFalse();
         assertThat(heartRate.getErrorType()).isNull();
+        then(retentionPurgeRepository).should(atLeastOnce()).lockParticipants();
     }
 
     @Test
@@ -110,8 +118,10 @@ class RetentionPurgeServiceTest {
     void dry_run을_꺼도_센서_묶음_행은_세기만_한다() {
         // given
         RetentionPurgeService service = service(false, 300_000);
-        given(retentionPurgeRepository.findBoundary(any(), any())).willReturn(100L);
-        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any())).willReturn(5L);
+        given(retentionPurgeRepository.findBoundary(any(), any()))
+                .willReturn(100L);
+        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any()))
+                .willReturn(5L);
 
         // when
         service.purgeExpired(NOW);
@@ -124,7 +134,8 @@ class RetentionPurgeServiceTest {
         assertThat(logs.get("heart_rate_event").isDryRun()).isFalse();
         then(retentionPurgeRepository).should(never())
                 .findTargetIds(eq(RetentionTarget.SENSOR_BATCH), anyLong(), any(), any(), anyLong(), anyInt());
-        then(retentionPurgeRepository).should(never()).deleteByIds(eq(RetentionTarget.SENSOR_BATCH), anyList());
+        then(retentionPurgeRepository).should(never())
+                .deleteByIds(eq(RetentionTarget.SENSOR_BATCH), anyList(), anyLong(), any(), any());
     }
 
     @Test
@@ -135,8 +146,10 @@ class RetentionPurgeServiceTest {
         LocalDateTime cutoff = RetentionTarget.LOCATION_FIX.cutoff(NOW);
         List<Long> first = ids(1, 1000);
         List<Long> second = ids(1001, 500);
-        given(retentionPurgeRepository.findBoundary(any(), any())).willReturn(5_000L);
-        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any())).willReturn(0L);
+        given(retentionPurgeRepository.findBoundary(any(), any()))
+                .willReturn(5_000L);
+        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any()))
+                .willReturn(0L);
         given(retentionPurgeRepository.countTargets(eq(RetentionTarget.LOCATION_FIX), eq(5_000L), eq(cutoff), eq(NOW)))
                 .willReturn(4_000L);
         given(retentionPurgeRepository.findTargetIds(
@@ -145,8 +158,12 @@ class RetentionPurgeServiceTest {
         given(retentionPurgeRepository.findTargetIds(
                 eq(RetentionTarget.LOCATION_FIX), eq(5_000L), eq(cutoff), eq(NOW), eq(1000L), eq(500)))
                 .willReturn(second);
-        given(retentionPurgeRepository.deleteByIds(RetentionTarget.LOCATION_FIX, first)).willReturn(1000L);
-        given(retentionPurgeRepository.deleteByIds(RetentionTarget.LOCATION_FIX, second)).willReturn(500L);
+        given(retentionPurgeRepository.deleteByIds(
+                eq(RetentionTarget.LOCATION_FIX), eq(first), anyLong(), any(), any()))
+                .willReturn(1000L);
+        given(retentionPurgeRepository.deleteByIds(
+                eq(RetentionTarget.LOCATION_FIX), eq(second), anyLong(), any(), any()))
+                .willReturn(500L);
 
         // when
         service.purgeExpired(NOW);
@@ -165,16 +182,21 @@ class RetentionPurgeServiceTest {
     void 묶음_삭제_도중_예외가_나면_그때까지_지운_건수와_예외_종류를_남기고_다음_테이블을_정리한다() {
         // given
         RetentionPurgeService service = service(false, 300_000);
-        given(retentionPurgeRepository.findBoundary(any(), any())).willReturn(100L);
-        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any())).willReturn(0L);
+        given(retentionPurgeRepository.findBoundary(any(), any()))
+                .willReturn(100L);
+        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any()))
+                .willReturn(0L);
         given(retentionPurgeRepository.findTargetIds(
                 eq(RetentionTarget.FCM_OUTBOX), anyLong(), any(), any(), eq(0L), anyInt()))
                 .willReturn(List.of(1L, 2L));
         given(retentionPurgeRepository.findTargetIds(
                 eq(RetentionTarget.FCM_OUTBOX), anyLong(), any(), any(), eq(2L), anyInt()))
                 .willReturn(List.of(3L));
-        given(retentionPurgeRepository.deleteByIds(RetentionTarget.FCM_OUTBOX, List.of(1L, 2L))).willReturn(2L);
-        given(retentionPurgeRepository.deleteByIds(RetentionTarget.FCM_OUTBOX, List.of(3L)))
+        given(retentionPurgeRepository.deleteByIds(
+                eq(RetentionTarget.FCM_OUTBOX), eq(List.of(1L, 2L)), anyLong(), any(), any()))
+                .willReturn(2L);
+        given(retentionPurgeRepository.deleteByIds(
+                eq(RetentionTarget.FCM_OUTBOX), eq(List.of(3L)), anyLong(), any(), any()))
                 .willThrow(new CannotAcquireLockException("lock"));
 
         // when
@@ -194,10 +216,12 @@ class RetentionPurgeServiceTest {
     void 한_테이블에서_예외가_나도_다음_테이블을_세고_실패한_테이블에_예외_종류를_남긴다() {
         // given
         RetentionPurgeService service = service(true, 300_000);
-        given(retentionPurgeRepository.findBoundary(any(), any())).willReturn(1L);
+        given(retentionPurgeRepository.findBoundary(any(), any()))
+                .willReturn(1L);
         given(retentionPurgeRepository.findBoundary(eq(RetentionTarget.SENSOR_BATCH), any()))
                 .willThrow(new QueryTimeoutException("timeout"));
-        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any())).willReturn(0L);
+        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any()))
+                .willReturn(0L);
 
         // when
         service.purgeExpired(NOW);

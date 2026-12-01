@@ -36,7 +36,7 @@
 
 ### In scope (2단계, #1222)
 - `retention.purge.dry-run` 스위치(기본 `true`)와 실제 삭제 경로(5.3절). 테이블당 하룻밤 상한 `retention.purge.max-rows-per-table`.
-- `incident` 딸린 표 6개를 사건과 함께 지우기(5.4절), `fcm_notification` 앞에 그 행을 가리키는 `fcm_outbox` 지우기.
+- `incident` 딸린 표 6개를 사건과 함께 지우기(5.4절). 발송 대기 행(`fcm_outbox`)이 가리키는 `fcm_notification`은 미루기(4.1절).
 - `data_purge_log`에 지운 건수(`deleted_rows`)와 상한 도달(`capped`) 칸 추가(Flyway `V16`).
 - `backend/CLAUDE.md`의 「자동 삭제하지 않는다」 문장 갱신(8.4절).
 - 범위 밖: `sensor_batch` 행 삭제. S3 원문을 먼저 지우지 않고 인덱스 행을 지우면 원문이 고아가 된다(5.5절). 2단계는 `dry-run=false`여도 `sensor_batch`를 세기만 한다.
@@ -81,7 +81,7 @@
 | 순서 | 테이블 (PK) | 보관 | 기준 시각 칸 | 추가 조건 (1단계) | 참가자 제외 칸 | 처리방침 근거 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `fcm_outbox` (`id`) | 30일 | `created_at` | `state IN ('SENT','CANCELLED','EXHAUSTED','EXPIRED')` | 없음 | 발송 대기 30일 |
-| 2 | `fcm_notification` (`id`) | 종류별 90일 또는 180일 | `created_at` (90일로 범위만 좁힘) | `expires_at < 실행 시각` | 없음 | 알림센터 일반 90일, 건강 변화 180일, 안심구역 90일 |
+| 2 | `fcm_notification` (`id`) | 종류별 90일 또는 180일 | `created_at` (90일로 범위만 좁힘) | `expires_at < 실행 시각`, 2단계부터 발송 대기 행이 가리키지 않는 항목만 | 없음 | 알림센터 일반 90일, 건강 변화 180일, 안심구역 90일 |
 | 3 | `heart_rate_event` (`heart_rate_event_id`) | 30일 | `created_at` | 없음 | `member_id` | 심박 측정값 30일 |
 | 4 | `sensor_batch` (`sensor_batch_id`) | 30일 | `created_at` | 없음 | `member_id` | 심박 묶음과 움직임 센서 원본 30일 |
 | 5 | `sensor_dropped_range` (`sensor_dropped_range_id`) | 30일 | `created_at` | 없음 | `member_id` | 움직임 센서 원본 30일 |
@@ -94,6 +94,7 @@
 
 - `fcm_notification`의 `expires_at`은 생성 때 `FcmOutboxService.centerExpiresAt`이 `NotificationType.retentionClass()`(일반 90일, 건강 변화 180일, 안심구역 90일)로 채운다. 그래서 종류별 기간을 다시 계산하지 않고 이 칸을 읽는다. `created_at < 실행 시각 - 90일`은 가장 짧은 기간으로 훑을 PK 범위만 좁힌다.
 - `fcm_notification`의 `expires_at`이 비어 있는 옛 행(종류가 없던 시절)은 **세지 않는다**(9절 3번).
+- 2단계부터 `fcm_outbox.notification_id`가 가리키는 `fcm_notification`은 세지도 지우지도 않는다(`id NOT IN (SELECT notification_id FROM fcm_outbox WHERE notification_id IS NOT NULL)`). 같은 `eventId`로 다시 접수하면 옛 항목에 새 발송 행이 붙는다(`FcmOutboxService`의 `findByRecipientMemberIdAndEventId`). 그 발송이 끝나 30일이 지나면 같은 실행에서 `fcm_outbox`(1번)가 먼저 지우고, 그다음 실행부터 항목이 대상이 된다. `notification_id`에 인덱스가 없지만 하위 질의는 한 번 구체화되고 `fcm_outbox`는 30일치만 남는다.
 - `fcm_outbox`의 끝나지 않은 상태(`PENDING`, `CLAIMED`)는 30일이 지나도 세지 않는다. 발송 중인 행을 지우면 발송기가 사라진 행을 처리하게 된다.
 - `consent_record`는 **세지 않는다**. 「탈퇴 뒤 1년」의 기준인 탈퇴 시각 칸이 아직 없다(LLD-0137이 만든다, 9절 4번).
 
@@ -186,12 +187,13 @@
 
 `RetentionPurgeService.purgeExpired(now)`가 1단계의 `countExpired`를 대신한다. 테이블마다 5.2절로 경계를 찾고 `target_rows`, `exempt_rows`를 센 뒤, `dry-run=true`이거나 `sensor_batch`면 1단계처럼 세기만 한 기록을 남긴다. 그 밖에는 아래처럼 지운다.
 
-1. 묶음 하나는 트랜잭션 하나다(`TransactionTemplate`, 서비스 메서드에는 트랜잭션이 없다). 그 안에서 5.2절의 `targetCondition()`(같은 경계, 같은 컷오프, 같은 참가자 제외)에 `<pk> > :afterPk ORDER BY <pk> LIMIT :limit`을 붙여 PK를 고르고(`RetentionPurgeRepository.findTargetIds`), 고른 PK로 딸린 행과 그 행을 지운다(`deleteByIds`). 고르는 조건이 세는 조건과 같은 문자열이라 센 건수와 지우는 대상이 갈라지지 않는다.
+1. 묶음 하나는 트랜잭션 하나다(`TransactionTemplate`, 서비스 메서드에는 트랜잭션이 없다). 그 안에서 5.2절의 `targetCondition()`(같은 경계, 같은 컷오프, 같은 참가자 제외)에 `<pk> > :afterPk ORDER BY <pk> LIMIT :limit`을 붙여 PK를 고르고(`RetentionPurgeRepository.findTargetIds`), 고른 PK로 딸린 행과 그 행을 지운다(`deleteByIds`). 고르는 조건이 세는 조건과 같은 문자열이라 센 건수와 지우는 대상이 갈라지지 않는다. 마지막 `DELETE`는 `<pk> IN (:ids) AND <targetCondition>`으로 조건을 다시 건다. 고른 뒤 새 발송 행이 붙은 알림처럼 조건이 바뀐 행은 남는다.
+   - 참가자를 빼는 표는 묶음 트랜잭션 처음에 `study_participation` 전체를 `SELECT ... FOR UPDATE`로 잠근다(`lockParticipants`). REPEATABLE READ의 다음 키 잠금이 끝 간격까지 잡아, 묶음이 끝날 때까지 참가 등록(`INSERT`)과 삭제 처리 표시(`UPDATE`)가 줄을 선다. 그 뒤의 고르기가 첫 일관된 읽기라 잠금 전에 커밋된 참가자를 모두 본다. 그래서 고른 뒤 지우기 전에 참가자가 된 회원의 행, 사건이면 먼저 지우는 딸린 행까지 지우지 않는다. 관리자 전용의 작은 표이고 잠금은 묶음 하나(1,000행 삭제) 동안이다.
 2. 기간 지난 행만 고르므로 수집 경로가 넣는 새 행과 같은 행을 잠그지 않는다. 한 묶음이 잡는 행 잠금은 1,000행 이하다.
 3. 커서(`afterPk`)를 묶음의 마지막 PK로 옮긴다. 참가자라 남는 행을 다시 읽지 않는다.
 4. 지운 수가 `max-rows-per-table`에 닿으면 그 테이블을 멈추고 `capped=1`을 남긴다. 마지막 묶음은 남은 상한만큼만 고른다. 다음 날 같은 조건으로 다시 고르므로 따로 이어 지울 위치를 저장하지 않는다.
 5. 묶음 하나가 예외로 끝나면 그 묶음만 롤백된다. 그때까지 지운 수(`deleted_rows`)와 `error_type`을 남기고 다음 테이블로 간다.
-6. `fcm_notification`은 같은 트랜잭션에서 그 행을 가리키는 `fcm_outbox`(`notification_id IN (:ids)`)를 먼저 지운다. 기준 스키마(`V1__baseline.sql`)에는 이 FK가 없지만 옛 생성 스크립트에는 있었다(`fk_fcm_outbox_notification`). 어느 쪽이든 가리키는 행이 고아로 남지 않는다. 30일이 지나지 않은 발송 대기 행이 90일 지난 알림을 가리킬 일은 사실상 없다.
+6. `fcm_notification`은 발송 대기 행이 가리키지 않는 항목만 고른다(4.1절). 가리키는 발송 행을 함께 지우지 않는다. 옛 항목에 다시 붙은 `PENDING` 발송을 지우거나, `fcm_outbox`의 상한과 건수 밖에서 발송 행을 지우는 일을 막는다. 기준 스키마(`V1__baseline.sql`)에는 `fk_fcm_outbox_notification` FK가 없지만 옛 생성 스크립트에는 있었다. 어느 쪽이든 가리키는 행이 고아로 남지 않는다.
 
 `fcm_outbox`(1번)를 `fcm_notification`(2번)보다 먼저 처리하는 4.1 표 순서는 그대로다.
 
@@ -211,7 +213,9 @@
 
 딸린 행은 자기 생성 시각과 상관없이 부모 사건과 함께 지운다. `deleted_rows`는 `incident` 행만 센다. 딸린 행 수는 사건 수에 따라오므로 운영 판단(지울지 말지)에 따로 필요하지 않다.
 
-이 순서는 탈퇴 30일 뒤 삭제(LLD-0187 `WithdrawnMemberPurgeStep`, #1162)의 사건 단계 순서와 같다. 그쪽은 회원 단위(`member_id`, `senior_id`)로, 이쪽은 사건 PK 묶음으로 고르는 점만 다르다. `fcm_outbox`를 `fcm_notification`보다 먼저 지우는 것도 같다. 두 작업이 같은 표를 같은 순서로 잠그므로 03:30 정리가 길어져 03:50 탈퇴 삭제와 겹쳐도 교착 가능성이 낮다. 교착이 나면 진 쪽 트랜잭션(정리는 묶음 하나, 탈퇴 삭제는 회원 한 명)만 롤백되고 다음 날 다시 한다.
+이 순서는 탈퇴 30일 뒤 삭제(LLD-0187 `WithdrawnMemberPurgeStep`, #1162)의 사건 단계 순서와 같다. 그쪽은 회원 단위(`member_id`, `senior_id`)로, 이쪽은 사건 PK 묶음으로 고르는 점만 다르다. 알림은 그쪽이 탈퇴 회원의 발송 행을 먼저 지우고, 이쪽은 발송 행이 가리키는 항목을 미룬다. 두 작업 모두 `fcm_outbox`를 `fcm_notification`보다 먼저 처리한다.
+
+알려진 한계(#1222 Codex 검수): 이미 끝난 사건에 늦은 본인 응답이 오면 `IncidentRejectedAttemptRecorder`가 응답 판정과 별도 트랜잭션에서 `incident_response_attempt`를 남긴다. 두 트랜잭션 사이에 이 작업이 그 사건을 지우면 부모 없는 시도 행이 하나 생기고, 이 작업은 부모 사건으로만 딸린 행을 찾으므로 그 행은 남는다. 180일 지난 사건에 응답이 오는 03:30의 밀리초 틈이라 드물고, 남는 행에 회원 ID, 좌표, 건강값이 없다. 사건 딸린 표에 DB FK를 더하면 막히지만 개발 서버에 이미 있을 수 있는 고아 행 때문에 마이그레이션이 실패할 수 있어 이 PR에서 하지 않는다. 두 작업이 같은 표를 같은 순서로 잠그므로 03:30 정리가 길어져 03:50 탈퇴 삭제와 겹쳐도 교착 가능성이 낮다. 교착이 나면 진 쪽 트랜잭션(정리는 묶음 하나, 탈퇴 삭제는 회원 한 명)만 롤백되고 다음 날 다시 한다.
 
 ### 5.5 `sensor_batch`와 S3 원문 (3단계)
 
@@ -258,7 +262,8 @@
 - [x] `dry-run=true`(기본, 키가 없어도)면 어느 테이블의 행도 줄지 않고 1단계와 같은 기록(`dry_run=1`, `deleted_rows` `NULL`)이 남는다.
 - [x] `dry-run=false`면 1단계와 같은 조건(경계, 컷오프, 추가 조건, 참가자 제외)의 행만 지워지고 기간 안의 행, 참가자의 연구 자료, `reason = 'incident'` 위치는 남는다. 고르는 PK와 센 건수가 같다.
 - [x] 같은 회원의 `fcm_notification`, `fcm_outbox`, `location_access_log`는 참가자여도 지워진다(참가자 제외 칸이 없다).
-- [x] `fcm_notification`을 가리키는 `fcm_outbox` 행이 있어도 함께 지워진다.
+- [x] `fcm_outbox` 행이 가리키는 `fcm_notification`은 만료됐어도 고르지도 지우지도 않고, 발송 행도 남는다.
+- [x] 고른 뒤 참가자가 된 회원의 행은 지우지 않는다(묶음마다 참가 기록 잠금, 삭제 때 조건 재적용).
 - [x] 기간이 지난 `incident`를 지우면 딸린 표 6개가 FK 오류 없이 함께 지워지고 다른 사건의 딸린 행은 남는다.
 - [x] 테이블당 상한에 닿으면 멈추고 `capped=1`을 남긴다. 다음 실행은 같은 조건으로 남은 행을 고른다.
 - [x] `dry-run=false`여도 `sensor_batch` 행은 지우지 않고 세기만 한다(`dry_run=1`).

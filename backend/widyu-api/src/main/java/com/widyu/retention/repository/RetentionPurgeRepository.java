@@ -64,14 +64,26 @@ public class RetentionPurgeRepository {
                 Long.class);
     }
 
-    /** 가리키는 행부터 지우고 고른 행을 지운다. 호출자 트랜잭션 하나에서 돈다. 지운 대상 행 수만 돌려준다. */
-    public long deleteByIds(RetentionTarget target, List<Long> ids) {
-        MapSqlParameterSource params = new MapSqlParameterSource("ids", ids);
+    /**
+     * 실증 참가 기록 전체를 쓰기 잠금한다. 묶음 트랜잭션이 끝날 때까지 참가 등록과 삭제 처리 표시가 줄을 서서,
+     * 고른 뒤 지우기 전에 참가자가 된 회원의 행을 지우지 않는다(LLD-0136 5.3). 작은 관리자 전용 표다.
+     */
+    public void lockParticipants() {
+        jdbc.queryForList("SELECT study_participation_id FROM study_participation FOR UPDATE", Map.of(), Long.class);
+    }
+
+    /**
+     * 가리키는 행부터 지우고 고른 행을 지운다. 호출자 트랜잭션 하나에서 돈다. 지운 대상 행 수만 돌려준다.
+     * 마지막 삭제는 고른 PK에 세는 조건을 다시 건다. 고른 뒤 조건이 바뀐 행(새 발송이 붙은 알림)은 남는다.
+     */
+    public long deleteByIds(RetentionTarget target, List<Long> ids, long bound, LocalDateTime cutoff,
+                            LocalDateTime now) {
+        MapSqlParameterSource params = params(bound, cutoff, now).addValue("ids", ids);
         for (String dependentDelete : target.dependentDeletes()) {
             jdbc.update(dependentDelete, params);
         }
-        return jdbc.update(
-                "DELETE FROM " + target.table() + " WHERE " + target.pkColumn() + " IN (:ids)", params);
+        return jdbc.update("DELETE FROM " + target.table() + " WHERE " + target.pkColumn() + " IN (:ids) AND "
+                + target.targetCondition(), params);
     }
 
     private boolean isFreshFrom(RetentionTarget target, long pk, LocalDateTime cutoff) {

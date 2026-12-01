@@ -93,14 +93,21 @@ public class RetentionPurgeService {
         }
     }
 
-    /** 한 트랜잭션에서 고르고 지운다. 고를 행이 없으면 null. */
+    /**
+     * 한 트랜잭션에서 고르고 지운다. 고를 행이 없으면 null. 참가자를 빼는 표는 참가 기록을 먼저 잠가,
+     * 고른 뒤 지우기 전에 참가자가 된 회원의 행(사건이면 딸린 행까지)을 지우지 않는다.
+     */
     private Chunk deleteChunk(RetentionTarget target, long bound, LocalDateTime cutoff, LocalDateTime now,
                               long afterPk, int limit) {
+        if (target.exemptsParticipants()) {
+            retentionPurgeRepository.lockParticipants();
+        }
         List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, now, afterPk, limit);
         if (ids.isEmpty()) {
             return null;
         }
-        return new Chunk(ids.get(ids.size() - 1), retentionPurgeRepository.deleteByIds(target, ids));
+        long deleted = retentionPurgeRepository.deleteByIds(target, ids, bound, cutoff, now);
+        return new Chunk(ids.get(ids.size() - 1), deleted);
     }
 
     private record Chunk(long lastPk, long deleted) {

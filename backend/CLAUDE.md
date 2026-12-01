@@ -197,7 +197,7 @@
 
 ### `retention` — 처리방침 보관 기간 정리
 - 매일 03:30 `RetentionPurgeScheduler`가 대상 11개 테이블의 기간 지난 행을 세고 테이블별 대상 건수·참가자 제외 건수를 `data_purge_log`에 남긴다. **`retention.purge.dry-run`(기본 `true`)이 켜져 있으면 아무것도 지우지 않는다.** 끄면 1,000건 묶음마다 트랜잭션 하나로 지우고 `deleted_rows`·`capped`를 남긴다(테이블당 하룻밤 `max-rows-per-table`, 기본 30만). S3 원문 삭제(3단계)는 다음 PR이다 → ADR-0043, LLD-0136
-- 지울 PK는 세는 조건(`RetentionTarget.targetCondition()`)으로 고른다. 가리키는 행은 같은 트랜잭션에서 먼저 지운다: `fcm_notification` 앞에 `fcm_outbox`, `incident` 앞에 딸린 표 6개(`RetentionTarget`의 딸린 문장, 탈퇴 삭제와 같은 순서). **`sensor_batch` 행은 S3 원문보다 먼저 지우면 원문이 고아가 되므로 3단계까지 `dry-run`과 상관없이 세기만 한다**(`deletesRows()`)
+- 지울 PK는 세는 조건(`RetentionTarget.targetCondition()`)으로 고르고 지울 때 다시 건다. 참가자를 빼는 표는 묶음마다 `study_participation`을 잠가 참가 등록과 줄 세운다. `incident` 앞에 딸린 표 6개를 같은 트랜잭션에서 먼저 지운다(`RetentionTarget`의 딸린 문장, 탈퇴 삭제와 같은 순서). 발송 대기 행이 가리키는 `fcm_notification`은 미룬다. **`sensor_batch` 행은 S3 원문보다 먼저 지우면 원문이 고아가 되므로 3단계까지 `dry-run`과 상관없이 세기만 한다**(`deletesRows()`)
 - 테이블별 기준 시각 칸·보관 기간·추가 조건·참가자 제외는 `RetentionTarget` 한 곳에 둔다. 건수와 삭제가 같은 조건을 써야 하므로 다른 곳에 조건을 복제하지 않는다
 - 기준 시각 인덱스가 없다. 기준 시각이 PK와 함께 늘어나는 점을 써서 PK 이분 탐색으로 경계를 찾고 `pk < 경계` 범위만 읽는다. 새 대상 테이블도 서버가 채우는 생성 시각 칸이어야 한다
 
