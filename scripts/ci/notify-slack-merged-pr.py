@@ -7,7 +7,8 @@
 배포 모드(DEPLOY_HEAD_SHA가 있을 때): 직전 성공 배포 커밋부터 이번 배포 커밋까지 머지된 PR을 GitHub API로 찾아 PR마다 보낸다.
 새 push가 이전 배포를 취소하면 한 번의 배포에 여러 PR이 들어가기 때문이다.
   입력: DEPLOY_HEAD_SHA, GITHUB_REPOSITORY, GITHUB_TOKEN, DEPLOY_WORKFLOW(기본 deploy-dev.yml), SLACK_SERVER_CHANGES_WEBHOOK_URL
-단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분).
+단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분),
+  LINKED_ISSUE_BODIES(선택, PR이 닫는 이슈 본문. 배포 모드에서는 API로 채운다).
 DRY_RUN=1이면 보내지 않고 슬랙 JSON만 출력한다. 알림 실패가 워크플로를 실패시키지 않도록 항상 0으로 끝낸다.
 PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않는다.
 """
@@ -192,7 +193,8 @@ def build_payload(env):
     if app:
         app = by_items(to_slack(app), APP_LIMIT, url)
     else:
-        app = "PR에 적혀 있지 않습니다. 작성자에게 확인해 주세요."
+        # pr 스킬은 앱 할 일이 있으면 이 절을 반드시 쓰게 한다. 절이 없으면 할 일이 없는 PR로 본다.
+        app = "앱 대응 없음."
 
     lines = [
         "*서버 변경 알림*",
@@ -202,7 +204,8 @@ def build_payload(env):
     api = section(body, API_KEYS)
     if api:
         lines.append(f"🔧 *API 변경 상세*\n{by_items(to_slack(api), API_LIMIT, url)}")
-    links = notion_links(body)
+    # 노션 요청은 PR보다 PR이 닫는 이슈에 붙어 있는 경우가 많아 연결 이슈 본문도 본다.
+    links = notion_links(body + "\n" + env.get("LINKED_ISSUE_BODIES", ""))
     if links:
         refs = ", ".join(f"<{link}|노션 {index}>" for index, link in enumerate(links, 1))
         lines.append(f"📝 *노션 요청* {refs}")
@@ -234,6 +237,25 @@ def github(path, token):
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, timeout=15) as response:
         return json.loads(response.read())
+
+
+CLOSING_ISSUE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
+
+
+def closing_issues(body):
+    """PR 본문의 Closes #N, Fixes #N, Resolves #N 번호를 순서대로 중복 없이 모은다."""
+    return list(dict.fromkeys(int(number) for number in CLOSING_ISSUE.findall(body or "")))
+
+
+def linked_issue_bodies(pr_values, env):
+    """PR이 닫는 이슈의 본문을 이어 붙인다. 이슈를 못 읽어도 알림은 보낸다."""
+    bodies = []
+    for number in closing_issues(pr_values.get("PR_BODY", "")):
+        try:
+            bodies.append(github(f"/repos/{env['GITHUB_REPOSITORY']}/issues/{number}", env["GITHUB_TOKEN"]).get("body") or "")
+        except Exception as error:
+            print(f"Could not read linked issue #{number} ({type(error).__name__})", file=sys.stderr)
+    return "\n".join(bodies)
 
 
 def deployed_prs(env):
@@ -288,7 +310,9 @@ def main():
         return
     print(f"Deployed PRs: {[pr['number'] for pr in prs]}")
     for pr in prs:
-        notify(pr_env(pr), env)
+        values = pr_env(pr)
+        values["LINKED_ISSUE_BODIES"] = linked_issue_bodies(values, env)
+        notify(values, env)
 
 
 if __name__ == "__main__":

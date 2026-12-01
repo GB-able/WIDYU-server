@@ -116,7 +116,7 @@ class MessageTest(unittest.TestCase):
     def test_missing_app_section_is_shown_explicitly(self):
         text = text_of(PR_BODY="## 배경\n\n첫 문단 설명입니다.")
         self.assertIn("첫 문단 설명입니다.", text)
-        self.assertIn("📱 *앱 대응 사항*\nPR에 적혀 있지 않습니다", text)
+        self.assertIn("📱 *앱 대응 사항*\n앱 대응 없음.", text)
         self.assertNotIn("API 변경 상세", text)
 
 
@@ -150,6 +150,17 @@ class DeployScopeTest(unittest.TestCase):
                self.pr(1, "old", "2026-11-30T00:00:00Z"), {**self.pr(4, "c4"), "merged_at": None}]
         picked = notify_slack.prs_in_deploy(["c2", "x", "c3", "c4"], prs)
         self.assertEqual([pr["number"] for pr in picked], [2, 3])  # 이전 배포분(1), 머지 안 한 PR(4)은 빠진다
+
+    def test_closing_issue_numbers_are_found_once_in_order(self):
+        body = "- Closes #1158\n- fixes #12, Resolved #1158\n- 관련 #99"
+        self.assertEqual(notify_slack.closing_issues(body), [1158, 12])
+
+    def test_notion_link_in_linked_issue_is_attached_and_deduplicated(self):
+        issue = "기획 요청: https://www.notion.so/widyu/req-1 와 https://www.notion.so/widyu/abc123def456"
+        text = text_of(LINKED_ISSUE_BODIES=issue)
+        self.assertIn("<https://www.notion.so/widyu/abc123def456|노션 1>", text)
+        self.assertIn("<https://www.notion.so/widyu/req-1|노션 3>", text)
+        self.assertEqual(text.count("abc123def456"), 1)
 
     def test_rest_pr_maps_to_single_pr_fields(self):
         values = notify_slack.pr_env(self.pr(7, "c7"))
