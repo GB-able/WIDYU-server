@@ -73,7 +73,7 @@ public final class SensorBatchValidator {
         if (request.gyro() != null) {
             validateAxis(request.gyro(), request.gyro().mrads());
         }
-        validateBaro(request);
+        validateBaro(request, root.path("baro"));
         if (request.trigger() != null && request.trigger().eventElapsedNs() != null) {
             parseElapsedNs(request.trigger().eventElapsedNs());
         }
@@ -217,13 +217,19 @@ public final class SensorBatchValidator {
      * 기압 축(LLD-0212). 시간축 규칙은 가속도와 같고 값은 n개의 hPa다. 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1).
      * 자이로 보강 묶음은 자이로만 싣는다.
      */
-    private void validateBaro(SensorBatchRequest request) {
+    private void validateBaro(SensorBatchRequest request, JsonNode baroNode) {
         SensorBatchRequest.Baro baro = request.baro();
         if (baro == null) {
             return;
         }
         if (Boolean.TRUE.equals(request.gyroBackfill())) {
             throw new BusinessException(ErrorCode.SENSOR_BATCH_INVALID);
+        }
+        // DTO 변환은 2.9를 2로 자르고 "1013.25"를 숫자로 바꾼다. 원문이 그대로 저장되므로 원문 타입을 본다.
+        if (!baroNode.path("n").isIntegralNumber() || !baroNode.path("fs_hz_requested").isNumber()
+                || !allMatch(baroNode.path("dt_ns"), JsonNode::isIntegralNumber)
+                || !allMatch(baroNode.path("hpa"), JsonNode::isNumber)) {
+            throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
         }
         if (baro.n() == null || baro.n() < 1 || baro.n() > MAX_SAMPLES
                 || baro.fsHzRequested() == null || baro.fsHzRequested() <= 0
@@ -237,6 +243,18 @@ public final class SensorBatchValidator {
             }
         }
         parseElapsedNs(baro.t0ElapsedNs());
+    }
+
+    private static boolean allMatch(JsonNode array, java.util.function.Predicate<JsonNode> condition) {
+        if (!array.isArray()) {
+            return false;
+        }
+        for (JsonNode element : array) {
+            if (!condition.test(element)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 10진 정수 문자열을 long으로. 형식이 아니거나 long 범위를 넘으면 거부한다(검사기 A3). */
@@ -262,11 +280,11 @@ public final class SensorBatchValidator {
     public static ElapsedRange elapsedRange(SensorBatchRequest request) {
         long minNs = Long.MAX_VALUE;
         long maxNs = Long.MIN_VALUE;
-        for (SensorBatchRequest.Axis axis : presentAxes(request)) {
-            long t0ElapsedNs = parseElapsedNs(axis.t0ElapsedNs());
+        for (Timeline timeline : presentTimelines(request)) {
+            long t0ElapsedNs = parseElapsedNs(timeline.t0ElapsedNs());
             minNs = Math.min(minNs, t0ElapsedNs);
             try {
-                maxNs = Math.max(maxNs, Math.addExact(t0ElapsedNs, sumIntervals(axis)));
+                maxNs = Math.max(maxNs, Math.addExact(t0ElapsedNs, sumIntervals(timeline)));
             } catch (ArithmeticException e) {
                 throw new BusinessException(ErrorCode.SENSOR_SAMPLE_INVALID);
             }
@@ -349,23 +367,29 @@ public final class SensorBatchValidator {
         }
     }
 
-    private static long sumIntervals(SensorBatchRequest.Axis axis) {
+    private static long sumIntervals(Timeline timeline) {
         long total = 0L;
-        for (Long interval : axis.dtNs()) {
+        for (Long interval : timeline.dtNs()) {
             total = Math.addExact(total, interval);
         }
         return total;
     }
 
-    private static List<SensorBatchRequest.Axis> presentAxes(SensorBatchRequest request) {
-        List<SensorBatchRequest.Axis> axes = new ArrayList<>();
+    /** 축 하나의 시간축. 묶음 시각 범위는 가속도, 자이로, 기압을 모두 덮는다(LLD-0212). */
+    private record Timeline(String t0ElapsedNs, List<Long> dtNs) {}
+
+    private static List<Timeline> presentTimelines(SensorBatchRequest request) {
+        List<Timeline> timelines = new ArrayList<>();
         if (request.acc() != null) {
-            axes.add(request.acc());
+            timelines.add(new Timeline(request.acc().t0ElapsedNs(), request.acc().dtNs()));
         }
         if (request.gyro() != null) {
-            axes.add(request.gyro());
+            timelines.add(new Timeline(request.gyro().t0ElapsedNs(), request.gyro().dtNs()));
         }
-        return axes;
+        if (request.baro() != null) {
+            timelines.add(new Timeline(request.baro().t0ElapsedNs(), request.baro().dtNs()));
+        }
+        return timelines;
     }
 
     private static TimeRange measuredTimeRange(SensorBatchRequest request) {
@@ -374,9 +398,9 @@ public final class SensorBatchValidator {
         long startMs = Long.MAX_VALUE;
         long endMs = Long.MIN_VALUE;
         try {
-            for (SensorBatchRequest.Axis axis : presentAxes(request)) {
-                long t0ElapsedNs = parseElapsedNs(axis.t0ElapsedNs());
-                long lastElapsedNs = Math.addExact(t0ElapsedNs, sumIntervals(axis));
+            for (Timeline timeline : presentTimelines(request)) {
+                long t0ElapsedNs = parseElapsedNs(timeline.t0ElapsedNs());
+                long lastElapsedNs = Math.addExact(t0ElapsedNs, sumIntervals(timeline));
                 startMs = Math.min(startMs, epochMs(t0ElapsedNs, clock, anchorElapsedNs));
                 endMs = Math.max(endMs, epochMs(lastElapsedNs, clock, anchorElapsedNs));
             }

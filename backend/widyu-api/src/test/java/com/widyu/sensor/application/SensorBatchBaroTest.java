@@ -132,6 +132,45 @@ class SensorBatchBaroTest {
         assertRejected(withBaro(backfill, BARO), ErrorCode.SENSOR_BATCH_INVALID);
     }
 
+    @Test
+    @DisplayName("기압 표본이 가속도보다 늦게 끝나면 묶음 측정 범위가 기압 끝까지 늘어난다")
+    void 기압_표본이_가속도보다_늦게_끝나면_측정_범위가_기압_끝까지_늘어난다() {
+        // given: 가속도는 기준점 뒤 12~52ms, 기압은 12~212ms(100ms 간격 세 표본)
+        givenMemberExists();
+
+        // when
+        service().ingest(MEMBER_ID, withBaro(batch(ACC, "null"), BARO).getBytes(UTF_8), SensorIngestChannel.REST);
+
+        // then: 기간 내보내기가 측정 범위로 묶음을 고르므로 기압 끝이 빠지면 그 표본이 누락된다
+        SensorBatch saved = savedBatch();
+        assertThat(saved.getMeasuredAtStartMs()).isEqualTo(1_760_000_000_012L);
+        assertThat(saved.getMeasuredAtEndMs()).isEqualTo(1_760_000_000_212L);
+    }
+
+    @Test
+    @DisplayName("기압 마지막 시각이 64비트를 넘으면 표본 오류로 거절한다")
+    void 기압_마지막_시각이_넘치면_표본_오류로_거절한다() {
+        String baro = """
+                {"fs_hz_requested": 10, "n": 2, "t0_elapsed_ns": "9223372036854775807", "dt_ns": [1],
+                 "hpa": [1013.25, 1013.26]}""";
+
+        assertRejected(withBaro(batch(ACC, "null"), baro), ErrorCode.SENSOR_SAMPLE_INVALID);
+    }
+
+    @Test
+    @DisplayName("기압 개수가 소수이면 잘라 받지 않고 표본 오류로 거절한다")
+    void 기압_개수가_소수이면_표본_오류로_거절한다() {
+        assertRejected(withBaro(batch(ACC, "null"), BARO.replace("\"n\": 3", "\"n\": 3.9")),
+                ErrorCode.SENSOR_SAMPLE_INVALID);
+    }
+
+    @Test
+    @DisplayName("기압 값을 문자열로 보내면 숫자로 바꿔 받지 않고 표본 오류로 거절한다")
+    void 기압_값을_문자열로_보내면_표본_오류로_거절한다() {
+        assertRejected(withBaro(batch(ACC, "null"), BARO.replace("1013.25", "\"1013.25\"")),
+                ErrorCode.SENSOR_SAMPLE_INVALID);
+    }
+
     /** 원문 표기를 그대로 검증하려고 문자열에 끼운다. */
     private String withBaro(String batchJson, String baro) {
         return batchJson.replace("\"trigger\":", "\"baro\": " + baro + ",\n  \"trigger\":");
