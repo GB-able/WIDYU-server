@@ -204,6 +204,37 @@ class NotificationContractViolationsTest {
     }
 
     @Test
+    @DisplayName("조건부 ID 키는 생략만 허용하고, 실었다면 빈 값과 공백도 형식 위반이다")
+    void 조건부_ID_키에_빈_값을_실으면_형식_위반이다() {
+        // given
+        Map<String, String> omitted = payload(NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN);
+        omitted.remove("entityId");
+        Map<String, String> empty = payload(NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN);
+        empty.put("entityId", "");
+        Map<String, String> space = payload(NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN);
+        space.put("entityId", " ");
+        Map<String, String> zone = payload(NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN);
+        zone.put("seniorId", "");
+
+        // when
+        List<String> omittedRules = NotificationContracts.violations(
+                NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN, Stage.ENQUEUE, omitted);
+        List<String> emptyRules = NotificationContracts.violations(
+                NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN, Stage.ENQUEUE, empty);
+        List<String> spaceRules = NotificationContracts.violations(
+                NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN, Stage.ENQUEUE, space);
+        List<String> zoneRules = NotificationContracts.violations(
+                NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN, Stage.ENQUEUE, zone);
+
+        // then: 저하 경로처럼 사건 ID를 생략하는 것은 허용한다
+        assertThat(omittedRules).doesNotContain("format:entityId", "missing:entityId");
+        assertThat(emptyRules).contains("format:entityId");
+        assertThat(spaceRules).contains("format:entityId");
+        // 필수 키의 빈 값은 지금처럼 누락으로 본다
+        assertThat(zoneRules).contains("missing:seniorId").doesNotContain("format:seniorId");
+    }
+
+    @Test
     @DisplayName("보호자 전용 키가 다른 앱이나 전송 단계 payload에 실리면 누락과 형식 모두 보지 않는다")
     void 앱_전용_키는_그_앱_수신에서만_형식을_본다() {
         // given
