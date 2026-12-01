@@ -20,6 +20,7 @@ import com.widyu.member.MemberType;
 import com.widyu.member.SeniorProfile;
 import com.widyu.member.application.SeniorProfileService;
 import com.widyu.member.repository.MemberRepository;
+import com.widyu.member.repository.PointHistoryRepository;
 import com.widyu.medicine.MedicationProof;
 import com.widyu.medicine.MedicineSchedule;
 import java.time.Clock;
@@ -51,6 +52,7 @@ class MedicationProofTransactionServiceTest {
     @Mock private MedicationProofRepository medicationProofRepository;
     @Mock private MedicineScheduleRepository medicineScheduleRepository;
     @Mock private MemberRepository memberRepository;
+    @Mock private PointHistoryRepository pointHistoryRepository;
     @Mock private SeniorProfileService seniorProfileService;
     @Mock private ApplicationEventPublisher eventPublisher;
 
@@ -149,10 +151,11 @@ class MedicationProofTransactionServiceTest {
         // when
         var response = transactionService.verifyMedication(10L, 1L, List.of());
 
-        // then
+        // then: 보너스를 더한 적립은 날짜별 보너스 키로 남는다.
+        String bonusKey = bonusKeyOfSavedProof();
         assertThat(response.earnedPoints()).isEqualTo(30L);
         then(seniorProfileService).should()
-                .addGoalRewardPoints(10L, 30L, "약 복용 인증", "MEDICATION_PROOF:77");
+                .addGoalRewardPoints(10L, 30L, "약 복용 인증", bonusKey);
         ArgumentCaptor<GoalAchievedEvent> event = ArgumentCaptor.forClass(GoalAchievedEvent.class);
         then(eventPublisher).should().publishEvent(event.capture());
         assertThat(event.getValue().eventId()).isEqualTo("G01:M:77");
@@ -176,12 +179,69 @@ class MedicationProofTransactionServiceTest {
         var response = transactionService.verifyMedication(10L, 1L, List.of());
 
         // then
+        String bonusKey = bonusKeyOfSavedProof();
         assertThat(response.earnedPoints()).isEqualTo(30L);
         then(seniorProfileService).should()
-                .addGoalRewardPoints(10L, 30L, "약 복용 인증", "MEDICATION_PROOF:88");
+                .addGoalRewardPoints(10L, 30L, "약 복용 인증", bonusKey);
         ArgumentCaptor<GoalAchievedEvent> event = ArgumentCaptor.forClass(GoalAchievedEvent.class);
         then(eventPublisher).should().publishEvent(event.capture());
         assertThat(event.getValue().eventId()).isEqualTo("G01:M:88");
+    }
+
+    @Test
+    @DisplayName("그날 완주 보너스를 이미 받았으면 일정을 다시 모두 채워도 10포인트만 적립하고 G01을 만들지 않는다")
+    void 그날_완주_보너스를_이미_받았으면_일정을_다시_채워도_10포인트만_적립한다() {
+        // given: 보너스를 받은 뒤 같은 날 일정이 늘어 이번 인증으로 다시 모두 채운 상황이다(#940).
+        Member member = lockedMember();
+        MedicineSchedule schedule = MedicineSchedule.create(member, LocalTime.now());
+        given(member.getSeniorProfile()).willReturn(mock(SeniorProfile.class));
+        given(medicineScheduleRepository.findByIdAndStatusWithDetails(1L, Status.ACTIVE))
+                .willReturn(Optional.of(schedule));
+        given(medicationProofRepository.countByMemberAndVerifiedDate(eq(member), any())).willReturn(2L);
+        given(medicineScheduleRepository.countEffectiveByMemberAndDate(eq(member), eq(Status.ACTIVE), any())).willReturn(2L);
+        given(pointHistoryRepository.existsByOperationKey(any())).willReturn(true);
+        savedProofHasId(99L);
+
+        // when
+        var response = transactionService.verifyMedication(10L, 1L, List.of());
+
+        // then
+        String bonusKey = bonusKeyOfSavedProof();
+        assertThat(response.earnedPoints()).isEqualTo(10L);
+        then(pointHistoryRepository).should().existsByOperationKey(bonusKey);
+        then(seniorProfileService).should()
+                .addPointsToMember(10L, 10L, "약 복용 인증", "MEDICATION_PROOF:99");
+        then(seniorProfileService).should(never()).addGoalRewardPoints(any(), any(), any(), any());
+        then(eventPublisher).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("날짜별 보너스 키가 없어도 그날 인증 키에 보너스 금액 이력이 있으면 10포인트만 적립한다")
+    void 그날_인증_키에_보너스_금액_이력이_있으면_10포인트만_적립한다() {
+        // given: 날짜별 보너스 키 이전(#940)에 받은 보너스는 인증 키에 30P로 남아 있다.
+        Member member = lockedMember();
+        MedicineSchedule schedule = MedicineSchedule.create(member, LocalTime.now());
+        given(member.getSeniorProfile()).willReturn(mock(SeniorProfile.class));
+        given(medicineScheduleRepository.findByIdAndStatusWithDetails(1L, Status.ACTIVE))
+                .willReturn(Optional.of(schedule));
+        given(medicationProofRepository.countByMemberAndVerifiedDate(eq(member), any())).willReturn(2L);
+        given(medicineScheduleRepository.countEffectiveByMemberAndDate(eq(member), eq(Status.ACTIVE), any())).willReturn(2L);
+        MedicationProof legacyProof = mock(MedicationProof.class);
+        given(legacyProof.getId()).willReturn(5L);
+        given(medicationProofRepository.findByMemberIdAndDateRange(eq(10L), any(), any()))
+                .willReturn(List.of(legacyProof));
+        given(pointHistoryRepository.existsByOperationKeyInAndAmountGreaterThan(List.of("MEDICATION_PROOF:5"), 10L))
+                .willReturn(true);
+        savedProofHasId(98L);
+
+        // when
+        var response = transactionService.verifyMedication(10L, 1L, List.of());
+
+        // then
+        assertThat(response.earnedPoints()).isEqualTo(10L);
+        then(seniorProfileService).should()
+                .addPointsToMember(10L, 10L, "약 복용 인증", "MEDICATION_PROOF:98");
+        then(eventPublisher).shouldHaveNoInteractions();
     }
 
     @Test
@@ -445,6 +505,10 @@ class MedicationProofTransactionServiceTest {
         ArgumentCaptor<MedicationProof> captor = ArgumentCaptor.forClass(MedicationProof.class);
         then(medicationProofRepository).should().saveAndFlush(captor.capture());
         return captor.getValue();
+    }
+
+    private String bonusKeyOfSavedProof() {
+        return "MEDICATION_BONUS:10:" + savedProof().getVerifiedDate();
     }
 
     private void savedProofHasId(Long proofId) {

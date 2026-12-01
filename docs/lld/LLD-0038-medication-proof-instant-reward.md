@@ -62,7 +62,7 @@ POST /api/v1/medicine-schedules/{scheduleId}/proof
 신규·변경 테이블 없다.
 
 - `MedicationProof`(widyu-domain): 그대로. `saveAndFlush`로 확보한 `id`를 포인트 멱등 키에 쓴다.
-- `PointHistory`(widyu-domain): 그대로. 적립 1건당 `type=EARN`, `description="약 복용 인증"`, `operationKey="MEDICATION_PROOF:{proofId}"` 로 남는다.
+- `PointHistory`(widyu-domain): 그대로. 적립 1건당 `type=EARN`, `description="약 복용 인증"`로 남는다. `operationKey`는 10p 적립이면 `"MEDICATION_PROOF:{proofId}"`, 보너스를 더한 30p 적립이면 `"MEDICATION_BONUS:{memberId}:{복용 기준일}"`이다(§11).
 - `MedicationProofRepository.findDistinctMembersByVerifiedAtBetween` 삭제 (사용처가 배치뿐이었다).
 
 ## 5. 처리 흐름
@@ -75,8 +75,8 @@ POST /api/v1/medicine-schedules/{scheduleId}/proof
 3. 소유자·알람 시간(±30분)·당일 중복을 다시 검증한다.
 4. `MedicationProof`를 `saveAndFlush`로 저장한다. 유니크 제약 위반이면 `BAD_REQUEST`로 바꿔 던진다.
 5. `member.incrementMedicationAlarmRevision()` — 앱 로컬 알람 동기화용 revision을 올린다 (LLD-0037).
-6. `calculateEarnedPoints` — 저장 후 당일 인증 수와 그날 유효 스케줄 수로 이번 건의 증분을 구한다.
-7. 증분이 0보다 크고 `member.getSeniorProfile() != null`이면 `seniorProfileService.addPointsToMember(memberId, earnedPoints, "약 복용 인증", "MEDICATION_PROOF:{proofId}")`를 호출한다.
+6. 저장 후 당일 인증 수와 그날 유효 스케줄 수가 같고(`completesDay`) 그날 보너스 키 이력이 없으면 보너스를 준다(§11). 적립액은 `calculateEarnedPoints(보너스 여부)`로 10p 또는 30p다.
+7. `member.getSeniorProfile() != null`이면 보너스가 없을 때 `addPointsToMember(memberId, 10, "약 복용 인증", "MEDICATION_PROOF:{proofId}")`, 보너스가 있을 때 `addGoalRewardPoints(memberId, 30, "약 복용 인증", "MEDICATION_BONUS:{memberId}:{복용 기준일}")`와 G01 이벤트를 부른다.
 8. 같은 영속성 컨텍스트라 `member.getSeniorProfile().getPoints()`가 적립된 값이다. 이 값으로 `MedicationProofResponse.of(...)`를 만들어 반환한다.
 9. 트랜잭션 커밋. 실패하면 `MedicationProofService`가 업로드한 S3 객체를 보상 삭제한다.
 
@@ -119,7 +119,7 @@ POST /api/v1/medicine-schedules/{scheduleId}/proof
 
 - **DB 변경 없음.** 테이블·컬럼·ENUM 모두 그대로다.
 - **삭제**: `MedicineScheduleRewardScheduler`와 그 단위 테스트, `MedicationProofRepository.findDistinctMembersByVerifiedAtBetween`.
-- **유지**: `MedicationPointPolicy.calculateDailyPoints`는 `calculateEarnedPoints`가 증분 계산에 쓰므로 남긴다. 클래스 주석의 "자정 정산" 문구만 즉시 적립 기준으로 고친다.
+- **유지**: `MedicationPointPolicy`가 금액 기준을 한 곳에 둔다. #940에서 증분 계산(`calculateDailyPoints`)을 없애고 `completesDay`와 `calculateEarnedPoints(보너스 여부)`로 바꿨다(§11).
 - **문서**: LLD-0008 §10의 `MedicineScheduleRewardScheduler` 참조를 `MedicationProofTransactionService`로 바꾼다.
 - **API 계약**: 경로·필드는 그대로고 `currentPoints`의 의미만 바뀐다. 클라이언트가 "응답 잔액 + earnedPoints"로 표시 잔액을 직접 계산하고 있었다면 이중 가산이 되므로, 앱은 `currentPoints`를 그대로 표시하도록 맞춘다.
 
@@ -132,7 +132,7 @@ POST /api/v1/medicine-schedules/{scheduleId}/proof
 
 ## 9. 미결정 사항 (Open Questions)
 
-- 같은 회원의 마지막 두 인증이 동시에 커밋되면 보너스 20p가 누락될 수 있다는 우려가 있었으나, `verifyMedication`이 첫 문장에서 `memberRepository.findByIdForUpdate`(PESSIMISTIC_WRITE)로 회원 행을 잠그므로 같은 회원의 인증은 직렬화되어 현재 구조에서는 발생하지 않는다. 회원 락을 거치지 않는 인증 경로가 생기면 `operationKey`를 일자 단위 보너스 키(`MEDICATION_BONUS:{memberId}:{date}`)로 분리하는 방식을 재검토한다.
+- 같은 회원의 마지막 두 인증이 동시에 커밋되면 보너스 20p가 누락될 수 있다는 우려가 있었으나, `verifyMedication`이 첫 문장에서 `memberRepository.findByIdForUpdate`(PESSIMISTIC_WRITE)로 회원 행을 잠그므로 같은 회원의 인증은 직렬화되어 현재 구조에서는 발생하지 않는다. #940에서 보너스 적립의 `operationKey`를 일자 단위 보너스 키(`MEDICATION_BONUS:{memberId}:{date}`)로 바꿔, 회원 락이 없어도 유일 제약이 하루 두 번째 보너스를 막는다(§11).
 
 ## 10. 참고
 
@@ -141,3 +141,26 @@ POST /api/v1/medicine-schedules/{scheduleId}/proof
 - [LLD-0008](LLD-0008-medicine-schedule-versioning.md) — 그날 유효 스케줄 판정
 - [LLD-0037](LLD-0037-medication-alarm-sync.md) — 인증 시 revision 증가
 - Issue #622
+
+## 11. 개정: 완주 보너스는 복용 기준일마다 한 번 (#940)
+
+**문제**: 일정 변경 당일 적용(LLD-0113) 뒤로는 하루 안에 유효 일정 수가 늘 수 있다. 이전 증분 계산은 이번 인증 시점의 일정 수만 봐서, 09:00 일정 하나를 인증해 30p를 받고 같은 날 12:00 일정을 추가해 인증하면 다시 30p가 붙었다(하루 60p, 정상 40p).
+
+**결정**: 보너스를 더한 적립의 `operationKey`를 `MEDICATION_BONUS:{memberId}:{복용 기준일}`로 남긴다. 인증으로 그날 일정을 모두 채웠을 때 이 키의 이력이 이미 있으면 10p만 적립하고 G01도 만들지 않는다.
+
+- 판정은 회원 행 잠금 안에서 일어나 같은 회원의 앞 인증 이력이 반드시 보인다. 잠금을 거치지 않는 경로가 생겨도 `point_history.operation_key` 유일 제약이 두 번째 보너스 행을 막는다(트랜잭션 전체 롤백).
+- 금액이 아니라 키로 판정하므로 인증 1회분이나 보너스 금액이 바뀌어도 판정이 그대로다. 새 컬럼, 스키마 변경이 없다.
+- 키에 복용 기준일(LLD-0101)을 쓰므로 자정 전에 다음 날 분을 미리 인증해 받은 보너스도 그 날짜의 보너스로 센다.
+- 하루 적립 행 수와 금액은 그대로다(보너스를 받은 인증 한 건이 30p). 그 행은 인증 id 대신 회원과 날짜로 찾는다.
+
+**정책 기본값** (이슈의 확인 필요 항목):
+- 보너스를 받은 뒤 일정이 늘어난 날은 처음 받은 보너스로 끝난다. 이미 준 보너스는 회수하지 않는다(활동 보상 환수 없음, ADR-0029).
+- 일정 삭제로 인증 수와 일정 수가 같아진 날은 그 시점에 인증 요청이 없으므로 보너스를 주지 않는다(개정 전과 같음).
+
+**배포 전 이력**: 배포 전에 받은 보너스는 그 인증의 키(`MEDICATION_PROOF:{proofId}`)에 30p로 남아 있다. 날짜별 보너스 키가 없으면 그날 인증들의 키 중 10p보다 큰 적립이 있는지도 본다(`existsByOperationKeyInAndAmountGreaterThan`). 배포 당일 일정 추가로 보너스를 다시 받는 것을 막기 위한 확인이고, 옛 키 보너스 행이 더 생기지 않으므로 나중에 지울 수 있다.
+
+**인수조건**:
+- [x] 일정 하나를 인증해 30p, 같은 날 일정 추가 뒤 추가 일정 인증은 10p, 하루 합계 40p다. → `MedicationCompletionBonusIntegrationTest.보너스를_받은_날_일정을_추가해_다시_채우면_10포인트만_적립한다`
+- [x] 그날 보너스 키 이력이 있으면 일정을 다시 모두 채워도 10p이고 G01을 만들지 않는다. → `MedicationProofTransactionServiceTest.그날_완주_보너스를_이미_받았으면_일정을_다시_채워도_10포인트만_적립한다`
+- [x] 날짜별 보너스 키가 없어도 그날 인증 키에 30p 이력이 있으면 10p다. → `MedicationCompletionBonusIntegrationTest.옛_인증_키로_보너스를_받은_날_일정을_추가해_다시_채우면_10포인트만_적립한다`
+- [x] 기존 복약 인증 적립 테스트가 통과한다.

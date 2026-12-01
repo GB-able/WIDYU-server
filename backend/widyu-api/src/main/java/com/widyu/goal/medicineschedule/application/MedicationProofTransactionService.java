@@ -12,6 +12,7 @@ import com.widyu.member.Member;
 import com.widyu.member.SeniorProfile;
 import com.widyu.member.application.SeniorProfileService;
 import com.widyu.member.repository.MemberRepository;
+import com.widyu.member.repository.PointHistoryRepository;
 import com.widyu.medicine.MedicationProof;
 import com.widyu.medicine.MedicineSchedule;
 import java.time.Clock;
@@ -35,10 +36,12 @@ public class MedicationProofTransactionService {
     private static final int ALLOWED_TIME_WINDOW_MINUTES = MedicationStatus.ALLOWED_WINDOW_MINUTES;
     private static final String POINT_DESCRIPTION = "약 복용 인증";
     private static final String POINT_OPERATION_KEY_PREFIX = "MEDICATION_PROOF:";
+    private static final String BONUS_OPERATION_KEY_PREFIX = "MEDICATION_BONUS:";
 
     private final MedicationProofRepository medicationProofRepository;
     private final MedicineScheduleRepository medicineScheduleRepository;
     private final MemberRepository memberRepository;
+    private final PointHistoryRepository pointHistoryRepository;
     private final SeniorProfileService seniorProfileService;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -90,8 +93,12 @@ public class MedicationProofTransactionService {
         long proofCount = medicationProofRepository.countByMemberAndVerifiedDate(currentMember, doseDate);
         long totalSchedules = medicineScheduleRepository.countEffectiveByMemberAndDate(
                 currentMember, Status.ACTIVE, doseDate);
-        long earnedPoints = MedicationPointPolicy.calculateEarnedPoints(proofCount, totalSchedules);
-        rewardPoints(currentMember, proof, earnedPoints, proofCount == totalSchedules && totalSchedules > 0);
+        // 당일 일정이 늘면 일정을 다시 모두 채울 수 있다. 보너스는 날짜별 한 번이라 그날 보너스 이력이 있으면 주지 않는다(#940)
+        String bonusKey = bonusOperationKey(currentMember, doseDate);
+        boolean grantsBonus = MedicationPointPolicy.completesDay(proofCount, totalSchedules)
+                && !bonusAlreadyGranted(currentMember, doseDate, bonusKey);
+        long earnedPoints = MedicationPointPolicy.calculateEarnedPoints(grantsBonus);
+        rewardPoints(currentMember, proof, earnedPoints, grantsBonus, bonusKey);
         log.info("약 복용 인증 완료: scheduleId={}, memberId={}, verifiedAt={}, doseDate={}, earnedPoints={}",
                 scheduleId, currentMember.getId(), now, doseDate, earnedPoints);
         return MedicationProofResponse.of(currentPoints(currentMember), earnedPoints);
@@ -151,23 +158,39 @@ public class MedicationProofTransactionService {
      * 호출 대상 포인트 서비스의 {@code @RetryOnPointConflict}는 이 트랜잭션 안에 참여하므로 동작하지 않는다.
      * 이 트랜잭션 밖에서 이미 S3 업로드가 끝나 재실행이 불가하므로 롤백 후 409로 응답한다(LLD-0003 §8).
      */
-    private void rewardPoints(Member member, MedicationProof proof, long earnedPoints, boolean completedDay) {
-        if (earnedPoints <= 0) {
-            return;
-        }
+    private void rewardPoints(Member member, MedicationProof proof, long earnedPoints, boolean grantsBonus,
+                              String bonusKey) {
         if (member.getSeniorProfile() == null) {
             log.warn("시니어 프로필이 없어 복약 인증 포인트를 적립하지 않습니다: memberId={}", member.getId());
             return;
         }
-        if (completedDay) {
-            seniorProfileService.addGoalRewardPoints(member.getId(), earnedPoints, POINT_DESCRIPTION,
-                    POINT_OPERATION_KEY_PREFIX + proof.getId());
+        // 보너스를 더한 적립은 날짜별 보너스 키로 남긴다. operation_key 유일 제약이 하루 두 번째 보너스를 막는다
+        if (grantsBonus) {
+            seniorProfileService.addGoalRewardPoints(member.getId(), earnedPoints, POINT_DESCRIPTION, bonusKey);
             eventPublisher.publishEvent(GoalAchievedEvent.forMedicationDay(
                     member.getId(), proof.getId(), earnedPoints));
             return;
         }
         seniorProfileService.addPointsToMember(member.getId(), earnedPoints, POINT_DESCRIPTION,
                 POINT_OPERATION_KEY_PREFIX + proof.getId());
+    }
+
+    private boolean bonusAlreadyGranted(Member member, LocalDate doseDate, String bonusKey) {
+        if (pointHistoryRepository.existsByOperationKey(bonusKey)) {
+            return true;
+        }
+        // 날짜별 보너스 키 이전(#940)에 받은 보너스는 그 인증의 키에 10p보다 큰 금액으로 남아 있다.
+        // ponytail: 배포 당일 이전 이력만을 위한 확인이다. 옛 키 보너스 행이 쌓일 일이 없어지면 지운다
+        List<String> proofKeys = medicationProofRepository
+                .findByMemberIdAndDateRange(member.getId(), doseDate, doseDate).stream()
+                .map(proof -> POINT_OPERATION_KEY_PREFIX + proof.getId())
+                .toList();
+        return pointHistoryRepository.existsByOperationKeyInAndAmountGreaterThan(
+                proofKeys, MedicationPointPolicy.POINTS_PER_MEDICATION);
+    }
+
+    private String bonusOperationKey(Member member, LocalDate doseDate) {
+        return BONUS_OPERATION_KEY_PREFIX + member.getId() + ":" + doseDate;
     }
 
     private long currentPoints(Member member) {
