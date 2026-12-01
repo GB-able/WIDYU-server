@@ -79,6 +79,46 @@ class SensorWindowCsvTest {
     }
 
     @Test
+    @DisplayName("측정 가능 상태 변화는 구간 안만 남기고 원문에 없으면 행이 없다")
+    void 측정_가능_상태_변화는_구간_안만_남긴다() throws Exception {
+        // given
+        SensorBatch batch = batch("h1", "hr");
+        HeartRateBatchRequest request = objectMapper.readValue("""
+                {"batch_id":"h1","stream":"hr","samples":[{"bpm":70,"ts_ms":1500,"accuracy":"HIGH"}],
+                 "availability":[
+                  {"ts_ms":999,"state":"ACQUIRING"},
+                  {"ts_ms":1000,"state":"UNAVAILABLE_DEVICE_OFF_BODY"},
+                  {"ts_ms":1550,"state":"AVAILABLE"}]}
+                """, HeartRateBatchRequest.class);
+        HeartRateBatchRequest withoutAvailability = objectMapper.readValue(
+                "{\"batch_id\":\"h1\",\"stream\":\"hr\",\"samples\":[]}", HeartRateBatchRequest.class);
+
+        // when
+        List<String> rows = SensorWindowCsv.heartAvailabilityRows(batch, request, new Window(1500, 1600, 1000, 2000));
+
+        // then
+        assertThat(rows).containsExactly(
+                "before," + SensorWindowCsv.kst(1000) + ",1000,watch-1,h1,UNAVAILABLE_DEVICE_OFF_BODY\n",
+                "during," + SensorWindowCsv.kst(1550) + ",1550,watch-1,h1,AVAILABLE\n");
+        assertThat(SensorWindowCsv.heartAvailabilityRows(
+                batch, withoutAvailability, new Window(1500, 1600, 1000, 2000))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("측정 가능 상태 변화에 상태가 없으면 원문 손상으로 거부한다")
+    void 측정_가능_상태_변화에_상태가_없으면_원문_손상으로_거부한다() throws Exception {
+        // given
+        SensorBatch batch = batch("h1", "hr");
+        HeartRateBatchRequest request = objectMapper.readValue(
+                "{\"batch_id\":\"h1\",\"stream\":\"hr\",\"samples\":[],\"availability\":[{\"ts_ms\":1550}]}",
+                HeartRateBatchRequest.class);
+
+        // when & then
+        assertThatThrownBy(() -> SensorWindowCsv.heartAvailabilityRows(batch, request, new Window(1500, 1600, 1000, 2000)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("원문 묶음 ID가 목록과 다르면 다른 묶음의 원문으로 보고 거부한다")
     void 원문_묶음_ID가_다르면_거부한다() throws Exception {
         // given

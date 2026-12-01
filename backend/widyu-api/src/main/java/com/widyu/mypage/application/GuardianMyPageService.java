@@ -394,6 +394,9 @@ public class GuardianMyPageService {
 
         pointHistoryRepository.deleteBySeniorProfileId(seniorProfile.getId());
         seniorProfileRepository.deleteByIdDirectly(seniorProfile.getId());
+        // 가족에서 빠진 시니어의 긴급 수신자 스냅샷을 커밋 뒤 지운다. 남기면 DB 장애 때 저하 경로가 예전 보호자에게
+        // 긴급 알림을 보낼 수 있고, 이후 탈퇴해도 프로필이 없어 탈퇴 경로가 지우지 못한다(#1201, LLD-0087).
+        emergencyRecipientSnapshots.evictAfterCommit(familyId, List.of(targetMemberId));
     }
 
     private void assertIsLeader(SeniorProfile seniorProfile, Long guardianId) {

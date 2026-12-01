@@ -78,8 +78,10 @@ class SensorWindowExportServiceTest {
         given(sensorBatchRepository.findMemberWindowBatches(28L, startMs, endMs))
                 .willReturn(List.of(heart, brokenImu));
         given(s3Service.downloadBytes("sensor/h1.json")).willReturn("""
-                {"batch_id":"h1","stream":"hr","samples":[{"bpm":88,"ts_ms":%d,"accuracy":"HIGH"}]}
-                """.formatted(FROM_MS + 60_000).getBytes(UTF_8));
+                {"batch_id":"h1","stream":"hr","samples":[{"bpm":88,"ts_ms":%d,"accuracy":"HIGH"},
+                  {"bpm":0,"ts_ms":%d,"accuracy":"NO_CONTACT"}],
+                 "availability":[{"ts_ms":%d,"state":"UNAVAILABLE_DEVICE_OFF_BODY"}]}
+                """.formatted(FROM_MS + 60_000, FROM_MS + 61_000, FROM_MS + 60_500).getBytes(UTF_8));
         given(s3Service.downloadBytes("sensor/i1.json")).willReturn("{not json".getBytes(UTF_8));
         given(sensorDroppedRangeRepository.findByMemberIdAndTsMsBetweenOrderByTsMsAsc(28L, startMs, endMs))
                 .willReturn(List.of(SensorDroppedRange.builder().memberId(28L).sessionId("s-01").droppedStream("hr").fromSeq(10L)
@@ -99,7 +101,7 @@ class SensorWindowExportServiceTest {
         assertThat(file.fileName()).isEqualTo("sensor_member28_20261030T0900-20261030T0938.zip");
         assertThat(entries).containsOnlyKeys("location.csv", "sensor_batches.csv", "device_heartbeat.csv",
                 "device_events.csv", "dropped_ranges.csv", "rejections.csv", "seq_gaps.csv", "seq_sessions.csv",
-                "hr.csv", "imu.csv", "summary.csv");
+                "hr.csv", "hr_availability.csv", "imu.csv", "summary.csv");
         assertThat(entries.get("sensor_batches.csv").lines().findFirst().orElseThrow())
                 .endsWith(",server_received_at_ms,ingest_channel,acc_dup_dropped,acc_reordered,acc_stale_dropped");
         assertThat(entries.get("sensor_batches.csv")).contains(",h1,").contains(",WS,");
@@ -113,11 +115,16 @@ class SensorWindowExportServiceTest {
                         + (FROM_MS + 125_000) + ",hr");
         assertThat(entries.get("location.csv")).contains("before,2026-10-30 09:09:00.000," + (FROM_MS - 60_000)
                 + ",phone-1,s,1,37.5,127.0,8.0,1.2");
-        assertThat(entries.get("hr.csv")).contains("during,2026-10-30 09:11:00.000").contains(",h1,88,HIGH");
+        assertThat(entries.get("hr.csv")).contains("during,2026-10-30 09:11:00.000").contains(",h1,88,HIGH")
+                .contains(",h1,0,NO_CONTACT");
+        assertThat(entries.get("hr_availability.csv").lines()).containsExactly(
+                "phase,ts_kst,ts_ms,device_id,batch_id,state",
+                "during,2026-10-30 09:11:00.500," + (FROM_MS + 60_500) + ",,h1,UNAVAILABLE_DEVICE_OFF_BODY");
         assertThat(entries.get("imu.csv").lines()).hasSize(1);
         assertThat(entries.get("summary.csv"))
                 .contains("rows:location.csv,1")
-                .contains("rows:hr.csv,1")
+                .contains("rows:hr.csv,2")
+                .contains("rows:hr_availability.csv,1")
                 .contains("rows:dropped_ranges.csv,1")
                 .contains("rows:rejections.csv,1")
                 .contains("skipped_batch,i1 원문 해석 불가");

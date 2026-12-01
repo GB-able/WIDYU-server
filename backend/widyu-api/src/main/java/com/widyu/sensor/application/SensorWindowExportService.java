@@ -124,11 +124,16 @@ public class SensorWindowExportService {
                 counts.put(lossFile.name(),
                         writeEntry(zip, out, lossFile.name(), lossFile.header(), lossFile.rows()));
             }
+            // 측정 가능 상태 변화는 hr.csv를 펼칠 때 같은 원문에서 모은다. S3를 두 번 받지 않는다(LLD-0200).
+            List<String> availabilityRows = new ArrayList<>();
             counts.put("hr.csv", writeExpanded(zip, out, "hr.csv", SensorWindowCsv.HR_HEADER,
-                    batches.stream().filter(batch -> HR.equals(batch.getStream())).toList(), window, skipped));
+                    batches.stream().filter(batch -> HR.equals(batch.getStream())).toList(), window, skipped,
+                    availabilityRows));
+            counts.put("hr_availability.csv", writeEntry(zip, out, "hr_availability.csv",
+                    SensorWindowCsv.HR_AVAILABILITY_HEADER, availabilityRows));
             counts.put("imu.csv", writeExpanded(zip, out, "imu.csv", SensorWindowCsv.IMU_HEADER,
                     batches.stream().filter(batch -> batch.getStream().startsWith(IMU_PREFIX)).toList(),
-                    window, skipped));
+                    window, skipped, availabilityRows));
             writeEntry(zip, out, "summary.csv", SensorWindowCsv.line("key", "value"),
                     summary(memberId, padMinutes, window, counts, skipped));
         } catch (IOException e) {
@@ -174,7 +179,8 @@ public class SensorWindowExportService {
      * S3 호출 실패는 요청 전체를 실패시키고, 원문 손상은 그 묶음만 건너뛰어 요약에 남긴다.
      */
     private long writeExpanded(ZipOutputStream zip, Writer out, String name, String header,
-                               List<SensorBatch> batches, Window window, List<String> skipped) throws IOException {
+                               List<SensorBatch> batches, Window window, List<String> skipped,
+                               List<String> availabilityRows) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         out.write(header);
         long rows = 0;
@@ -186,7 +192,7 @@ public class SensorWindowExportService {
                     .toList();
             for (int index = 0; index < chunk.size(); index++) {
                 SensorBatch batch = chunk.get(index);
-                List<String> expanded = expand(batch, join(payloads.get(index)), window, skipped);
+                List<String> expanded = expand(batch, join(payloads.get(index)), window, skipped, availabilityRows);
                 for (String row : expanded) {
                     out.write(row);
                 }
@@ -198,11 +204,15 @@ public class SensorWindowExportService {
         return rows;
     }
 
-    private List<String> expand(SensorBatch batch, byte[] payload, Window window, List<String> skipped) {
+    private List<String> expand(SensorBatch batch, byte[] payload, Window window, List<String> skipped,
+                                List<String> availabilityRows) {
         try {
             if (HR.equals(batch.getStream())) {
-                return SensorWindowCsv.heartRows(batch,
-                        objectMapper.readValue(payload, HeartRateBatchRequest.class), window);
+                HeartRateBatchRequest request = objectMapper.readValue(payload, HeartRateBatchRequest.class);
+                // 둘 다 검증한 뒤에만 더한다. 한쪽이 손상이면 그 묶음은 두 파일 모두에서 빠진다.
+                List<String> heartRows = SensorWindowCsv.heartRows(batch, request, window);
+                availabilityRows.addAll(SensorWindowCsv.heartAvailabilityRows(batch, request, window));
+                return heartRows;
             }
             return SensorWindowCsv.imuRows(batch, objectMapper.readValue(payload, SensorBatchRequest.class), window);
         } catch (IOException e) {
