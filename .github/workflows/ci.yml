@@ -30,7 +30,7 @@ jobs:
           python3 scripts/harness/test-pre-edit-branch-guard.py
       - name: Docs index tests
         run: python3 -m unittest discover -s scripts/docs -p 'test_*.py'
-      - name: Merged PR Slack notification tests
+      - name: Server change Slack notification tests
         run: python3 -m unittest discover -s scripts/ci -p 'test_notify_slack_merged_pr.py'
       - name: Java rules for changed lines
         env:
