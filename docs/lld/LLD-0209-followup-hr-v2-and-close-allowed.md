@@ -102,14 +102,14 @@
 | --- | --- |
 | HR_V2 카드에 `q3`를 보냄, 옛 카드에 `q3Activity`나 `q4`를 보냄 | 400 `FOLLOWUP_4000` |
 | `q4` 3개 이상, 같은 값 반복, null 포함, `NOTHING_SPECIAL`이나 `DONT_KNOW`를 다른 값과 함께 | 400 `FOLLOWUP_4000` |
-| `q3Activity`, `q4`에 없는 enum 리터럴 | 기존 역직렬화 오류 400 `REQ_4002` |
+| `q3Activity`, `q4`에 없는 이름, 숫자, `"0"` 같은 순서 번호 문자열 | 역직렬화 오류 400 `REQ_4002`. 두 enum은 `@JsonCreator from(String)`으로 이름만 받는다. Jackson 기본 동작은 순서 번호를 받아 다른 답으로 저장한다(Codex 검수 지적) |
 
 ## 7. 인수조건 (Acceptance Criteria)
 
 - [x] AC1. 심박 사건 카드는 `HR_V2`, 낙상 사건 카드는 `FALL_V1`로 발급된다.
 - [x] AC2. HR_V2 카드에 3번 하나와 4번 2개를 답하면 `q3_activity`, `q4`에 저장되고 `q3`는 비어 있다.
 - [x] AC3. 옛 판본 카드에 옛 3번을 답하면 `q3`에 저장되고 `q3_activity`, `q4`는 비어 있다.
-- [x] AC4. 4번에서 「특별한 일은 없었어요」를 다른 답과 고르거나 3개를 고르면 400이고 답, 보상이 없다. 판본에 없는 문항을 보내도 같다.
+- [x] AC4. 새 3번, 4번에 숫자나 순서 번호를 보내면 읽기 오류다. 4번에서 「특별한 일은 없었어요」를 다른 답과 고르거나 3개를 고르면 400이고 답, 보상이 없다. 판본에 없는 문항을 보내도 같다.
 - [x] AC5. HR_V2 카드 응답은 새 3번, 4번 문구와 선택지를, 옛 카드는 옛 3번과 `q4Question=null`, `q4Options=[]`를 싣는다.
 - [x] AC6. `closeAllowed`는 설정이 없으면 false이고 `SENSOR_FOLLOWUP_CLOSE_ALLOWED=true`면 true다.
 - [x] AC7. 빈 MySQL에 버전 파일을 모두 적용하면 엔티티 스키마 검증을 통과한다(`FlywayMigrationMySqlTest`).
