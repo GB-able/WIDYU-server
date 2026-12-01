@@ -213,7 +213,7 @@ class ActivityStateServiceTest {
         List<Integer> huge = List.of(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
         List<Integer> zero = List.of(0, 0, 0);
         SensorBatchRequest.Axis acc = new SensorBatchRequest.Axis(
-                50.0, 4, "0", List.of(DT_NS, DT_NS, DT_NS), List.of(huge, zero, huge, zero), null);
+                50.0, 4, "0", List.of(DT_NS, DT_NS, DT_NS), List.of(huge, zero, huge, zero), null, null, null, null);
 
         // when
         service.record(404L, BATCH, "imu_watch", clock(), acc, null);
@@ -384,7 +384,7 @@ class ActivityStateServiceTest {
         }
         List<Long> dtNs = new ArrayList<>(Collections.nCopies(magnitudesMg.length - 1, DT_NS));
         return new SensorBatchRequest.Axis(
-                50.0, magnitudesMg.length, String.valueOf(offsetMs * 1_000_000L), dtNs, mg, null);
+                50.0, magnitudesMg.length, String.valueOf(offsetMs * 1_000_000L), dtNs, mg, null, null, null, null);
     }
 
     private void saveWindow(Long memberId, long startMs, ActivityWindow.State state) {

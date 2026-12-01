@@ -284,7 +284,8 @@ class ActivityWindowConcurrentRecordMySqlTest {
     private static SensorBatchRequest.Axis acc(long offsetMs) {
         List<List<Integer>> mg = new ArrayList<>(Collections.nCopies(SAMPLES, List.of(0, 0, MAGNITUDE_MG)));
         List<Long> dtNs = new ArrayList<>(Collections.nCopies(SAMPLES - 1, DT_NS));
-        return new SensorBatchRequest.Axis(50.0, SAMPLES, String.valueOf(offsetMs * 1_000_000L), dtNs, mg, null);
+        return new SensorBatchRequest.Axis(
+                50.0, SAMPLES, String.valueOf(offsetMs * 1_000_000L), dtNs, mg, null, null, null, null);
     }
 
     private static void await(CountDownLatch latch) {

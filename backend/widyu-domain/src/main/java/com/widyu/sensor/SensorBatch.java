@@ -227,6 +227,20 @@ public class SensorBatch extends BaseTimeEntity {
     @Column(name = "ingest_channel", length = 8)
     private SensorIngestChannel ingestChannel;
 
+    /**
+     * 앱이 이 가속도 묶음을 만들며 버리거나 바로잡은 표본 수(LLD-0205). 같은 시각 중복으로 버린 수,
+     * 정렬로 자리를 옮긴 수, 마지막 보낸 시각보다 이르거나 같아 버린 수다. 싣지 않은 묶음과 이 칸이 생기기
+     * 전 행은 null이다(0과 「세지 않음」을 가른다).
+     */
+    @Column(name = "acc_dup_dropped")
+    private Integer accDupDropped;
+
+    @Column(name = "acc_reordered")
+    private Integer accReordered;
+
+    @Column(name = "acc_stale_dropped")
+    private Integer accStaleDropped;
+
     @Builder
     private SensorBatch(
             String batchId, Member member, String stream, String source,
@@ -246,7 +260,8 @@ public class SensorBatch extends BaseTimeEntity {
             Boolean isResend, String originalBatchId, Long originalSeq,
             String originalRunId, String originalSessionId, Long resentAtMs,
             String s3Key, Integer byteSize, String payloadSha256, Boolean configMismatch,
-            SensorIngestChannel ingestChannel
+            SensorIngestChannel ingestChannel,
+            Integer accDupDropped, Integer accReordered, Integer accStaleDropped
     ) {
         this.batchId = batchId;
         this.member = member;
@@ -301,5 +316,8 @@ public class SensorBatch extends BaseTimeEntity {
         this.payloadSha256 = payloadSha256;
         this.configMismatch = configMismatch;
         this.ingestChannel = ingestChannel;
+        this.accDupDropped = accDupDropped;
+        this.accReordered = accReordered;
+        this.accStaleDropped = accStaleDropped;
     }
 }
