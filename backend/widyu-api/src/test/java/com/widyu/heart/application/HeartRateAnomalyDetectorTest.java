@@ -170,6 +170,47 @@ class HeartRateAnomalyDetectorTest {
     }
 
     @Test
+    @DisplayName("응답의 한 구간 형식이 틀리면 그 구간만 버리고 나머지 구간은 저장에 넘긴다")
+    void 응답의_한_구간_형식이_틀리면_그_구간만_버린다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,\"established_on\":null},"
+                        + "\"NIGHT\":{\"usual_bpm\":\"invalid\",\"spread_bpm\":3.0}}}");
+
+        // when
+        detector.detect(1L, measurement(), "UNKNOWN");
+
+        // then
+        then(heartBaselineService).should().save(1L, Map.of(),
+                Map.of("DAY", new AiHeartBaseline(69.0, 4.2, null)));
+    }
+
+    @Test
+    @DisplayName("AI 요청의 문자열 표현에는 심박 값과 본인 기준이 없다")
+    void AI_요청의_문자열_표현에는_심박_값과_본인_기준이_없다() {
+        // given: RestTemplate은 DEBUG에서 요청 본문을 toString()으로 남긴다
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(
+                Map.of("DAY", new AiHeartBaseline(68.5, 4.25, "2026-11-20")));
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\"}");
+
+        // when
+        detector.detect(1L, new HeartRateMeasurement(173, LocalDateTime.of(2026, 7, 26, 12, 0)), "UNKNOWN");
+
+        // then
+        @SuppressWarnings("rawtypes")
+        ArgumentCaptor<HttpEntity> requestCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        then(aiRestTemplate).should().postForObject(eq("http://ai-server/api/hr"), requestCaptor.capture(),
+                eq(String.class));
+        assertThat(requestCaptor.getValue().getBody().toString())
+                .doesNotContain("173", "68.5", "4.25", "2026-11-20");
+    }
+
+    @Test
     @DisplayName("저장된 기준이 없으면 요청에 baselines 키를 넣지 않는다")
     void 저장된_기준이_없으면_요청에_baselines_키를_넣지_않는다() {
         // given

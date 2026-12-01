@@ -72,6 +72,23 @@ class HeartBaselineServiceTest {
     }
 
     @Test
+    @DisplayName("늦게 도착한 옛 응답은 그 사이 저장된 새 기준을 덮지 않는다")
+    void 늦게_도착한_옛_응답은_그_사이_저장된_새_기준을_덮지_않는다() {
+        // given: 두 요청이 같은 기준 X를 싣고 나갔고, 나중에 계산된 응답 Z가 먼저 저장됐다
+        HeartBaselineService service = new HeartBaselineService(repository);
+        AiHeartBaseline sent = new AiHeartBaseline(68.5, 4.0, "2026-11-20");
+        service.save(MEMBER_ID, Map.of(), Map.of("DAY", sent));
+        AiHeartBaseline newer = new AiHeartBaseline(70.0, 4.5, "2026-11-20");
+        service.save(MEMBER_ID, Map.of("DAY", sent), Map.of("DAY", newer));
+
+        // when: 먼저 계산된 응답 Y가 늦게 도착한다
+        service.save(MEMBER_ID, Map.of("DAY", sent), Map.of("DAY", new AiHeartBaseline(69.0, 4.2, "2026-11-20")));
+
+        // then
+        assertThat(service.find(MEMBER_ID)).containsEntry("DAY", newer);
+    }
+
+    @Test
     @DisplayName("모르는 구간, 값이 빠진 항목, 날짜 형식이 틀린 항목은 버리고 나머지는 저장한다")
     void 형식이_틀린_항목은_버리고_나머지는_저장한다() {
         // given
@@ -110,8 +127,7 @@ class HeartBaselineServiceTest {
         // given
         HeartBaselineRepository mockRepository = mock(HeartBaselineRepository.class);
         given(mockRepository.findByMemberId(anyLong())).willThrow(new DataAccessResourceFailureException("down"));
-        given(mockRepository.findByMemberIdAndPeriod(anyLong(), any()))
-                .willThrow(new DataAccessResourceFailureException("down"));
+        given(mockRepository.save(any())).willThrow(new DataAccessResourceFailureException("down"));
         HeartBaselineService service = new HeartBaselineService(mockRepository);
 
         // when & then

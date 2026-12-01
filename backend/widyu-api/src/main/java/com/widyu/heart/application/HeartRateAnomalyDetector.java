@@ -4,7 +4,6 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.widyu.global.error.BusinessException;
@@ -19,6 +18,8 @@ import io.micrometer.core.instrument.Timer;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,7 +36,6 @@ import org.springframework.web.client.RestTemplate;
 public class HeartRateAnomalyDetector {
 
     private static final ZoneId HEART_RATE_ZONE = ZoneId.of("Asia/Seoul");
-    private static final TypeReference<Map<String, AiHeartBaseline>> BASELINES = new TypeReference<>() {};
     private final RestTemplate aiRestTemplate;
     private final AiProperties aiProperties;
     private final ObjectMapper objectMapper;
@@ -68,17 +68,29 @@ public class HeartRateAnomalyDetector {
     }
 
     /**
-     * 응답의 {@code baselines}는 형식이 틀려도 판정을 막지 않는다. 판정 필드와 따로 읽어 실패하면 저장만 건너뛴다.
+     * 응답의 {@code baselines}는 형식이 틀려도 판정을 막지 않는다. 판정 필드와 따로 구간마다 읽어, 틀린 구간만 버리고
+     * 나머지는 저장한다(LLD-0208 5절).
      */
     private void saveBaselines(Long memberId, Map<String, AiHeartBaseline> sent, JsonNode received) {
         if (received == null || received.isNull()) {
             return;
         }
-        try {
-            heartBaselineService.save(memberId, sent, objectMapper.convertValue(received, BASELINES));
-        } catch (IllegalArgumentException e) {
-            log.warn("심박 본인 기준 응답 형식 오류: memberId={}, errorType={}", memberId, e.getClass().getSimpleName());
+        if (!received.isObject()) {
+            log.warn("심박 본인 기준 응답 형식 오류: memberId={}", memberId);
+            return;
         }
+        Map<String, AiHeartBaseline> values = new HashMap<>();
+        Iterator<Map.Entry<String, JsonNode>> fields = received.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            try {
+                values.put(field.getKey(), objectMapper.convertValue(field.getValue(), AiHeartBaseline.class));
+            } catch (IllegalArgumentException e) {
+                log.warn("심박 본인 기준 응답 형식 오류: memberId={}, errorType={}",
+                        memberId, e.getClass().getSimpleName());
+            }
+        }
+        heartBaselineService.save(memberId, sent, values);
     }
 
     /**
@@ -235,6 +247,14 @@ public class HeartRateAnomalyDetector {
                     timestamp,
                     baselines
             );
+        }
+
+        /**
+         * RestTemplate은 DEBUG에서 요청 본문을 {@code toString()}으로 남긴다. 심박 값과 본인 기준은 건강정보라 뺀다(#639).
+         */
+        @Override
+        public String toString() {
+            return "AiHeartRateRequest[userId=" + userId + ", context=" + context + "]";
         }
     }
 

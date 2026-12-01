@@ -4,12 +4,15 @@ import com.widyu.heart.HeartBaseline;
 import com.widyu.heart.dto.request.AiHeartBaseline;
 import com.widyu.heart.repository.HeartBaselineRepository;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -27,6 +30,8 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class HeartBaselineService {
+
+    private static final String MEMBER_PERIOD_UK = "uk_heart_baseline_member_period";
 
     private final HeartBaselineRepository heartBaselineRepository;
 
@@ -62,12 +67,17 @@ public class HeartBaselineService {
                 continue;
             }
             try {
-                upsert(memberId, HeartBaseline.Period.valueOf(entry.getKey()), value);
+                upsert(memberId, HeartBaseline.Period.valueOf(entry.getKey()), value, sent.get(entry.getKey()));
             } catch (IllegalArgumentException | DateTimeParseException e) {
                 log.warn("심박 본인 기준 응답 형식 오류: memberId={}, errorType={}",
                         memberId, e.getClass().getSimpleName());
             } catch (DataIntegrityViolationException e) {
-                // 같은 회원의 다른 배치가 같은 구간 첫 행을 방금 넣었다. 둘 다 같은 AI가 준 값이라 다음 응답이 맞춘다.
+                if (!violatesMemberPeriodUk(e)) {
+                    log.warn("심박 본인 기준 저장 실패: memberId={}, errorType={}",
+                            memberId, e.getClass().getSimpleName());
+                    continue;
+                }
+                // 같은 회원의 다른 요청이 같은 구간 첫 행을 방금 넣었다. 다음 응답이 값을 맞춘다.
                 log.info("심박 본인 기준 동시 저장 건너뜀: memberId={}", memberId);
             } catch (Exception e) {
                 log.warn("심박 본인 기준 저장 실패: memberId={}, errorType={}", memberId, e.getClass().getSimpleName());
@@ -75,18 +85,41 @@ public class HeartBaselineService {
         }
     }
 
-    private void upsert(Long memberId, HeartBaseline.Period period, AiHeartBaseline value) {
-        LocalDate establishedOn = null;
-        if (value.establishedOn() != null) {
-            establishedOn = LocalDate.parse(value.establishedOn());
-        }
-        HeartBaseline baseline = heartBaselineRepository.findByMemberIdAndPeriod(memberId, period).orElse(null);
-        if (baseline == null) {
+    /**
+     * 요청 때 행이 없었으면 넣고, 있었으면 그 행이 보낸 값 그대로일 때만 바꾼다. 같은 회원의 두 요청이 겹쳐 늦게 도착한
+     * 옛 응답이 이미 저장된 새 기준을 덮지 않게 한다. 건너뛴 값은 AI 메모리에 남아 다음 응답이 다시 맞춘다.
+     */
+    private void upsert(Long memberId, HeartBaseline.Period period, AiHeartBaseline value, AiHeartBaseline sent) {
+        LocalDate establishedOn = parseDate(value.establishedOn());
+        if (sent == null) {
             heartBaselineRepository.save(
                     HeartBaseline.of(memberId, period, value.usualBpm(), value.spreadBpm(), establishedOn));
             return;
         }
-        baseline.update(value.usualBpm(), value.spreadBpm(), establishedOn);
-        heartBaselineRepository.save(baseline);
+        int updated = heartBaselineRepository.updateIfUnchanged(
+                memberId, period, sent.usualBpm(), sent.spreadBpm(), parseDate(sent.establishedOn()),
+                value.usualBpm(), value.spreadBpm(), establishedOn, LocalDateTime.now());
+        if (updated == 0) {
+            log.info("심박 본인 기준 동시 갱신 건너뜀: memberId={}", memberId);
+        }
+    }
+
+    private static LocalDate parseDate(String value) {
+        if (value == null) {
+            return null;
+        }
+        return LocalDate.parse(value);
+    }
+
+    /** 제약 이름은 DB마다 모양이 달라 포함 여부로 본다(HeartRateBatchService와 같은 방식). */
+    private static boolean violatesMemberPeriodUk(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof ConstraintViolationException violation
+                    && violation.getConstraintName() != null
+                    && violation.getConstraintName().toLowerCase(Locale.ROOT).contains(MEMBER_PERIOD_UK)) {
+                return true;
+            }
+        }
+        return false;
     }
 }
