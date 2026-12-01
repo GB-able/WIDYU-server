@@ -11,6 +11,8 @@ public interface PointHistoryRepository extends JpaRepository<PointHistory, Long
 
     List<PointHistory> findAllBySeniorProfileIdOrderByCreatedAtDesc(Long seniorProfileId);
 
+    boolean existsByOperationKey(String operationKey);
+
     @Modifying(clearAutomatically = true)
     @Query("DELETE FROM PointHistory p WHERE p.seniorProfile.id = :seniorProfileId")
     void deleteBySeniorProfileId(@Param("seniorProfileId") Long seniorProfileId);
