@@ -8,7 +8,7 @@ package com.widyu.goal.medicineschedule.application;
  */
 public final class MedicationPointPolicy {
 
-    private static final long POINTS_PER_MEDICATION = 10L;
+    static final long POINTS_PER_MEDICATION = 10L;
     private static final long BONUS_POINTS_FOR_COMPLETION = 20L;
 
     private MedicationPointPolicy() {

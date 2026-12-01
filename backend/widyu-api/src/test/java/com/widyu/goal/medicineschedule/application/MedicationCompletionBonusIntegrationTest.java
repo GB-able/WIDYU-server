@@ -12,17 +12,20 @@ import com.widyu.global.util.MemberUtil;
 import com.widyu.goal.medicineschedule.dto.response.MedicationProofResponse;
 import com.widyu.goal.medicineschedule.repository.MedicationProofRepository;
 import com.widyu.goal.medicineschedule.repository.MedicineScheduleRepository;
+import com.widyu.medicine.MedicationProof;
 import com.widyu.medicine.MedicineSchedule;
 import com.widyu.member.Family;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.PointHistory;
 import com.widyu.member.SeniorProfile;
+import com.widyu.member.application.SeniorProfileService;
 import com.widyu.member.repository.FamilyRepository;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.member.repository.PointHistoryRepository;
 import com.widyu.member.repository.SeniorProfileRepository;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -65,6 +68,7 @@ class MedicationCompletionBonusIntegrationTest {
     @Autowired private FamilyRepository families;
     @Autowired private SeniorProfileRepository profiles;
     @Autowired private PointHistoryRepository histories;
+    @Autowired private SeniorProfileService seniorProfileService;
     @Autowired private FcmNotificationRepository notifications;
     @Autowired private FcmOutboxRepository outbox;
 
@@ -118,6 +122,31 @@ class MedicationCompletionBonusIntegrationTest {
                 .containsExactlyInAnyOrder(30L, 10L);
         assertThat(histories.findAll()).extracting(PointHistory::getOperationKey)
                 .contains("MEDICATION_BONUS:" + senior.getId() + ":" + today);
+    }
+
+    @Test
+    @DisplayName("날짜별 보너스 키 이전에 인증 키로 보너스를 받은 날 일정을 추가해 다시 채우면 10포인트만 적립한다")
+    void 옛_인증_키로_보너스를_받은_날_일정을_추가해_다시_채우면_10포인트만_적립한다() {
+        // given: 배포 전에는 보너스를 받은 인증 한 건이 MEDICATION_PROOF:{인증 ID} 키에 30P로 남았다.
+        LocalTime now = LocalTime.now().truncatedTo(ChronoUnit.MINUTES);
+        assumeTrue(now.isAfter(LocalTime.of(0, 31)) && now.isBefore(LocalTime.of(23, 29)));
+        LocalDate today = LocalDate.now();
+        Member senior = seniorWithProfile();
+        MedicineSchedule first = schedules.save(MedicineSchedule.create(senior, now, today));
+        MedicationProof legacyProof = proofs.save(
+                MedicationProof.create(first, senior, List.of(), LocalDateTime.now(), today));
+        seniorProfileService.addGoalRewardPoints(senior.getId(), 30L, "약 복용 인증",
+                "MEDICATION_PROOF:" + legacyProof.getId());
+        long pointsBefore = points(senior);
+
+        // when: 같은 날 일정을 추가하고 그 일정을 인증해 오늘 일정을 다시 모두 채운다.
+        MedicineSchedule added = schedules.save(MedicineSchedule.create(senior, now.minusMinutes(1), today));
+        MedicationProofResponse response =
+                transactionService.verifyMedication(senior.getId(), added.getId(), List.of());
+
+        // then
+        assertThat(response.earnedPoints()).isEqualTo(10L);
+        assertThat(points(senior)).isEqualTo(pointsBefore + 10L);
     }
 
     private Member seniorWithProfile() {

@@ -216,6 +216,35 @@ class MedicationProofTransactionServiceTest {
     }
 
     @Test
+    @DisplayName("날짜별 보너스 키가 없어도 그날 인증 키에 보너스 금액 이력이 있으면 10포인트만 적립한다")
+    void 그날_인증_키에_보너스_금액_이력이_있으면_10포인트만_적립한다() {
+        // given: 날짜별 보너스 키 이전(#940)에 받은 보너스는 인증 키에 30P로 남아 있다.
+        Member member = lockedMember();
+        MedicineSchedule schedule = MedicineSchedule.create(member, LocalTime.now());
+        given(member.getSeniorProfile()).willReturn(mock(SeniorProfile.class));
+        given(medicineScheduleRepository.findByIdAndStatusWithDetails(1L, Status.ACTIVE))
+                .willReturn(Optional.of(schedule));
+        given(medicationProofRepository.countByMemberAndVerifiedDate(eq(member), any())).willReturn(2L);
+        given(medicineScheduleRepository.countEffectiveByMemberAndDate(eq(member), eq(Status.ACTIVE), any())).willReturn(2L);
+        MedicationProof legacyProof = mock(MedicationProof.class);
+        given(legacyProof.getId()).willReturn(5L);
+        given(medicationProofRepository.findByMemberIdAndDateRange(eq(10L), any(), any()))
+                .willReturn(List.of(legacyProof));
+        given(pointHistoryRepository.existsByOperationKeyInAndAmountGreaterThan(List.of("MEDICATION_PROOF:5"), 10L))
+                .willReturn(true);
+        savedProofHasId(98L);
+
+        // when
+        var response = transactionService.verifyMedication(10L, 1L, List.of());
+
+        // then
+        assertThat(response.earnedPoints()).isEqualTo(10L);
+        then(seniorProfileService).should()
+                .addPointsToMember(10L, 10L, "약 복용 인증", "MEDICATION_PROOF:98");
+        then(eventPublisher).shouldHaveNoInteractions();
+    }
+
+    @Test
     @DisplayName("적립을 마치면 적립 후 잔액을 현재 포인트로 반환한다")
     void 적립을_마치면_적립_후_잔액을_현재_포인트로_반환한다() {
         // given

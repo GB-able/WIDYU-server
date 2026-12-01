@@ -96,7 +96,7 @@ public class MedicationProofTransactionService {
         // 당일 일정이 늘면 일정을 다시 모두 채울 수 있다. 보너스는 날짜별 한 번이라 그날 보너스 이력이 있으면 주지 않는다(#940)
         String bonusKey = bonusOperationKey(currentMember, doseDate);
         boolean grantsBonus = MedicationPointPolicy.completesDay(proofCount, totalSchedules)
-                && !pointHistoryRepository.existsByOperationKey(bonusKey);
+                && !bonusAlreadyGranted(currentMember, doseDate, bonusKey);
         long earnedPoints = MedicationPointPolicy.calculateEarnedPoints(grantsBonus);
         rewardPoints(currentMember, proof, earnedPoints, grantsBonus, bonusKey);
         log.info("약 복용 인증 완료: scheduleId={}, memberId={}, verifiedAt={}, doseDate={}, earnedPoints={}",
@@ -173,6 +173,20 @@ public class MedicationProofTransactionService {
         }
         seniorProfileService.addPointsToMember(member.getId(), earnedPoints, POINT_DESCRIPTION,
                 POINT_OPERATION_KEY_PREFIX + proof.getId());
+    }
+
+    private boolean bonusAlreadyGranted(Member member, LocalDate doseDate, String bonusKey) {
+        if (pointHistoryRepository.existsByOperationKey(bonusKey)) {
+            return true;
+        }
+        // 날짜별 보너스 키 이전(#940)에 받은 보너스는 그 인증의 키에 10p보다 큰 금액으로 남아 있다.
+        // ponytail: 배포 당일 이전 이력만을 위한 확인이다. 옛 키 보너스 행이 쌓일 일이 없어지면 지운다
+        List<String> proofKeys = medicationProofRepository
+                .findByMemberIdAndDateRange(member.getId(), doseDate, doseDate).stream()
+                .map(proof -> POINT_OPERATION_KEY_PREFIX + proof.getId())
+                .toList();
+        return pointHistoryRepository.existsByOperationKeyInAndAmountGreaterThan(
+                proofKeys, MedicationPointPolicy.POINTS_PER_MEDICATION);
     }
 
     private String bonusOperationKey(Member member, LocalDate doseDate) {

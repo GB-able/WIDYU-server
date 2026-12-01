@@ -157,9 +157,10 @@ POST /api/v1/medicine-schedules/{scheduleId}/proof
 - 보너스를 받은 뒤 일정이 늘어난 날은 처음 받은 보너스로 끝난다. 이미 준 보너스는 회수하지 않는다(활동 보상 환수 없음, ADR-0029).
 - 일정 삭제로 인증 수와 일정 수가 같아진 날은 그 시점에 인증 요청이 없으므로 보너스를 주지 않는다(개정 전과 같음).
 
-**한계**: 배포 이전에 그날 보너스를 받은 회원은 옛 키(`MEDICATION_PROOF:{proofId}`)로 남아 있어 배포 당일 한 번은 이 판정에 잡히지 않는다.
+**배포 전 이력**: 배포 전에 받은 보너스는 그 인증의 키(`MEDICATION_PROOF:{proofId}`)에 30p로 남아 있다. 날짜별 보너스 키가 없으면 그날 인증들의 키 중 10p보다 큰 적립이 있는지도 본다(`existsByOperationKeyInAndAmountGreaterThan`). 배포 당일 일정 추가로 보너스를 다시 받는 것을 막기 위한 확인이고, 옛 키 보너스 행이 더 생기지 않으므로 나중에 지울 수 있다.
 
 **인수조건**:
 - [x] 일정 하나를 인증해 30p, 같은 날 일정 추가 뒤 추가 일정 인증은 10p, 하루 합계 40p다. → `MedicationCompletionBonusIntegrationTest.보너스를_받은_날_일정을_추가해_다시_채우면_10포인트만_적립한다`
 - [x] 그날 보너스 키 이력이 있으면 일정을 다시 모두 채워도 10p이고 G01을 만들지 않는다. → `MedicationProofTransactionServiceTest.그날_완주_보너스를_이미_받았으면_일정을_다시_채워도_10포인트만_적립한다`
+- [x] 날짜별 보너스 키가 없어도 그날 인증 키에 30p 이력이 있으면 10p다. → `MedicationCompletionBonusIntegrationTest.옛_인증_키로_보너스를_받은_날_일정을_추가해_다시_채우면_10포인트만_적립한다`
 - [x] 기존 복약 인증 적립 테스트가 통과한다.
