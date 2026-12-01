@@ -62,7 +62,7 @@
 | `n` | int | `1 ≤ n ≤ 1000`. `3.9`를 잘라 받지 않는다 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
 | `t0_elapsed_ns` | string | 10진 정수 문자열, 가속도와 같은 부팅 기준 나노초. number면 거절 | number `SENSOR_PAYLOAD_INVALID`, 누락, null, 숫자 아닌 문자열, 범위 밖 `SENSOR_SAMPLE_INVALID`(가속도 축과 같음) |
 | `dt_ns` | int[] | 길이 `n-1`, 각 `1 ~ 4294967295`. 마지막 시각과 그 epoch 환산이 64비트를 넘으면 거절 | 타입 `SENSOR_PAYLOAD_INVALID`, 값 `SENSOR_SAMPLE_INVALID` |
-| `hpa` | number[] | 길이 `n`, null 금지. 문자열은 `"1013.25"`도 거절(타입 `SENSOR_PAYLOAD_INVALID`). 받은 값을 `BigDecimal`로 읽어 기간 내보내기 CSV에 지수 표기 없는 십진수(`toPlainString`)로 쓴다. 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1) | `SENSOR_SAMPLE_INVALID` |
+| `hpa` | number[] | 길이 `n`, null 금지. 문자열은 `"1013.25"`도 거절(타입 `SENSOR_PAYLOAD_INVALID`). null 원소는 `SENSOR_SAMPLE_INVALID`. 받은 값을 `BigDecimal`로 읽어 기간 내보내기 CSV에 반올림 없이 숫자로 쓴다(`toString`). 실제 기압 범위에서는 평범한 십진수이고, `0.0000001`처럼 물리적으로 없는 값만 `1E-7` 같은 지수 표기가 된다. `toPlainString`은 `1E999999999`를 펼치다 힙을 다 쓰므로 쓰지 않는다. 값 범위는 보지 않는다(이상한 값도 저장, 정책 1.2.1) | `SENSOR_SAMPLE_INVALID` |
 
 - 자이로 보강 묶음(`gyro_backfill: true`)은 자이로만 싣는다. `baro`가 있으면 `SENSOR_BATCH_INVALID`.
 - 시각 환산은 가속도와 같다: `anchor_epoch_ms + floor((t0 + 누적 dt - anchor_elapsed_ns) / 1e6)`.
@@ -119,7 +119,8 @@
 - [x] 자이로 보강 묶음에 `baro`가 있으면 `SENSOR_BATCH_INVALID`다.
 - [x] `n`이 소수이거나 `hpa`가 문자열(숫자로 바뀌든 아니든)이면 `SENSOR_PAYLOAD_INVALID`, 기압 마지막 시각이 64비트를 넘으면 `SENSOR_SAMPLE_INVALID`다.
 - [x] 기압이 가속도보다 늦게 끝나도 묶음 측정 범위는 가속도 기준이다.
-- [x] 기간 내보내기 `imu.csv`의 기압 값은 반올림 없이 지수 표기 없는 십진수다.
+- [x] 기간 내보내기 `imu.csv`의 기압 값은 반올림 없는 숫자이고 음수에도 수식 방지 따옴표가 붙지 않는다.
+- [x] `hpa`에 null 원소가 있으면 `SENSOR_SAMPLE_INVALID`다.
 - [x] `baro.fs_hz_requested`가 설정과 다르면 저장하고 `config_mismatch=true`, 같으면 false다.
 - [x] 수집 설정 응답에 `baroEnabled`, `baroFsHz`가 서버 설정값으로 나온다.
 - [x] 회차 내보내기 IMU 줄에 원문 `baro`가 그대로 실린다.

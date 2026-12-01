@@ -229,7 +229,7 @@ public final class SensorBatchValidator {
         // 타입 오류는 숫자로 못 바꾸는 문자열과 같은 형식 오류로 거절한다.
         if (!baroNode.path("n").isIntegralNumber() || !baroNode.path("fs_hz_requested").isNumber()
                 || !allMatch(baroNode.path("dt_ns"), JsonNode::isIntegralNumber)
-                || !allMatch(baroNode.path("hpa"), JsonNode::isNumber)) {
+                || !allMatch(baroNode.path("hpa"), node -> node.isNumber() || node.isNull())) {
             throw new BusinessException(ErrorCode.SENSOR_PAYLOAD_INVALID);
         }
         if (baro.n() == null || baro.n() < 1 || baro.n() > MAX_SAMPLES

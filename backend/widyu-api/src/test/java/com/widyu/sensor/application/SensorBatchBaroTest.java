@@ -178,6 +178,13 @@ class SensorBatchBaroTest {
                 ErrorCode.SENSOR_PAYLOAD_INVALID);
     }
 
+    @Test
+    @DisplayName("기압 값에 null이 있으면 형식 오류가 아니라 표본 오류로 거절한다")
+    void 기압_값에_null이_있으면_표본_오류로_거절한다() {
+        assertRejected(withBaro(batch(ACC, "null"), BARO.replace("1013.25", "null")),
+                ErrorCode.SENSOR_SAMPLE_INVALID);
+    }
+
     /** 원문 표기를 그대로 검증하려고 문자열에 끼운다. */
     private String withBaro(String batchJson, String baro) {
         return batchJson.replace("\"trigger\":", "\"baro\": " + baro + ",\n  \"trigger\":");

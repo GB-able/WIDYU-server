@@ -157,7 +157,10 @@ final class SensorWindowCsv {
         return rows;
     }
 
-    /** 기압 표본은 같은 열에 sensor=baro, x=hPa, y·z 빈칸으로 싣는다(LLD-0212). 시각 환산은 축과 같다. */
+    /**
+     * 기압 표본은 같은 열에 sensor=baro, x=hPa, y·z 빈칸으로 싣는다(LLD-0212). 시각 환산은 축과 같다.
+     * 값은 숫자 그대로 넘긴다. 문자열로 바꾸면 음수에 수식 방지 따옴표가 붙고, toPlainString은 1E999999999를 펼치다 힙을 다 쓴다.
+     */
     private static void addBaro(List<String> rows, SensorBatch batch, SensorBatchRequest request, Window window) {
         SensorBatchRequest.Baro baro = request.baro();
         if (baro == null) {
@@ -185,7 +188,7 @@ final class SensorWindowCsv {
                     throw new IllegalArgumentException("기압 표본 손상");
                 }
                 rows.add(line(window.phase(ts), kst(ts), ts, batch.getDeviceId(), batch.getStream(),
-                        batch.getBatchId(), "baro", hpa.toPlainString(), null, null, "hPa"));
+                        batch.getBatchId(), "baro", hpa, null, null, "hPa"));
             }
         } catch (ArithmeticException | NumberFormatException | NullPointerException e) {
             throw new IllegalArgumentException("기압 시각 환산 불가");
