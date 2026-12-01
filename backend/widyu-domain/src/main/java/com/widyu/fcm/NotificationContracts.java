@@ -244,10 +244,14 @@ public final class NotificationContracts {
                 continue;
             }
             String value = data.get(key.getKey());
-            if (isBlank(value) && rule.presence() == Presence.REQUIRED) {
-                rules.add("missing:" + key.getKey());
-            } else if (value != null && !formatOk(rule.idKind(), value)) {
-                // 조건부 키는 생략만 허용한다. 키를 실었다면 빈 값과 공백도 형식 위반이다.
+            if (isBlank(value)) {
+                if (rule.presence() == Presence.REQUIRED) {
+                    rules.add("missing:" + key.getKey());
+                } else if (data.containsKey(key.getKey())) {
+                    // 조건부 키는 생략만 허용한다. 키를 실었다면 null, 빈 값, 공백은 ID 종류와 상관없이 위반이다.
+                    rules.add("format:" + key.getKey());
+                }
+            } else if (!formatOk(rule.idKind(), value)) {
                 rules.add("format:" + key.getKey());
             }
         }

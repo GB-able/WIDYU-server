@@ -213,6 +213,9 @@ class NotificationContractViolationsTest {
         empty.put("entityId", "");
         Map<String, String> space = payload(NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN);
         space.put("entityId", " ");
+        Map<String, String> explicitNull = payload(NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN);
+        explicitNull.put("entityId", null);
+        explicitNull.put("decisionId", " ");
         Map<String, String> zone = payload(NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN);
         zone.put("seniorId", "");
 
@@ -223,6 +226,8 @@ class NotificationContractViolationsTest {
                 NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN, Stage.ENQUEUE, empty);
         List<String> spaceRules = NotificationContracts.violations(
                 NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN, Stage.ENQUEUE, space);
+        List<String> nullRules = NotificationContracts.violations(
+                NotificationType.HEART_RATE_EMERGENCY, Recipient.GUARDIAN, Stage.ENQUEUE, explicitNull);
         List<String> zoneRules = NotificationContracts.violations(
                 NotificationType.SAFE_ZONE_EXITED, Recipient.GUARDIAN, Stage.ENQUEUE, zone);
 
@@ -230,6 +235,8 @@ class NotificationContractViolationsTest {
         assertThat(omittedRules).doesNotContain("format:entityId", "missing:entityId");
         assertThat(emptyRules).contains("format:entityId");
         assertThat(spaceRules).contains("format:entityId");
+        // 키를 null로 실거나 형식을 보지 않는 판정 ID를 공백으로 실어도 위반이다
+        assertThat(nullRules).contains("format:entityId", "format:decisionId");
         // 필수 키의 빈 값은 지금처럼 누락으로 본다
         assertThat(zoneRules).contains("missing:seniorId").doesNotContain("format:seniorId");
     }
