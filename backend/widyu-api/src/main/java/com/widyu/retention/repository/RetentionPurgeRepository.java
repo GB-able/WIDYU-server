@@ -13,7 +13,7 @@ import org.springframework.stereotype.Repository;
  * 보관 기간이 지난 행을 PK 범위로 찾는다(LLD-0136 5.2).
  *
  * <p>대상 테이블에는 기준 시각 인덱스가 없다. 기준 시각이 PK와 함께 늘어나므로 PK 이분 탐색으로
- * 경계를 찾고, 경계 앞의 PK 범위만 센다. 기간 안의 행은 읽지 않는다.
+ * 경계를 찾고, 경계 앞의 PK 범위만 센다. 기간 안의 행은 읽지 않는다. 지울 PK도 같은 조건으로 고른다(5.3).
  */
 @Repository
 @RequiredArgsConstructor
@@ -53,6 +53,27 @@ public class RetentionPurgeRepository {
         return count(target, target.exemptCondition(), bound, cutoff, now);
     }
 
+    /** 세는 조건과 같은 조건으로 {@code afterPk} 뒤의 PK를 오름차순으로 {@code limit}개 고른다. */
+    public List<Long> findTargetIds(RetentionTarget target, long bound, LocalDateTime cutoff, LocalDateTime now,
+                                    long afterPk, int limit) {
+        String pk = target.pkColumn();
+        return jdbc.queryForList(
+                "SELECT " + pk + " FROM " + target.table() + " WHERE " + target.targetCondition()
+                        + " AND " + pk + " > :afterPk ORDER BY " + pk + " LIMIT :limit",
+                params(bound, cutoff, now).addValue("afterPk", afterPk).addValue("limit", limit),
+                Long.class);
+    }
+
+    /** 가리키는 행부터 지우고 고른 행을 지운다. 호출자 트랜잭션 하나에서 돈다. 지운 대상 행 수만 돌려준다. */
+    public long deleteByIds(RetentionTarget target, List<Long> ids) {
+        MapSqlParameterSource params = new MapSqlParameterSource("ids", ids);
+        for (String dependentDelete : target.dependentDeletes()) {
+            jdbc.update(dependentDelete, params);
+        }
+        return jdbc.update(
+                "DELETE FROM " + target.table() + " WHERE " + target.pkColumn() + " IN (:ids)", params);
+    }
+
     private boolean isFreshFrom(RetentionTarget target, long pk, LocalDateTime cutoff) {
         List<LocalDateTime> times = jdbc.queryForList(
                 "SELECT " + target.timeColumn() + " FROM " + target.table()
@@ -65,11 +86,15 @@ public class RetentionPurgeRepository {
                        LocalDateTime cutoff, LocalDateTime now) {
         Long count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM " + target.table() + " WHERE " + condition,
-                new MapSqlParameterSource()
-                        .addValue("bound", bound)
-                        .addValue("cutoff", cutoff)
-                        .addValue("now", now),
+                params(bound, cutoff, now),
                 Long.class);
         return count;
+    }
+
+    private static MapSqlParameterSource params(long bound, LocalDateTime cutoff, LocalDateTime now) {
+        return new MapSqlParameterSource()
+                .addValue("bound", bound)
+                .addValue("cutoff", cutoff)
+                .addValue("now", now);
     }
 }

@@ -5,11 +5,11 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 상태 | Draft (1단계 구현: #1015) |
-| Issue | #1015 (1단계: 건수만 세기). 노션 「보관 기간이 지난 자료 지우기와 탈퇴 처리를 처리방침대로 맞추기」 이슈 1의 1-1, 1-2, 1-3 |
+| 상태 | Draft (1단계 구현: #1015, 2단계 구현: #1222) |
+| Issue | #1015 (1단계: 건수만 세기), #1222 (2단계: DB 행 삭제). 노션 「보관 기간이 지난 자료 지우기와 탈퇴 처리를 처리방침대로 맞추기」 이슈 1의 1-1, 1-2, 1-3 |
 | 관련 ADR | ADR-0043 (ADR-0036 결정 6을 대체), ADR-0030, ADR-0034 |
 | 작성자 | 김동균 (Claude Code) |
-| 작성일 | 2026-11-10 (초안), 2026-11-12 (1단계 구현 반영) |
+| 작성일 | 2026-11-10 (초안), 2026-11-12 (1단계 구현 반영), 2026-12-01 (2단계 구현 반영) |
 
 ## 1. 목적 / 배경
 
@@ -19,8 +19,8 @@
 
 | 단계 | PR | 하는 일 |
 | --- | --- | --- |
-| 1 | #1015 (이 PR) | 매일 밤 테이블별로 **지울 대상 건수만 센다**. 삭제 코드가 없다. 운영자가 건수와 참가자 제외 건수를 보고 대상 조건을 확인한다 |
-| 2 | 다음 PR | DB 행 삭제. `dry-run` 스위치(기본 `true`)와 1,000건 묶음 삭제, `incident` 딸린 표 삭제, 하룻밤 상한 |
+| 1 | #1015 | 매일 밤 테이블별로 **지울 대상 건수만 센다**. 삭제 코드가 없다. 운영자가 건수와 참가자 제외 건수를 보고 대상 조건을 확인한다 |
+| 2 | #1222 | DB 행 삭제. `dry-run` 스위치(기본 `true`)와 1,000건 묶음 삭제, `incident` 딸린 표 삭제, 하룻밤 상한. `sensor_batch` 행은 3단계까지 세기만 한다(5.5절) |
 | 3 | 그다음 PR | `sensor_batch`의 S3 원문을 `DeleteObjects`로 먼저 지우고 성공한 행만 DB에서 지운다 |
 
 대상을 고르는 조건(테이블별 기준 시각 칸, 보관 기간, 참가자 제외)은 1단계에서 `RetentionTarget` 한 곳에 만들고 2, 3단계가 그대로 쓴다. 건수를 셀 때와 지울 때 조건이 갈라지면 운영자가 확인한 건수가 실제 삭제와 달라진다.
@@ -34,9 +34,14 @@
 - `retention.purge.enabled`(기본 켜짐)와 `retention.purge.cron`(기본 매일 03:30) 설정.
 - `data_purge_log` 생성 SQL. 운영 서버가 아직 없으므로 **운영 구축 때 적용**한다(8.1절).
 
-### In scope (2, 3단계, 다음 PR)
-- `retention.purge.dry-run` 스위치(기본 `true`)와 실제 삭제 경로(5.3절).
-- `incident` 딸린 표 6개를 사건과 함께 지우기(5.4절). 1단계는 `incident`만 센다.
+### In scope (2단계, #1222)
+- `retention.purge.dry-run` 스위치(기본 `true`)와 실제 삭제 경로(5.3절). 테이블당 하룻밤 상한 `retention.purge.max-rows-per-table`.
+- `incident` 딸린 표 6개를 사건과 함께 지우기(5.4절), `fcm_notification` 앞에 그 행을 가리키는 `fcm_outbox` 지우기.
+- `data_purge_log`에 지운 건수(`deleted_rows`)와 상한 도달(`capped`) 칸 추가(Flyway `V16`).
+- `backend/CLAUDE.md`의 「자동 삭제하지 않는다」 문장 갱신(8.4절).
+- 범위 밖: `sensor_batch` 행 삭제. S3 원문을 먼저 지우지 않고 인덱스 행을 지우면 원문이 고아가 된다(5.5절). 2단계는 `dry-run=false`여도 `sensor_batch`를 세기만 한다.
+
+### In scope (3단계, 다음 PR)
 - `sensor_batch`와 S3 원문(5.5절).
 - AWS 콘솔에서 사용자가 확인할 항목(1-3, 8.3절). 콘솔 확인 자체는 사용자가 한다.
 
@@ -58,9 +63,10 @@
 | --- | --- | --- | --- |
 | `retention.purge.enabled` | `true` (`RETENTION_PURGE_ENABLED`) | 1 | `false`면 스케줄러 빈을 만들지 않는다. 건수 조회가 DB에 부담이 되면 끈다 |
 | `retention.purge.cron` | `0 30 3 * * *` (`RETENTION_PURGE_CRON`), `Asia/Seoul` | 1 | 매일 03:30 |
-| `retention.purge.dry-run` | `true` | 2 | `true`면 지우지 않고 지울 건수만 기록한다 |
-| `retention.purge.chunk-size` | `1000` | 2 | 한 번에 고르고 지우는 행 수. S3 `DeleteObjects` 한 번의 상한도 1,000이다 |
-| `retention.purge.max-rows-per-table` | `300000` | 2 | 하룻밤 테이블당 상한. 넘으면 다음 날 이어서 지운다 |
+| `retention.purge.dry-run` | `true` (`RETENTION_PURGE_DRY_RUN`) | 2 | `true`면 지우지 않고 지울 건수만 기록한다. 키가 빠져도 `true`다 |
+| `retention.purge.max-rows-per-table` | `300000` (`RETENTION_PURGE_MAX_ROWS_PER_TABLE`) | 2 | 하룻밤 테이블당 상한. 닿으면 그 테이블을 멈추고 다음 날 이어서 지운다 |
+
+한 묶음의 크기(1,000건)는 설정으로 두지 않고 코드 상수(`RetentionPurgeService.CHUNK_SIZE`)로 둔다. 바꿀 이유가 없고, 3단계 S3 `DeleteObjects` 한 번의 상한도 1,000이다.
 
 1단계에 `dry-run` 스위치를 두지 않은 이유: 이 PR에는 삭제 코드가 없어 스위치가 막을 대상이 없다. 스위치를 두고 아무것도 하지 않으면 `false`로 바꾼 운영자가 삭제가 된다고 오해한다. 삭제 경로와 스위치는 2단계에서 함께 들어오고, 그때 기본값은 `true`다.
 
@@ -120,14 +126,18 @@
 | `target` | VARCHAR(40) NOT NULL | 4.1 표의 테이블 이름 |
 | `dry_run` | BIT NOT NULL | 지우지 않고 세기만 했는지. 1단계는 항상 `1` |
 | `cutoff_at` | DATETIME(6) NOT NULL | 이 시각보다 앞선 행이 대상 |
-| `target_rows` | BIGINT NULL | 조건에 맞는 행 수(참가자 제외 뒤). 2단계에서 실제로 지운 수는 칸을 따로 더한다. 실패하면 `NULL` |
+| `target_rows` | BIGINT NULL | 조건에 맞는 행 수(참가자 제외 뒤). 지우는 실행에서도 지우기 직전에 센 수다. 실패하면 `NULL` |
 | `exempt_rows` | BIGINT NULL | 기간이 지났지만 실증 참가자라 뺀 행 수. 참가자 제외가 없는 테이블과 실패한 행은 `NULL` |
 | `error_type` | VARCHAR(100) NULL | 테이블 처리 중 예외 클래스 이름 |
+| `deleted_rows` | BIGINT NULL | 2단계. 실제로 지운 행 수(사건의 딸린 표, 알림의 발송 대기 행은 세지 않는다). 세기만 한 행은 `NULL`. 도중에 실패하면 그때까지 커밋된 수 |
+| `capped` | BIT NULL | 2단계. 하룻밤 상한에 닿아 멈췄으면 `1`. 세기만 한 행은 `NULL` |
 | `started_at`, `finished_at` | DATETIME(6) NOT NULL | |
 
 인덱스 `idx_data_purge_log_started (started_at)`. 생성 SQL은 `scripts/mysql/create_data_purge_log.sql`. 이 표 자체는 자동 삭제하지 않는다. 하루 11행이다.
 
-2단계가 더할 칸(`deleted_rows`, `capped`), 3단계가 더할 칸(`deleted_objects`, `failed_objects`)은 1단계에 미리 만들지 않는다. 운영 서버가 아직 없어 그때 생성 SQL을 고치면 된다.
+2단계 칸(`deleted_rows`, `capped`)은 Flyway 버전 파일 `V16__data_purge_log_deleted_rows.sql`로 더한다(LLD-0154 뒤라 `scripts/mysql`을 고치지 않는다). 둘 다 NULL 허용이라 기존 행과 탈퇴 삭제(LLD-0187)의 `withdrawn.*` 행에 영향이 없다. 3단계가 더할 칸(`deleted_objects`, `failed_objects`)은 3단계에서 만든다.
+
+한 실행에서 `dry_run`은 테이블마다 다를 수 있다. `dry-run=false`여도 `sensor_batch`는 세기만 하므로 그 행은 `dry_run=1`, `deleted_rows`가 `NULL`이다.
 
 애플리케이션 로그(Loki 30일 보관)에도 같은 요약을 INFO로 남기지만, 1-2의 운영 기록은 이 DB 표다.
 
@@ -135,7 +145,7 @@
 
 ### 5.1 실행 (1단계)
 
-1. `RetentionPurgeScheduler`(`@Scheduled(cron = "${retention.purge.cron}", zone = "Asia/Seoul")`, `retention.purge.enabled=true`일 때만 빈 등록)가 `RetentionPurgeService.countExpired(LocalDateTime.now())`를 부른다. 스케줄러는 `SchedulerConfig`의 전용 스케줄러에서 돌고 `widyu.scheduling.enabled=false`(테스트)면 실행되지 않는다. 메서드에 트랜잭션이 없다.
+1. `RetentionPurgeScheduler`(`@Scheduled(cron = "${retention.purge.cron}", zone = "Asia/Seoul")`, `retention.purge.enabled=true`일 때만 빈 등록)가 `RetentionPurgeService.countExpired(LocalDateTime.now())`를 부른다(2단계에서 `purgeExpired`로 이름을 바꿨다, 5.3절). 스케줄러는 `SchedulerConfig`의 전용 스케줄러에서 돌고 `widyu.scheduling.enabled=false`(테스트)면 실행되지 않는다. 메서드에 트랜잭션이 없다.
 2. `run_id`를 만든다.
 3. 4.1 표의 순서대로 테이블마다 5.2절로 건수를 센다. 한 테이블이 예외로 끝나도 `error_type`을 남기고 다음 테이블로 간다.
 4. 테이블마다 `data_purge_log` 한 행을 저장한다(JPA `save`, 행마다 자기 트랜잭션).
@@ -172,28 +182,40 @@
 
 테이블 이름과 칸 이름은 `RetentionTarget` enum 상수에서만 오고 요청 값이 SQL에 들어가지 않는다. 기존 의존성 `NamedParameterJdbcTemplate`(spring-boot-starter-data-jpa에 포함된 spring-jdbc)을 쓴다. 테이블마다 Spring Data 리포지토리 메서드를 만드는 것보다 짧고, 2단계의 묶음 삭제도 같은 방식으로 쓴다.
 
-### 5.3 테이블 하나 지우기 (2단계, 다음 PR)
+### 5.3 테이블 하나 지우기 (2단계, #1222)
 
-1. 5.2절의 경계와 조건으로 PK 오름차순 1,000건을 고른다. 기간 지난 행만 고르므로 수집 경로가 넣는 새 행과 같은 행을 잠그지 않는다.
-2. `dry-run=false`면 고른 PK를 `DELETE ... WHERE <pk> IN (...)`으로 지운다. 묶음마다 `REQUIRES_NEW` 트랜잭션 하나다.
-3. 커서를 묶음의 마지막 PK로 옮기고, 테이블당 상한에 닿으면 `capped=true`로 끝낸다.
-4. `fcm_notification`을 지우기 전에 그 행을 가리키는 `fcm_outbox`를 같은 트랜잭션에서 먼저 지운다(FK `fk_fcm_outbox_notification`). 30일이 지나지 않은 발송 대기 행이 90일 지난 알림을 가리킬 일은 사실상 없지만 FK 오류를 막는다.
+`RetentionPurgeService.purgeExpired(now)`가 1단계의 `countExpired`를 대신한다. 테이블마다 5.2절로 경계를 찾고 `target_rows`, `exempt_rows`를 센 뒤, `dry-run=true`이거나 `sensor_batch`면 1단계처럼 세기만 한 기록을 남긴다. 그 밖에는 아래처럼 지운다.
+
+1. 묶음 하나는 트랜잭션 하나다(`TransactionTemplate`, 서비스 메서드에는 트랜잭션이 없다). 그 안에서 5.2절의 `targetCondition()`(같은 경계, 같은 컷오프, 같은 참가자 제외)에 `<pk> > :afterPk ORDER BY <pk> LIMIT :limit`을 붙여 PK를 고르고(`RetentionPurgeRepository.findTargetIds`), 고른 PK로 딸린 행과 그 행을 지운다(`deleteByIds`). 고르는 조건이 세는 조건과 같은 문자열이라 센 건수와 지우는 대상이 갈라지지 않는다.
+2. 기간 지난 행만 고르므로 수집 경로가 넣는 새 행과 같은 행을 잠그지 않는다. 한 묶음이 잡는 행 잠금은 1,000행 이하다.
+3. 커서(`afterPk`)를 묶음의 마지막 PK로 옮긴다. 참가자라 남는 행을 다시 읽지 않는다.
+4. 지운 수가 `max-rows-per-table`에 닿으면 그 테이블을 멈추고 `capped=1`을 남긴다. 마지막 묶음은 남은 상한만큼만 고른다. 다음 날 같은 조건으로 다시 고르므로 따로 이어 지울 위치를 저장하지 않는다.
+5. 묶음 하나가 예외로 끝나면 그 묶음만 롤백된다. 그때까지 지운 수(`deleted_rows`)와 `error_type`을 남기고 다음 테이블로 간다.
+6. `fcm_notification`은 같은 트랜잭션에서 그 행을 가리키는 `fcm_outbox`(`notification_id IN (:ids)`)를 먼저 지운다. 기준 스키마(`V1__baseline.sql`)에는 이 FK가 없지만 옛 생성 스크립트에는 있었다(`fk_fcm_outbox_notification`). 어느 쪽이든 가리키는 행이 고아로 남지 않는다. 30일이 지나지 않은 발송 대기 행이 90일 지난 알림을 가리킬 일은 사실상 없다.
+
+`fcm_outbox`(1번)를 `fcm_notification`(2번)보다 먼저 처리하는 4.1 표 순서는 그대로다.
 
 ### 5.4 `incident`와 딸린 표 (2단계)
 
-딸린 표의 FK는 모두 `incident`를 가리킨다(`scripts/mysql/create_followup_card.sql`, `create_incident_label.sql`, `create_incident_response_attempt.sql`, `alter_incident_second_alert.sql`). 기간이 지난 사건 묶음의 `incident_id`와 `incident_ref`를 고른 뒤 한 트랜잭션에서 다음 순서로 지운다.
+딸린 표는 `incident`를 `incident_ref` 또는 `incident_id`로 가리킨다. 기준 스키마(`V1__baseline.sql`)에 DB FK가 있는 것은 `followup_answer.card_id → followup_card`와 `label_annotation.label_id → incident_label` 둘뿐이고, 사건을 가리키는 칸에는 FK가 없다. FK가 없어도 사건만 지우면 딸린 행이 고아로 남으므로, 5.3절 묶음의 `incident_id` 목록으로 같은 트랜잭션에서 다음 순서로 지운다(`RetentionTarget.INCIDENT`의 딸린 문장).
 
-1. `followup_answer` — 그 사건들의 `followup_card.id`를 가리키는 행
-2. `followup_card` — `incident_ref`
-3. `label_annotation` — 그 사건들의 `incident_label.id`를 가리키는 행
-4. `incident_label` — `incident_ref`
-5. `incident_response_attempt` — `incident_id`
-6. `incident_guardian_response` — `incident_id`
-7. `incident` — `incident_id`
+1. `followup_answer` — `card_id IN (SELECT id FROM followup_card WHERE incident_ref IN (<그 사건들의 incident_ref>))`
+2. `followup_card` — `incident_ref IN (<그 사건들의 incident_ref>)`
+3. `label_annotation` — `label_id IN (SELECT id FROM incident_label WHERE incident_ref IN (...))`
+4. `incident_label` — `incident_ref IN (...)`
+5. `incident_response_attempt` — `incident_id IN (:ids)`
+6. `incident_guardian_response` — `incident_id IN (:ids)`
+7. `incident` — `incident_id IN (:ids)`
 
-딸린 행은 자기 생성 시각과 상관없이 부모 사건과 함께 지운다. 1단계는 `incident` 행만 센다. 딸린 행 수는 사건 수에 따라오므로 운영 판단(지울지 말지)에 따로 필요하지 않다.
+`<그 사건들의 incident_ref>`는 `SELECT incident_ref FROM incident WHERE incident_id IN (:ids)`다. 사건 행을 마지막에 지우므로 앞 문장들이 이 하위 질의로 참조를 찾을 수 있다.
+
+딸린 행은 자기 생성 시각과 상관없이 부모 사건과 함께 지운다. `deleted_rows`는 `incident` 행만 센다. 딸린 행 수는 사건 수에 따라오므로 운영 판단(지울지 말지)에 따로 필요하지 않다.
+
+이 순서는 탈퇴 30일 뒤 삭제(LLD-0187 `WithdrawnMemberPurgeStep`, #1162)의 사건 단계 순서와 같다. 그쪽은 회원 단위(`member_id`, `senior_id`)로, 이쪽은 사건 PK 묶음으로 고르는 점만 다르다. `fcm_outbox`를 `fcm_notification`보다 먼저 지우는 것도 같다. 두 작업이 같은 표를 같은 순서로 잠그므로 03:30 정리가 길어져 03:50 탈퇴 삭제와 겹쳐도 교착 가능성이 낮다. 교착이 나면 진 쪽 트랜잭션(정리는 묶음 하나, 탈퇴 삭제는 회원 한 명)만 롤백되고 다음 날 다시 한다.
 
 ### 5.5 `sensor_batch`와 S3 원문 (3단계)
+
+**2단계는 `sensor_batch` 행을 지우지 않는다.** 인덱스 행(`s3_key`)이 원문 객체를 찾는 유일한 목록이라(ADR-0030 결정 1, ADR-0043 결정 5) 행을 먼저 지우면 S3 원문이 영영 지워지지 않는 고아가 된다. 그래서 `dry-run=false`여도 `sensor_batch`는 1단계처럼 세기만 하고(`dry_run=1`), 3단계가 아래 순서로 원문과 행을 함께 지운다. 판정은 `RetentionTarget.deletesRows()` 한 곳이다. 탈퇴 30일 뒤 삭제(#1162)는 키를 S3 삭제 작업 큐(`S3ObjectDeletionTaskService.scheduleKeys`)에 넣고 행을 지우는 다른 방식을 쓴다. 3단계에서 둘 중 무엇을 쓸지 정한다.
 
 1. 5.3절 1과 같이 묶음을 고른다. `s3_key`도 함께 읽는다.
 2. 고른 행의 키로 `S3Service.deleteFilesByKeys(List<String>)`를 부른다. 이 메서드를 새로 만든다. AWS SDK v2의 `DeleteObjects`(quiet 모드, 1,000키 이하)를 한 번 부르고 실패한 키 목록을 돌려준다. 이 호출은 DB 트랜잭션 밖이다.
@@ -231,13 +253,17 @@
 - [x] 로그와 `data_purge_log`에 회원 ID, 좌표, 심박 값이 없다.
 - [x] `./gradlew :backend:widyu-api:test`가 통과한다.
 
-### 2단계 (DB 삭제, 다음 PR)
+### 2단계 (DB 삭제, #1222)
 
-- [ ] `dry-run=true`면 어느 테이블의 행도 줄지 않는다. `false`면 1단계와 같은 조건의 행이 지워지고 기간 안의 행은 남는다.
-- [ ] 같은 회원의 `fcm_notification`, `fcm_outbox`, `location_access_log`는 참가자여도 지워진다.
-- [ ] `fcm_notification`을 가리키는 `fcm_outbox` 행이 있어도 FK 오류 없이 함께 지워진다.
-- [ ] 기간이 지난 `incident`를 지우면 딸린 표 6개가 FK 오류 없이 함께 지워진다.
-- [ ] 테이블당 상한에 닿으면 멈추고 `capped=true`를 남기며, 다음 실행이 이어서 지운다.
+- [x] `dry-run=true`(기본, 키가 없어도)면 어느 테이블의 행도 줄지 않고 1단계와 같은 기록(`dry_run=1`, `deleted_rows` `NULL`)이 남는다.
+- [x] `dry-run=false`면 1단계와 같은 조건(경계, 컷오프, 추가 조건, 참가자 제외)의 행만 지워지고 기간 안의 행, 참가자의 연구 자료, `reason = 'incident'` 위치는 남는다. 고르는 PK와 센 건수가 같다.
+- [x] 같은 회원의 `fcm_notification`, `fcm_outbox`, `location_access_log`는 참가자여도 지워진다(참가자 제외 칸이 없다).
+- [x] `fcm_notification`을 가리키는 `fcm_outbox` 행이 있어도 함께 지워진다.
+- [x] 기간이 지난 `incident`를 지우면 딸린 표 6개가 FK 오류 없이 함께 지워지고 다른 사건의 딸린 행은 남는다.
+- [x] 테이블당 상한에 닿으면 멈추고 `capped=1`을 남긴다. 다음 실행은 같은 조건으로 남은 행을 고른다.
+- [x] `dry-run=false`여도 `sensor_batch` 행은 지우지 않고 세기만 한다(`dry_run=1`).
+- [x] 묶음 삭제 도중 예외가 나면 그때까지 지운 수와 `error_type`을 남기고 다음 테이블로 간다.
+- [x] `data_purge_log`에 `dry_run=0`, `deleted_rows`, `capped`가 남는다. Flyway 버전 파일 적용 뒤 엔티티 검증이 통과한다(`FlywayMigrationMySqlTest`).
 
 ### 3단계 (S3, 다음 PR)
 
@@ -252,8 +278,9 @@
 - 신규 테이블 `data_purge_log`: `scripts/mysql/create_data_purge_log.sql`.
   - 개발 서버(`ddl-auto: update`)는 배포 때 Hibernate가 만든다. 스크립트를 따로 돌리지 않아도 된다.
   - 운영 서버는 아직 없다. **운영 구축 때 적용**한다. 운영은 `ddl-auto: validate`라 이 표가 없으면 기동이 실패한다.
+- 2단계: `V16__data_purge_log_deleted_rows.sql`이 `data_purge_log`에 `deleted_rows BIGINT NULL`, `capped BIT(1) NULL`을 더한다. 하루 11행인 작은 표라 잠금 부담이 없다. 열린 PR이 `V11`(#1162), `V13`(#1212), `V14`(#1217), `V15`(#1209)를 쓰므로 이 PR은 그 뒤에 머지한다. 번호가 낮은 버전이 나중에 머지되면 이미 `V16`을 적용한 DB에서 Flyway가 기동을 거부한다(`out-of-order` 꺼짐).
 - 대상 테이블에는 칸과 인덱스를 더하지 않는다. 대형 테이블 DDL이 없다(5.2절).
-- 2단계 전에 운영 FK가 스크립트와 같은지 `SHOW CREATE TABLE`로 확인한다. 특히 `fcm_outbox.notification_id` FK와 사건 딸린 표의 FK.
+- 사건 딸린 표와 `fcm_outbox.notification_id`의 FK는 기준 스키마에 없다(5.3, 5.4절). 운영 DB는 Flyway 기준 스키마로 만드므로 같다. 삭제 순서는 FK가 있어도 없어도 오류가 나지 않게 딸린 쪽부터다.
 
 ### 8.2 배포 순서
 
@@ -266,7 +293,18 @@
     WHERE run_id = (SELECT run_id FROM data_purge_log ORDER BY data_purge_log_id DESC LIMIT 1);
    ```
 3. 2단계 배포(`dry-run=true` 기본). 하룻밤 돌려 1단계와 같은 건수인지 본다.
-4. `dry-run=false`로 바꾼다. 삭제는 되돌릴 수 없다.
+4. 9절 미결정 사항 중 실제 삭제 전에 정할 항목(1, 2, 3, 5, 8번)을 정한다. 정하지 않은 항목은 지금처럼 지우지 않는 쪽으로 남는다.
+5. `RETENTION_PURGE_DRY_RUN=false`로 바꾼다. 삭제는 되돌릴 수 없다. 다음 날 `deleted_rows`와 `capped`를 본다.
+
+   ```sql
+   SELECT target, dry_run, target_rows, exempt_rows, deleted_rows, capped, error_type
+     FROM data_purge_log
+    WHERE run_id = (SELECT run_id FROM data_purge_log WHERE target = 'fcm_outbox' ORDER BY data_purge_log_id DESC LIMIT 1);
+   ```
+
+#### 8.2.1 개발 서버 1단계 기록 (2026-12-01 읽기 전용 확인)
+
+2026-11-13부터 12-01까지 19번 실행됐고 실패 기록은 없다. 12-01 03:30 실행의 대상 건수는 `fcm_outbox` 1,097, `heart_rate_event` 131,717, `sensor_batch` 547,669, `location_fix` 42,214이고 나머지 7개는 0이다. 삭제 처리를 마치지 않은 `study_participation`이 0명이라 모든 테이블의 `exempt_rows`가 0이다. **현장 시험 데모 계정(LLD-0108의 센서 시험 회원)의 자료를 남겨야 한다면 `dry-run=false` 전에 참가자로 등록해야 한다.** 그렇지 않으면 첫 실행에서 `heart_rate_event` 13만 건과 `location_fix` 4만 건이 지워진다(`sensor_batch`는 3단계까지 남는다).
 
 ### 8.3 AWS 콘솔에서 사용자가 확인할 항목 (1-3)
 
@@ -286,11 +324,12 @@
 ### 8.4 그 밖의 영향
 
 - `HeartRateCleanupScheduler`를 되살리지 않는다. 이 작업이 심박을 포함한다.
-- `backend/CLAUDE.md`의 「`heart_rate_event`는 자동 삭제하지 않는다(#650)」, `location.access`와 `consent`의 「자동 삭제가 없다」 문장은 **2단계에서** 바꾼다. 1단계는 지우지 않으므로 그 문장이 아직 사실이다.
+- `backend/CLAUDE.md`의 「`heart_rate_event`는 자동 삭제하지 않는다(#650)」와 `location.access`의 「자동 삭제가 없다」를 2단계에서 「보관 기간 정리가 `dry-run=false`일 때 지운다」로 바꿨다. `consent`의 「자동 삭제가 없다」는 그대로다. `consent_record`는 아직 대상이 아니다(9절 4번).
+- 탈퇴 30일 뒤 삭제(LLD-0187, #1162)와 같은 `retention` 패키지, 같은 `data_purge_log`를 쓴다. 겹치는 파일은 `DataPurgeLog`, `application.yml`의 `retention` 블록, `backend/CLAUDE.md`의 `retention` 절, 이 문서다. `DataPurgeLog`는 기존 생성자를 바꾸지 않고 칸과 팩토리만 더해 #1162의 `deleted()` 팩토리가 그대로 컴파일된다. #1162의 `withdrawn.*` 행은 지운 수를 `target_rows`에 담고 `deleted_rows`가 `NULL`이다. 두 PR이 머지된 뒤 탈퇴 삭제도 `deleted_rows`에 쓰도록 맞추는 것을 후속으로 남긴다.
 
 ## 9. 미결정 사항 (Open Questions)
 
-사용자와 팀이 정해야 한다. 1단계는 아래 항목을 모두 **세지 않거나 빼는** 쪽으로 처리했다. 건수만 세므로 자료 손실은 없다. 2단계 전에 정해야 한다.
+사용자와 팀이 정해야 한다. 1단계는 아래 항목을 모두 **세지 않거나 빼는** 쪽으로 처리했다. 건수만 세므로 자료 손실은 없다. 2단계 코드도 같은 조건을 써서 정해지지 않은 항목을 지우지 않는다. 이 항목들은 코드가 아니라 `dry-run=false` 전환 전에 정해야 한다.
 
 - [ ] 1. 「건강 변화 알림에 붙은 좌표」를 `location_fix.reason = 'incident'`로 식별해도 되는가. 앱이 `incident`를 언제 보내는지 확인이 필요하다. 아니면 `location_fix`를 모두 30일로 하고 180일 좌표는 `heart_rate_emergency.location`뿐이라고 정리할 것인가. **1단계: `incident` 행을 세지 않는다.** 안심구역 알림에 좌표를 붙여 90일 남겨야 하는지도 같이 정한다(지금은 저장하지 않는다).
 - [ ] 2. 실증 참가자를 회원 단위로 빼는 것에 동의하는가(ADR-0043 결정 4). 참가자의 연구와 무관한 일상 자료도 30일보다 오래 남는다. 센서 현장 시험에 쓴 데모 계정의 자료를 남겨야 한다면 그 계정이 `study_participation`에 등록돼 있는가. **1단계: 회원 단위로 빼고 `exempt_rows`로 따로 센다.**
@@ -299,7 +338,7 @@
 - [ ] 5. 위치 원본을 30일에 지우면 위치 수집 사실의 확인자료가 사라진다. 위치정보법의 확인자료 6개월 이상 보존이 수집 사실에도 적용되면, 좌표 없이 회원과 날짜별 수집 건수만 남기는 표가 필요하다.
 - [ ] 6. 인덱스 행이 없는 S3 고아 객체(`sensor/` 경합 패자, 실패한 업로드)를 어떻게 찾을 것인가. S3 인벤토리와 DB를 대조하는 일회성 점검을 할 것인가.
 - [ ] 7. `device_event`(LLD-0129, 기기 상태가 바뀐 시각)는 처리방침 보관 표에 없다. 「기기 연결 상태 90일」에 넣을 것인가. **1단계: 세지 않는다.**
-- [ ] 8. 첫 실행 상한. 30만 행으로 며칠에 나눠 지울 것인가, 운영자가 한 번만 상한을 올릴 것인가.
+- [ ] 8. 첫 실행 상한. 30만 행으로 며칠에 나눠 지울 것인가, 운영자가 한 번만 상한을 올릴 것인가. **2단계: 기본 30만 행, `RETENTION_PURGE_MAX_ROWS_PER_TABLE`로 바꿀 수 있다.** 개발 서버 기준 첫 실행에서 상한에 닿는 표는 없다(8.2.1절, `sensor_batch`는 2단계에서 지우지 않는다).
 - [ ] 9. RDS 자동 백업 보관 기간과 수동 스냅샷 정책(ADR-0043 후속 5번).
 
 ## 10. 참고

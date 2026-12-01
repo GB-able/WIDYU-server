@@ -2,11 +2,12 @@ package com.widyu.retention.application;
 
 import java.time.LocalDateTime;
 import java.time.Period;
+import java.util.List;
 
 /**
  * 처리방침 보관 기간을 집행할 테이블과 대상 조건(LLD-0136 4.1).
  *
- * <p>건수를 세는 1단계와 실제로 지우는 2단계가 이 조건을 함께 쓴다. 둘이 갈라지면 운영자가
+ * <p>건수를 셀 때와 지울 PK를 고를 때 이 조건을 함께 쓴다. 둘이 갈라지면 운영자가
  * 확인한 건수와 실제 삭제가 달라진다. 테이블과 칸 이름은 이 상수에서만 SQL에 들어간다.
  *
  * <p>기준 시각은 서버가 행을 만든 시각이고 PK와 함께 늘어난다(ADR-0043 결정 3).
@@ -22,7 +23,8 @@ public enum RetentionTarget {
      * expires_at이 빈 옛 행은 세지 않는다(LLD-0136 9절 3번).
      */
     FCM_NOTIFICATION("fcm_notification", "id", "created_at", Period.ofDays(90),
-            "expires_at < :now", null),
+            "expires_at < :now", null,
+            "DELETE FROM fcm_outbox WHERE notification_id IN (:ids)"),
     HEART_RATE_EVENT("heart_rate_event", "heart_rate_event_id", "created_at", Period.ofDays(30),
             null, "member_id"),
     SENSOR_BATCH("sensor_batch", "sensor_batch_id", "created_at", Period.ofDays(30),
@@ -38,9 +40,17 @@ public enum RetentionTarget {
             null, "member_id"),
     DECISION_RECORD("decision_record", "decision_record_id", "created_at", Period.ofDays(180),
             null, "member_id"),
-    /** 딸린 표 6개는 2단계에서 사건과 함께 지운다(LLD-0136 5.4). */
+    /** 딸린 표 6개를 가리키는 쪽부터 사건과 함께 지운다(LLD-0136 5.4). 탈퇴 삭제(LLD-0187)와 같은 순서다. */
     INCIDENT("incident", "incident_id", "created_at", Period.ofDays(180),
-            null, "member_id"),
+            null, "member_id",
+            "DELETE FROM followup_answer WHERE card_id IN (SELECT id FROM followup_card WHERE incident_ref IN "
+                    + Refs.INCIDENT_REFS + ")",
+            "DELETE FROM followup_card WHERE incident_ref IN " + Refs.INCIDENT_REFS,
+            "DELETE FROM label_annotation WHERE label_id IN (SELECT id FROM incident_label WHERE incident_ref IN "
+                    + Refs.INCIDENT_REFS + ")",
+            "DELETE FROM incident_label WHERE incident_ref IN " + Refs.INCIDENT_REFS,
+            "DELETE FROM incident_response_attempt WHERE incident_id IN (:ids)",
+            "DELETE FROM incident_guardian_response WHERE incident_id IN (:ids)"),
     LOCATION_ACCESS_LOG("location_access_log", "location_access_log_id", "accessed_at", Period.ofYears(1),
             null, null);
 
@@ -55,15 +65,23 @@ public enum RetentionTarget {
     private final String extraCondition;
     /** null이면 참가자도 대상이다(연구 자료가 아닌 표). */
     private final String participantColumn;
+    /** 이 행을 가리키는 행을 지우는 문장. 지울 PK 묶음이 {@code :ids}이고 적힌 순서대로 이 행보다 먼저 돈다. */
+    private final List<String> dependentDeletes;
 
     RetentionTarget(String table, String pkColumn, String timeColumn, Period retention,
-                    String extraCondition, String participantColumn) {
+                    String extraCondition, String participantColumn, String... dependentDeletes) {
         this.table = table;
         this.pkColumn = pkColumn;
         this.timeColumn = timeColumn;
         this.retention = retention;
         this.extraCondition = extraCondition;
         this.participantColumn = participantColumn;
+        this.dependentDeletes = List.of(dependentDeletes);
+    }
+
+    /** 상수 인자에서 쓰는 하위 질의. 상수 인자는 그 뒤에 선언된 enum의 static 필드를 이름으로 읽지 못한다. */
+    private static final class Refs {
+        private static final String INCIDENT_REFS = "(SELECT incident_ref FROM incident WHERE incident_id IN (:ids))";
     }
 
     public String table() {
@@ -84,6 +102,18 @@ public enum RetentionTarget {
 
     public boolean exemptsParticipants() {
         return participantColumn != null;
+    }
+
+    /**
+     * 기간 지난 행을 실제로 지우는지. {@code sensor_batch}는 인덱스 행이 S3 원문의 유일한 목록이라 원문보다
+     * 먼저 지우면 원문이 고아가 된다. S3 삭제가 들어오는 3단계까지 세기만 한다(LLD-0136 5.5).
+     */
+    public boolean deletesRows() {
+        return this != SENSOR_BATCH;
+    }
+
+    public List<String> dependentDeletes() {
+        return dependentDeletes;
     }
 
     /** 지울 대상. 파라미터 :bound(경계 PK, 미포함), :cutoff, :now. */

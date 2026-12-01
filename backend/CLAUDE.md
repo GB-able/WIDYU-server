@@ -71,7 +71,7 @@
 - 수신한 단건 심박은 AI 판정 후 즉시 최신값에 반영한다.
 - **「지금」의 심박은 최근 30초 안에 잰 값뿐이다**(`HeartRateFreshness`). 홈 카드 착용 여부, `/heart-rate/status`, 그래프 `current`가 같은 기준을 쓰고 그보다 오래되면 `UNKNOWN`·값 null이다. 위급 이력·그래프 이벤트·단건 전송 응답은 이 기준을 적용하지 않는다(#1023)
 - **보호자의 `/heart-rate/status`는 지연 재생이다**: 조회자가 `GUARDIAN`이면 지금 − `heart.status.live-delay`(기본 10초) 이전에 잰 가장 늦은 `heart_rate_event`를 그 샘플의 저장 판정으로 준다. 워치가 5초 묶음으로 보내도 1초 조회마다 측정 시각이 1초씩 나아간다. 그런 샘플이 없거나 30초보다 오래됐으면 최신값으로 돌아간다. 어르신 본인 조회는 워치에 판정을 띄우므로 지연하지 않는다. 홈 카드, 그래프는 그대로다 → LLD-0198
-- `heart_rate_event`는 자동 삭제하지 않는다(#650). 보존 기간은 법률 검토 뒤 ADR로 정한다.
+- `heart_rate_event`는 보관 기간 정리(`retention`)가 30일 뒤 지운다. `retention.purge.dry-run`이 켜진 동안(기본)은 세기만 하고, 삭제 처리를 마치지 않은 실증 참가자의 행은 뺀다 → LLD-0136 (옛 심박 정리 제거 #650)
 - AI: Docker `ryuchanghoon/widyu-ai-ver7:latest` port 5000, multi-arch. → LLD-0010·0019·0020, ADR-0008·0013·0014
 - **배치 위급 판정은 `decision_record`에 한 줄 남고 그 `decision_id`가 FCM outbox 행을 타고 흘러간다**. 전송이 성공하면 그 판정의 `alert_delivered`·`alert_at_ms`가 채워진다. 단건 경로는 판정 기록을 남기지 않아 `decision_id`가 null이다 → LLD-0053
 - **로그에 bpm 값·AI 응답 본문·판정 사유를 남기지 않는다** (#639, 정책 1.6.7·완료기준 C9-6). 사유와 심박 값이 사는 곳은 판정 기록 행뿐이다
@@ -177,7 +177,7 @@
 - 통보는 알림 종류 `LOCATION_ACCESS_NOTICE`(L01)·`LOCATION_ACCESS_DIGEST`(L02)로 보낸다. 설정 그룹 NONE이라 끌 수 없고, 문구에 보호자 이름·시각·목적(가족 안부 확인)을 담는다(LLD-0179). 옛 행은 `FcmCategory.LOCATION_NOTICE`로 기타 칩에 남는다
 - 시니어 조회는 `GET /api/v1/location/access-logs/mine?from=&to=&page=&size=`(기본 최근 30일). **응답·로그에 좌표를 남기지 않는다**(LLD-0029). 응답의 `viewerName`은 같은 가족 보호자 이름이라 본인에게 공개한다
 - 운영자 내보내기는 `GET /api/v1/admin/members/{memberId}/location-access-exports?from=&to=`(한국 시간, 최대 1년, 오류 `LOCATION_4001`) CSV다. 어르신 본인에게 보내는 자료라 보호자 이름을 넣고, 이름은 수식 방지 처리한다. 읽기라 접속기록만 남고 `admin_audit_log`는 남기지 않는다 → LLD-0132
-- 자동 삭제가 없다(ADR-0036 결정 6). 예외는 어르신 탈퇴 때 그 어르신의 행을 바로 지우는 것이다(LLD-0186, ADR-0043 결정 8). 기록 저장은 어르신 회원 행을 공유 잠금으로 읽어 탈퇴와 줄 서고, 어르신이 탈퇴했으면 기록도 통보도 남기지 않는다
+- 보관 기간 정리(`retention`)가 열람 1년 뒤 지운다(`dry-run`이 켜진 동안은 세기만 한다, LLD-0136). 그 밖에 어르신 탈퇴 때 그 어르신의 행을 바로 지운다(LLD-0186, ADR-0043 결정 8). 기록 저장은 어르신 회원 행을 공유 잠금으로 읽어 탈퇴와 줄 서고, 어르신이 탈퇴했으면 기록도 통보도 남기지 않는다
 
 ### `consent` — 인앱 동의 기록
 - 서비스 동의는 앱이 항목별로 받고 서버는 **버전·시각·철회**만 기록한다(정책 1.5.10). 서면 연구 참여 동의는 `study_participation`이 담는다 → ADR-0036 결정 1·2, LLD-0055
@@ -196,7 +196,8 @@
 - **접속기록**: `AdminAccessLogInterceptor`(`WebMvcConfig` 등록)가 `/api/v1/admin/**`·`/api/v1/auth/admin/**` 전 요청을 `admin_access_log`에 남긴다. 요청 본문·Authorization 헤더는 기록하지 않고, 삭제 스케줄러 없이 최소 2년 보관한다. 업무 행위 기록인 `admin_audit_log`와 역할이 다르다 → LLD-0057, ADR-0036
 
 ### `retention` — 처리방침 보관 기간 정리
-- 매일 03:30 `RetentionPurgeScheduler`가 대상 11개 테이블의 기간 지난 행을 센다. **1단계(#1015)는 아무것도 지우지 않고** 테이블별 대상 건수·참가자 제외 건수를 `data_purge_log`에 남긴다. 실제 삭제(2단계)와 S3 원문 삭제(3단계)는 다음 PR이다 → ADR-0043, LLD-0136
+- 매일 03:30 `RetentionPurgeScheduler`가 대상 11개 테이블의 기간 지난 행을 세고 테이블별 대상 건수·참가자 제외 건수를 `data_purge_log`에 남긴다. **`retention.purge.dry-run`(기본 `true`)이 켜져 있으면 아무것도 지우지 않는다.** 끄면 1,000건 묶음마다 트랜잭션 하나로 지우고 `deleted_rows`·`capped`를 남긴다(테이블당 하룻밤 `max-rows-per-table`, 기본 30만). S3 원문 삭제(3단계)는 다음 PR이다 → ADR-0043, LLD-0136
+- 지울 PK는 세는 조건(`RetentionTarget.targetCondition()`)으로 고른다. 가리키는 행은 같은 트랜잭션에서 먼저 지운다: `fcm_notification` 앞에 `fcm_outbox`, `incident` 앞에 딸린 표 6개(`RetentionTarget`의 딸린 문장, 탈퇴 삭제와 같은 순서). **`sensor_batch` 행은 S3 원문보다 먼저 지우면 원문이 고아가 되므로 3단계까지 `dry-run`과 상관없이 세기만 한다**(`deletesRows()`)
 - 테이블별 기준 시각 칸·보관 기간·추가 조건·참가자 제외는 `RetentionTarget` 한 곳에 둔다. 건수와 삭제가 같은 조건을 써야 하므로 다른 곳에 조건을 복제하지 않는다
 - 기준 시각 인덱스가 없다. 기준 시각이 PK와 함께 늘어나는 점을 써서 PK 이분 탐색으로 경계를 찾고 `pk < 경계` 범위만 읽는다. 새 대상 테이블도 서버가 채우는 생성 시각 칸이어야 한다
 

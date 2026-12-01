@@ -59,6 +59,14 @@ public class DataPurgeLog {
     @Column(name = "error_type", length = 100)
     private String errorType;
 
+    /** 실제로 지운 행 수(LLD-0136 2단계). 세기만 했으면 null. 도중에 실패하면 그때까지 커밋된 수. */
+    @Column(name = "deleted_rows")
+    private Long deletedRows;
+
+    /** 하룻밤 상한에 닿아 멈췄는지. 세기만 했으면 null. */
+    @Column(name = "capped")
+    private Boolean capped;
+
     @Column(name = "started_at", nullable = false)
     private LocalDateTime startedAt;
 
@@ -90,5 +98,19 @@ public class DataPurgeLog {
                                       String errorType, LocalDateTime startedAt, LocalDateTime finishedAt) {
         return new DataPurgeLog(runId, target, true, cutoffAt, null, null, errorType,
                 startedAt, finishedAt);
+    }
+
+    /**
+     * 보관 기간 정리가 실제로 지운 결과(LLD-0136 2단계). {@code targetRows}는 지우기 직전에 센 수다.
+     * 도중에 실패하면 {@code errorType}과 그때까지 지운 수를 남긴다.
+     */
+    public static DataPurgeLog purged(String runId, String target, LocalDateTime cutoffAt,
+                                      Long targetRows, Long exemptRows, long deletedRows, boolean capped,
+                                      String errorType, LocalDateTime startedAt, LocalDateTime finishedAt) {
+        DataPurgeLog log = new DataPurgeLog(runId, target, false, cutoffAt, targetRows, exemptRows, errorType,
+                startedAt, finishedAt);
+        log.deletedRows = deletedRows;
+        log.capped = capped;
+        return log;
     }
 }
