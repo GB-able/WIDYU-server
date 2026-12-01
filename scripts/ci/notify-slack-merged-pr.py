@@ -1,6 +1,7 @@
 """개발 서버 배포가 끝나면, 그 배포에 반영된 서버 PR을 앱 개발자가 읽기 쉬운 슬랙 메시지로 팀 채널에 보낸다(#1220, #1224).
 
-메시지 순서: 변경 요약(「한눈에 보기」) → 앱 대응 사항(「앱 대응」) → API 변경 상세(「API 변경 상세」) → 노션 요청.
+메시지 순서: 변경 요약(「한눈에 보기」) → 앱 대응 사항(「앱 대응」) → API 변경 상세(「API 변경 상세」).
+저장소가 공개라 노션 주소는 PR, 이슈에 쓰지 않으며 이 알림도 노션 링크를 붙이지 않는다(#1226).
 앱 개발자가 5초 안에 자기 할 일이 있는지, 30초 안에 무엇이 바뀌었는지 알게 하는 것이 목적이다.
 서버 내부 변경은 보내지 않는다. 앱 대응이 있거나, 내부 라벨 없이 Feature, bug 라벨일 때만 보낸다.
 
@@ -36,7 +37,6 @@ COMMENT = re.compile(r"<!--.*?-->", re.S)
 DETAILS = re.compile(r"<details>.*?</details>", re.S | re.I)
 LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 BOLD = re.compile(r"\*\*(.+?)\*\*")
-NOTION_URL = re.compile(r"https://(?:www\.)?(?:[\w-]+\.)?notion\.(?:so|site)/[^\s)\]>\"']+")
 SIGNATURE = re.compile(r"^🤖 Generated with .*$", re.M)
 TABLE_SEPARATOR = re.compile(r"^\|[\s:|-]+\|$")
 BULLET = re.compile(r"^(\s*)[-*]\s+")
@@ -73,11 +73,6 @@ def first_paragraph(body):
         if text and not HEADING.match(text.split("\n")[0]):
             return text
     return ""
-
-
-def notion_links(body):
-    """PR 본문 어디에 있든 노션 주소를 순서대로 중복 없이 모은다."""
-    return list(dict.fromkeys(NOTION_URL.findall(body or "")))
 
 
 def has_app_work(app):
@@ -192,7 +187,8 @@ def build_payload(env):
     if app:
         app = by_items(to_slack(app), APP_LIMIT, url)
     else:
-        app = "PR에 적혀 있지 않습니다. 작성자에게 확인해 주세요."
+        # pr 스킬은 앱 할 일이 있으면 이 절을 반드시 쓰게 한다. 절이 없으면 할 일이 없는 PR로 본다.
+        app = "앱 대응 없음."
 
     lines = [
         "*서버 변경 알림*",
@@ -202,10 +198,6 @@ def build_payload(env):
     api = section(body, API_KEYS)
     if api:
         lines.append(f"🔧 *API 변경 상세*\n{by_items(to_slack(api), API_LIMIT, url)}")
-    links = notion_links(body)
-    if links:
-        refs = ", ".join(f"<{link}|노션 {index}>" for index, link in enumerate(links, 1))
-        lines.append(f"📝 *노션 요청* {refs}")
     lines.append(f"_작성: {env.get('PR_AUTHOR', '')} · 개발 서버 배포 완료_")
     return {"text": "\n\n".join(lines), "unfurl_links": False, "unfurl_media": False}
 
