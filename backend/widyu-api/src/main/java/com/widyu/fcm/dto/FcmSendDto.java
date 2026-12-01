@@ -8,6 +8,7 @@ import com.widyu.global.error.ErrorCode;
 import com.widyu.member.Member;
 import lombok.Builder;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -107,7 +108,10 @@ public record FcmSendDto(
                 .centerTitle(inApp.title()).centerBody(inApp.body()).build();
     }
 
-    /** type이 없는 기존 호출자의 data는 그대로 둔다. */
+    /**
+     * type이 없는 기존 호출자의 data는 그대로 둔다. 호출자가 넣은 null 값은 지우지 않고 남겨 계약 검증기가 위반으로
+     * 보게 한다. 저장 전에 빼는 일은 접수({@code FcmOutboxService.enqueue})가 한다(LLD-0198 5.2).
+     */
     public Map<String, String> dataForEnqueue(String resolvedEventId) {
         if (notificationType == null) {
             return data;
@@ -129,7 +133,7 @@ public record FcmSendDto(
         if (remainingLockedCount != null) {
             values.put("remainingLockedCount", remainingLockedCount.toString());
         }
-        return Map.copyOf(values);
+        return Collections.unmodifiableMap(values);
     }
 
     public String centerTitleOrTitle() {

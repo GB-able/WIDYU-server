@@ -13,7 +13,9 @@ import com.widyu.global.entity.Status;
 import com.widyu.member.Member;
 import com.widyu.member.repository.MemberRepository;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -62,6 +64,8 @@ public class FcmOutboxService {
         }
         Map<String, String> data = message.dataForEnqueue(eventId);
         contractValidator.checkEnqueue(type, recipient.getType(), data);
+        // null 값은 위에서 위반으로 남기고 싣지 않는다. 값 하나 때문에 위급 알림 접수가 멈추면 안 된다(LLD-0198 5.2).
+        data = withoutNullValues(data);
         String dataPayload = FcmDelivery.encodeData(data);
         DeliveryMode mode = DeliveryMode.PUSH_AND_CENTER;
         if (type != null) {
@@ -109,6 +113,12 @@ public class FcmOutboxService {
                 public void afterCommit() { dispatcher.submit(id); }
             });
         }
+    }
+
+    private static Map<String, String> withoutNullValues(Map<String, String> data) {
+        HashMap<String, String> values = new HashMap<>(data);
+        values.values().removeIf(Objects::isNull);
+        return Map.copyOf(values);
     }
 
     /** 일반·위급 TTL과 메시지가 정한 상한 중 이른 값이다(LLD-0127). */
