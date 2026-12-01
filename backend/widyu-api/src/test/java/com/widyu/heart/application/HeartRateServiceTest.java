@@ -728,7 +728,8 @@ class HeartRateServiceTest {
         LocalDateTime measuredAt = LocalDateTime.of(2026, 10, 16, 9, 0, 1);
         HeartRateSingleRequest request = HeartRateSingleRequest.of(187, measuredAt, "서울시", "ACTIVE");
         given(memberRepository.findById(memberId)).willThrow(new CannotCreateTransactionException("no connection"));
-        given(heartRateAnomalyDetector.detect(eq(memberId), any(), eq("UNKNOWN")))
+        // DB가 이미 실패했으므로 본인 기준을 읽지 않는 판정(false)만 부른다(LLD-0208 5절).
+        given(heartRateAnomalyDetector.detect(eq(memberId), any(), eq("UNKNOWN"), eq(false)))
                 .willReturn(new DetectionResult(HeartRateStatus.EMERGENCY, true, "EMERGENCY", null));
         given(degradedEmergencyAlertService.enabled()).willReturn(true);
 
@@ -970,7 +971,7 @@ class HeartRateServiceTest {
         LocalDateTime measuredAt = LocalDateTime.of(2026, 10, 16, 9, 0, 6);
         HeartRateSingleRequest request = HeartRateSingleRequest.of(187, measuredAt, "서울시", "ACTIVE");
         given(memberRepository.findById(memberId)).willThrow(new DataAccessResourceFailureException("db down"));
-        given(heartRateAnomalyDetector.detect(eq(memberId), any(), eq("UNKNOWN")))
+        given(heartRateAnomalyDetector.detect(eq(memberId), any(), eq("UNKNOWN"), eq(false)))
                 .willReturn(new DetectionResult(HeartRateStatus.EMERGENCY, true, "EMERGENCY", "TACHYCARDIA"));
         given(degradedEmergencyAlertService.enabled()).willReturn(true);
         Logger logger = (Logger) LoggerFactory.getLogger(HeartRateService.class);

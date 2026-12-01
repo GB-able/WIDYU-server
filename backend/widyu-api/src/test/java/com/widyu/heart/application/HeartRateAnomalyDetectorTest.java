@@ -207,6 +207,40 @@ class HeartRateAnomalyDetectorTest {
     }
 
     @Test
+    @DisplayName("확장 연도 날짜는 계약 형식이 아니라서 그 구간을 버린다")
+    void 확장_연도_날짜는_그_구간을_버린다() {
+        // given
+        HeartRateAnomalyDetector detector = detector(true);
+        given(heartBaselineService.find(1L)).willReturn(Map.of());
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":false,\"level\":\"NORMAL\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,\"established_on\":\"+02026-11-20\"}}}");
+
+        // when
+        detector.detect(1L, measurement(), "UNKNOWN");
+
+        // then
+        then(heartBaselineService).should().save(1L, Map.of(), Map.of());
+    }
+
+    @Test
+    @DisplayName("기준 동기화를 끄고 부르면 스위치가 켜져 있어도 기준을 읽거나 쓰지 않는다")
+    void 기준_동기화를_끄고_부르면_기준을_읽거나_쓰지_않는다() {
+        // given: DB 장애 중 단건 저하 경로가 이렇게 부른다
+        HeartRateAnomalyDetector detector = detector(true);
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":true,\"level\":\"EMERGENCY\",\"baselines\":{"
+                        + "\"DAY\":{\"usual_bpm\":69.0,\"spread_bpm\":4.2,\"established_on\":null}}}");
+
+        // when
+        DetectionResult result = detector.detect(1L, measurement(), "UNKNOWN", false);
+
+        // then
+        assertThat(result.emergency()).isTrue();
+        then(heartBaselineService).shouldHaveNoInteractions();
+    }
+
+    @Test
     @DisplayName("AI 요청의 문자열 표현에는 심박 값과 본인 기준이 없다")
     void AI_요청의_문자열_표현에는_심박_값과_본인_기준이_없다() {
         // given: RestTemplate은 DEBUG에서 요청 본문을 toString()으로 남긴다

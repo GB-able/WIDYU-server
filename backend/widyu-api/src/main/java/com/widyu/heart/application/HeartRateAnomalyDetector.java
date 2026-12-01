@@ -21,6 +21,7 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
@@ -36,6 +37,8 @@ import org.springframework.web.client.RestTemplate;
 public class HeartRateAnomalyDetector {
 
     private static final ZoneId HEART_RATE_ZONE = ZoneId.of("Asia/Seoul");
+    // LocalDate.parse는 +02026-11-20 같은 확장 연도도 받으므로 계약 형식(YYYY-MM-DD)을 먼저 본다.
+    private static final Pattern ISO_DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
     private final RestTemplate aiRestTemplate;
     private final AiProperties aiProperties;
     private final ObjectMapper objectMapper;
@@ -50,9 +53,19 @@ public class HeartRateAnomalyDetector {
      */
     @Timed("heart.ai.detection")
     public DetectionResult detect(Long memberId, HeartRateMeasurement measurement, String context) {
+        return detect(memberId, measurement, context, true);
+    }
+
+    /**
+     * {@code syncBaseline}이 false면 스위치와 관계없이 기준을 읽거나 쓰지 않는다. DB 장애로 저하 경로에 들어선 단건 판정이
+     * 다시 DB를 기다려 Redis 위급 알림을 늦추지 않게 한다(ADR-0040, LLD-0208 5절).
+     */
+    @Timed("heart.ai.detection")
+    public DetectionResult detect(
+            Long memberId, HeartRateMeasurement measurement, String context, boolean syncBaseline) {
         long startedAt = System.nanoTime();
         Map<String, AiHeartBaseline> baselines = null;
-        if (aiProperties.baselineSyncEnabled()) {
+        if (syncBaseline && aiProperties.baselineSyncEnabled()) {
             baselines = heartBaselineService.find(memberId);
         }
         AiHeartRateResponse response = requestAnalysis(memberId, measurement, context, baselines);
@@ -106,7 +119,10 @@ public class HeartRateAnomalyDetector {
             return false;
         }
         JsonNode establishedOn = value.get("established_on");
-        if (establishedOn == null || !(establishedOn.isNull() || establishedOn.isTextual())) {
+        if (establishedOn == null) {
+            return false;
+        }
+        if (!establishedOn.isNull() && !(establishedOn.isTextual() && ISO_DATE.matcher(establishedOn.asText()).matches())) {
             return false;
         }
         return value.path("usual_bpm").isNumber() && value.path("spread_bpm").isNumber();

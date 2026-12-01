@@ -142,7 +142,9 @@ public class HeartRateService {
         }
         DetectionResult judged = detection;
         if (judged == null) {
-            judged = detect(memberId, request);
+            // DB가 이미 실패했으므로 본인 기준 조회와 저장(LLD-0208)을 건너뛰어 위급 알림을 늦추지 않는다.
+            judged = heartRateAnomalyDetector.detect(
+                    memberId, request.toMeasurement(), request.normalizedContext(), false);
         }
         if (judged.emergency()) {
             degradedEmergencyAlertService.alertWithoutDatabase(memberId, request.measuredAt());

@@ -44,7 +44,7 @@ ADR-0042 결정 1은 서버가 매일 04:00에 지난 7일 쉬는 중 기록으�
 
 ## 3. 인터페이스 / API
 
-외부 API 변경 없음. 바뀌는 것은 서버 → AI 내부 호출 `POST {AI_SERVER_URL}/api/hr`의 본문이다. **스위치가 꺼져 있으면 요청 본문은 LLD-0019 그대로이고 응답의 `baselines`도 읽지 않는다.**
+외부 API 변경 없음. 바뀌는 것은 서버 → AI 내부 호출 `POST {AI_SERVER_URL}/api/hr`의 본문이다. **스위치가 꺼져 있으면 요청 본문은 LLD-0019 그대로이고 응답의 `baselines`는 저장하지 않는다**(응답 객체를 만들 때 트리로 읽혀도 쓰지 않고 버린다).
 
 요청(스위치 켜짐, 저장된 기준이 있을 때만 `baselines` 키가 있다):
 
@@ -82,7 +82,7 @@ ADR-0042 결정 1은 서버가 매일 04:00에 지난 7일 쉬는 중 기록으�
 | `spread_bpm` | number | 변동 폭(bpm) |
 | `established_on` | `YYYY-MM-DD` 또는 null | 기준이 선 날짜. 서기 전이면 null이고 AI는 고정 기준만 쓴다(노션 4-3) |
 
-응답의 구간 값은 `usual_bpm`, `spread_bpm`이 JSON 숫자이고 `established_on` 키가 있어야(값은 날짜 문자열 또는 null) 받는다. 따옴표로 감싼 숫자나 날짜 키가 빠진 구간은 버린다. 키가 빠진 응답이 저장된 날짜를 지우지 않게 하려는 것이다.
+응답의 구간 값은 `usual_bpm`, `spread_bpm`이 JSON 숫자이고 `established_on` 키가 있어야(값은 날짜 문자열 또는 null) 받는다. 날짜는 `YYYY-MM-DD` 모양이어야 하고(`+02026-11-20` 같은 확장 연도는 버린다) 실제 날짜여야 한다. 따옴표로 감싼 숫자나 날짜 키가 빠진 구간은 버린다. 키가 빠진 응답이 저장된 날짜를 지우지 않게 하려는 것이다.
 
 **필드 이름과 형식은 서버 제안이며 AI 담당과 합의 전이다(9절).** 바뀌면 `AiHeartBaseline`과 이 절만 고친다.
 
@@ -114,9 +114,10 @@ ADR-0042 결정 1은 서버가 매일 04:00에 지난 7일 쉬는 중 기록으�
 
 ## 5. 처리 흐름
 
-AI 호출은 배치 경로(`HeartRateBatchService`)와 단건 경로(`HeartRateService`)가 모두 `HeartRateAnomalyDetector.detect`를 거치므로 그 안에서 처리한다. 두 서비스는 바뀌지 않는다.
+AI 호출은 배치 경로(`HeartRateBatchService`)와 단건 경로(`HeartRateService`)가 모두 `HeartRateAnomalyDetector.detect`를 거치므로 그 안에서 처리한다. 배치 서비스는 바뀌지 않고, 단건 서비스는 아래 1번의 저하 경로 호출만 바뀐다.
 
-1. 스위치가 꺼져 있으면 지금과 같다. 기준을 읽지 않고, 요청에 `baselines`가 없고, 응답의 `baselines`를 보지 않는다.
+1. 스위치가 꺼져 있으면 지금과 같다. 기준을 읽지 않고, 요청에 `baselines`가 없고, 응답의 `baselines`를 저장하지 않는다.
+   단건 경로가 DB 장애로 저하 경로(ADR-0040)에 들어선 뒤 부르는 판정도 스위치와 관계없이 기준을 읽거나 쓰지 않는다(`detect(..., false)`). 이미 실패한 DB를 다시 기다려 Redis 위급 알림이 늦지 않게 한다.
 2. 켜져 있으면 `HeartBaselineService.find(memberId)`로 그 회원의 행(최대 2개)을 읽어 `{구간: 값}`으로 만든다. 읽기 실패면 빈 맵(WARN).
 3. 맵이 비어 있지 않으면 요청에 `baselines`로 싣는다. 비어 있으면 키를 뺀다.
 4. AI 응답을 지금처럼 파싱해 판정한다. `baselines`는 판정 필드와 따로 트리로 받고 구간마다 따로 변환하므로, 형식이 틀려도 판정은 그대로이고 틀린 구간만 버린다.
@@ -154,7 +155,8 @@ AI 재시작 시나리오: 재시작 전 응답으로 받은 기준이 DB에 있
 - [x] 스위치를 켜면 저장된 낮·밤 기준이 `usual_bpm`, `spread_bpm`, `established_on`(서기 전 null)으로 요청에 실리고, 응답의 `baselines`가 저장에 넘어간다.
 - [x] 저장된 기준이 없으면 요청에 `baselines` 키가 없다.
 - [x] 응답의 `baselines` 형식이 틀려도 판정 결과는 그대로이고 저장하지 않는다. 한 구간만 틀리면 그 구간만 버리고 나머지는 저장한다.
-- [x] 따옴표로 감싼 숫자나 `established_on` 키가 빠진 구간은 버린다.
+- [x] 따옴표로 감싼 숫자, `established_on` 키가 빠진 구간, 확장 연도 날짜 구간은 버린다.
+- [x] DB 장애로 저하 경로에 들어선 단건 판정은 스위치가 켜져 있어도 기준을 읽거나 쓰지 않는다.
 - [x] 늦게 도착한 옛 응답은 그 사이 저장된 새 기준을 덮지 않는다. 다만 그 사이 다른 요청들이 같은 행을 A→B→A로 되돌린 경우는 막지 않는다(9절).
 - [x] AI 요청의 문자열 표현(RestTemplate DEBUG 로그)에 심박 값과 기준 값이 없다.
 - [x] AI가 처음 준 기준을 저장하면 다음 조회가 같은 값을 돌려준다(재시작한 AI가 받을 값).
@@ -169,7 +171,7 @@ AI 재시작 시나리오: 재시작 전 응답으로 받은 기준이 DB에 있
 
 - 새 테이블 `heart_baseline`: `V14__heart_baseline.sql`. dev·prod는 `ddl-auto: validate`라 Flyway가 먼저 만든다.
 - `AiProperties`에 `baselineSyncEnabled`가 는다. 생성자를 쓰는 곳은 `HeartRateAnomalyDetectorTest` 하나다.
-- `HeartRateAnomalyDetector` 생성자에 `HeartBaselineService`가 는다. `HeartRateBatchService`, `HeartRateService`는 바뀌지 않는다.
+- `HeartRateAnomalyDetector` 생성자에 `HeartBaselineService`가 는다. `HeartRateBatchService`는 바뀌지 않는다. `HeartRateService`는 DB 장애 저하 경로의 판정 호출 한 곳만 기준을 건너뛰는 호출로 바꾼다.
 - 스위치를 켜는 순서: (1) AI가 `baselines` 수용과 응답, 메모리 비었을 때 복원을 배포 (2) `AI_BASELINE_SYNC_ENABLED=true` (3) AI 재시작 전후 판정 비교 기록. 활동 상태 스위치(LLD-0138)보다 먼저 켜도 된다. 지금 AI는 `context=REST`일 때만 본인 기준을 쓰므로 그 전까지는 기준이 쌓이기만 한다.
 - 이 기능 전 AI 이미지는 모르는 요청 키를 무시하고 응답에 `baselines`가 없으므로, 스위치를 먼저 켜도 판정은 바뀌지 않는다(확인 필요: AI가 모르는 키를 400으로 거부하지 않는지).
 
