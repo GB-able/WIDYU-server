@@ -1,11 +1,15 @@
 package com.widyu.retention.application;
 
+import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.properties.RetentionPurgeProperties;
 import com.widyu.retention.DataPurgeLog;
 import com.widyu.retention.repository.DataPurgeLogRepository;
 import com.widyu.retention.repository.RetentionPurgeRepository;
+import com.widyu.retention.repository.RetentionPurgeRepository.TargetObject;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,13 +29,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class RetentionPurgeService {
 
-    /** 한 묶음에서 고르고 지우는 행 수. 3단계 S3 DeleteObjects 한 번의 상한도 1,000이다. */
+    /** 한 묶음에서 고르고 지우는 행 수. S3 DeleteObjects 한 번의 상한도 1,000이다. */
     static final int CHUNK_SIZE = 1000;
 
     private final RetentionPurgeRepository retentionPurgeRepository;
     private final DataPurgeLogRepository dataPurgeLogRepository;
     private final RetentionPurgeProperties properties;
     private final PlatformTransactionManager transactionManager;
+    private final S3Service s3Service;
 
     public void purgeExpired(LocalDateTime now) {
         String runId = UUID.randomUUID().toString();
@@ -46,8 +51,9 @@ public class RetentionPurgeService {
     private void purgeTarget(String runId, RetentionTarget target, LocalDateTime now, TransactionTemplate transaction) {
         LocalDateTime startedAt = LocalDateTime.now();
         LocalDateTime cutoff = target.cutoff(now);
-        boolean deleting = !properties.dryRun() && target.deletesRows();
+        boolean deleting = !properties.dryRun();
         long deleted = 0;
+        long failedObjects = 0;
         try {
             long bound = retentionPurgeRepository.findBoundary(target, cutoff);
             long targetRows = retentionPurgeRepository.countTargets(target, bound, cutoff, now);
@@ -73,13 +79,15 @@ public class RetentionPurgeService {
                     break;
                 }
                 deleted += chunk.deleted();
+                failedObjects += chunk.failedObjects();
                 afterPk = chunk.lastPk();
             }
             boolean capped = deleted >= max;
             dataPurgeLogRepository.save(DataPurgeLog.purged(runId, target.table(), cutoff, targetRows, exemptRows,
-                    deleted, capped, null, startedAt, LocalDateTime.now()));
+                    deleted, capped, failedObjects(target, failedObjects), null, startedAt, LocalDateTime.now()));
             log.info("[RETENTION] 보관 기간 경과 삭제 dryRun=false target={} cutoff={} targetRows={} exemptRows={}"
-                    + " deletedRows={} capped={}", target.table(), cutoff, targetRows, exemptRows, deleted, capped);
+                    + " deletedRows={} capped={} failedObjects={}", target.table(), cutoff, targetRows, exemptRows,
+                    deleted, capped, failedObjects(target, failedObjects));
         } catch (RuntimeException e) {
             // 예외 메시지에는 SQL 값이 섞일 수 있어 클래스 이름만 남긴다(LLD-0136 6절).
             String errorType = e.getClass().getSimpleName();
@@ -88,7 +96,8 @@ public class RetentionPurgeService {
             if (deleting) {
                 // 실패한 테이블의 건수 칸은 비운다(LLD-0136 4.3). 이미 커밋된 삭제 수는 남긴다.
                 dataPurgeLogRepository.save(DataPurgeLog.purged(runId, target.table(), cutoff, null, null,
-                        deleted, false, errorType, startedAt, LocalDateTime.now()));
+                        deleted, false, failedObjects(target, failedObjects), errorType,
+                        startedAt, LocalDateTime.now()));
                 return;
             }
             dataPurgeLogRepository.save(DataPurgeLog.failed(
@@ -105,14 +114,51 @@ public class RetentionPurgeService {
         if (target.exemptsParticipants()) {
             retentionPurgeRepository.lockParticipants();
         }
+        if (target.objectKeyColumn() != null) {
+            return deleteObjectsThenRows(target, bound, cutoff, now, afterPk, limit);
+        }
         List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, now, afterPk, limit);
         if (ids.isEmpty()) {
             return null;
         }
         long deleted = retentionPurgeRepository.deleteByIds(target, ids, bound, cutoff, now);
-        return new Chunk(ids.get(ids.size() - 1), deleted);
+        return new Chunk(ids.get(ids.size() - 1), deleted, 0);
     }
 
-    private record Chunk(long lastPk, long deleted) {
+    /**
+     * S3 원문을 DeleteObjects 한 번으로 먼저 지우고 성공한 키의 행만 지운다(LLD-0136 5.5). 행이 원문의 유일한 목록이라
+     * 행을 먼저 지우면 원문이 고아가 된다. 실패한 키의 행은 남아 다음 실행이 다시 고른다. 호출이 예외로 끝나면
+     * 묶음이 롤백되어 행이 하나도 지워지지 않는다. 참가 기록 잠금을 S3 호출 동안 쥐고 있어, 고른 뒤 참가자가 된 회원의
+     * 원문을 지우지 않는다. 원문을 지운 뒤 커밋이 실패하면 행이 남지만 다음 실행이 없는 키를 지운 것으로 받고 행을 지운다.
+     */
+    private Chunk deleteObjectsThenRows(RetentionTarget target, long bound, LocalDateTime cutoff, LocalDateTime now,
+                                        long afterPk, int limit) {
+        List<TargetObject> objects =
+                retentionPurgeRepository.findTargetObjects(target, bound, cutoff, now, afterPk, limit);
+        if (objects.isEmpty()) {
+            return null;
+        }
+        Set<String> failedKeys = new HashSet<>(
+                s3Service.deleteFilesByKeys(objects.stream().map(TargetObject::objectKey).toList()));
+        List<Long> ids = objects.stream()
+                .filter(object -> !failedKeys.contains(object.objectKey()))
+                .map(TargetObject::id)
+                .toList();
+        long deleted = 0;
+        if (!ids.isEmpty()) {
+            deleted = retentionPurgeRepository.deleteByIds(target, ids, bound, cutoff, now);
+        }
+        return new Chunk(objects.get(objects.size() - 1).id(), deleted, objects.size() - ids.size());
+    }
+
+    /** S3 원문이 없는 표는 null로 남긴다. */
+    private static Long failedObjects(RetentionTarget target, long failedObjects) {
+        if (target.objectKeyColumn() == null) {
+            return null;
+        }
+        return failedObjects;
+    }
+
+    private record Chunk(long lastPk, long deleted, long failedObjects) {
     }
 }

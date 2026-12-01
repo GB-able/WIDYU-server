@@ -65,6 +65,20 @@ public class RetentionPurgeRepository {
     }
 
     /**
+     * {@link #findTargetIds}와 같은 조건으로 PK와 S3 원문 키를 고른다. 원문 키 칸이 있는 표만 쓴다(LLD-0136 5.5).
+     */
+    public List<TargetObject> findTargetObjects(RetentionTarget target, long bound, LocalDateTime cutoff,
+                                                LocalDateTime now, long afterPk, int limit) {
+        String pk = target.pkColumn();
+        return jdbc.query(
+                "SELECT " + pk + ", " + target.objectKeyColumn() + " FROM " + target.table()
+                        + " WHERE " + target.targetCondition()
+                        + " AND " + pk + " > :afterPk ORDER BY " + pk + " LIMIT :limit",
+                params(bound, cutoff, now).addValue("afterPk", afterPk).addValue("limit", limit),
+                (rs, rowNum) -> new TargetObject(rs.getLong(1), rs.getString(2)));
+    }
+
+    /**
      * 실증 참가 기록 전체를 쓰기 잠금한다. 묶음 트랜잭션이 끝날 때까지 참가 등록과 삭제 처리 표시가 줄을 서서,
      * 고른 뒤 지우기 전에 참가자가 된 회원의 행을 지우지 않는다(LLD-0136 5.3). 작은 관리자 전용 표다.
      */
@@ -84,6 +98,10 @@ public class RetentionPurgeRepository {
         }
         return jdbc.update("DELETE FROM " + target.table() + " WHERE " + target.pkColumn() + " IN (:ids) AND "
                 + target.targetCondition(), params);
+    }
+
+    /** 지울 행 하나와 그 행이 가리키는 S3 원문 키. */
+    public record TargetObject(long id, String objectKey) {
     }
 
     private boolean isFreshFrom(RetentionTarget target, long pk, LocalDateTime cutoff) {

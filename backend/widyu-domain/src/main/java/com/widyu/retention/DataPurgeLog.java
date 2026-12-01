@@ -67,6 +67,10 @@ public class DataPurgeLog {
     @Column(name = "capped")
     private Boolean capped;
 
+    /** S3 원문을 지우지 못해 행을 남긴 수(LLD-0136 3단계). 원문이 없는 테이블과 세기만 했으면 null. */
+    @Column(name = "failed_objects")
+    private Long failedObjects;
+
     @Column(name = "started_at", nullable = false)
     private LocalDateTime startedAt;
 
@@ -109,15 +113,17 @@ public class DataPurgeLog {
 
     /**
      * 보관 기간 정리가 실제로 지운 결과(LLD-0136 2단계). {@code targetRows}는 지우기 직전에 센 수다.
-     * 도중에 실패하면 {@code errorType}과 그때까지 지운 수를 남긴다.
+     * 도중에 실패하면 {@code errorType}과 그때까지 지운 수를 남긴다. {@code failedObjects}는 S3 원문이 있는 표만 채운다.
      */
     public static DataPurgeLog purged(String runId, String target, LocalDateTime cutoffAt,
                                       Long targetRows, Long exemptRows, long deletedRows, boolean capped,
-                                      String errorType, LocalDateTime startedAt, LocalDateTime finishedAt) {
+                                      Long failedObjects, String errorType,
+                                      LocalDateTime startedAt, LocalDateTime finishedAt) {
         DataPurgeLog log = new DataPurgeLog(runId, target, false, cutoffAt, targetRows, exemptRows, errorType,
                 startedAt, finishedAt);
         log.deletedRows = deletedRows;
         log.capped = capped;
+        log.failedObjects = failedObjects;
         return log;
     }
 }

@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,8 +18,12 @@ import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Error;
 
 @Slf4j
 @Service
@@ -137,6 +142,29 @@ public class S3ServiceImpl implements S3Service {
             log.error("S3 파일 삭제 실패: errorType={}", e.getClass().getSimpleName());
             return S3DeleteResult.failure(e.getClass().getSimpleName());
         }
+    }
+
+    @Override
+    public List<String> deleteFilesByKeys(List<String> objectKeys) {
+        if (objectKeys.isEmpty()) {
+            return List.of();
+        }
+        List<ObjectIdentifier> objects = objectKeys.stream()
+                .map(key -> ObjectIdentifier.builder().key(key).build())
+                .toList();
+        // 보관 기간 정리는 이 호출 동안 실증 참가 기록을 잠근다. 참가 등록의 잠금 대기(기본 50초)보다 짧게 끊는다.
+        DeleteObjectsResponse response = s3Client.deleteObjects(DeleteObjectsRequest.builder()
+                .bucket(s3Properties.s3().bucketName())
+                .delete(delete -> delete.quiet(true).objects(objects))
+                .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(30)))
+                .build());
+        List<String> failedKeys = response.errors().stream().map(S3Error::key).toList();
+        if (!failedKeys.isEmpty()) {
+            // 키에는 회원 ID가 들어 있어 남기지 않는다.
+            log.warn("S3 묶음 삭제 일부 실패: requested={}, failed={}, errorCode={}",
+                    objectKeys.size(), failedKeys.size(), response.errors().get(0).code());
+        }
+        return failedKeys;
     }
 
     @Override

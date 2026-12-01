@@ -16,6 +16,7 @@ import static com.widyu.retention.repository.RetentionFixture.outbox;
 import static com.widyu.retention.repository.RetentionFixture.outboxFor;
 import static com.widyu.retention.repository.RetentionFixture.responseAttempt;
 import static com.widyu.retention.repository.RetentionFixture.senior;
+import static com.widyu.retention.repository.RetentionFixture.sensorBatch;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.widyu.fcm.FcmNotification;
@@ -27,6 +28,7 @@ import com.widyu.incident.Incident;
 import com.widyu.incident.IncidentLabel;
 import com.widyu.member.Member;
 import com.widyu.retention.application.RetentionTarget;
+import com.widyu.retention.repository.RetentionPurgeRepository.TargetObject;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -199,9 +201,14 @@ class RetentionPurgeRepositoryTest {
             retentionPurgeRepository.lockParticipants();
             List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
             long deleted = retentionPurgeRepository.deleteByIds(target, List.of(1L), bound, cutoff, NOW);
+            List<TargetObject> objects = List.of();
+            if (target.objectKeyColumn() != null) {
+                objects = retentionPurgeRepository.findTargetObjects(target, bound, cutoff, NOW, 0L, 1000);
+            }
 
             // then
             assertThat(ids).as(target.table()).isEmpty();
+            assertThat(objects).as(target.table()).isEmpty();
             assertThat(deleted).as(target.table()).isZero();
         }
     }
@@ -230,6 +237,31 @@ class RetentionPurgeRepositoryTest {
         assertThat(all).hasSize((int) retentionPurgeRepository.countTargets(target, bound, cutoff, NOW));
         assertThat(all).hasSize(3).isSorted();
         assertThat(afterFirst).containsExactly(all.get(1));
+    }
+
+    @Test
+    @DisplayName("센서 묶음은 세는 조건과 같은 행의 PK와 S3 원문 키를 함께 고른다")
+    void 센서_묶음은_세는_조건과_같은_행의_PK와_S3_원문_키를_함께_고른다() {
+        // given
+        RetentionTarget target = RetentionTarget.SENSOR_BATCH;
+        LocalDateTime cutoff = target.cutoff(NOW);
+        Member participant = entityManager.persist(senior("01011110010"));
+        Member ordinary = entityManager.persist(senior("01011110011"));
+        entityManager.persist(activeParticipation(participant, "part-0005"));
+        persistSensorBatch(ordinary, "01KAAAAAAAAAAAAAAAAAAAAAA1", cutoff.minusDays(2));
+        persistSensorBatch(participant, "01KAAAAAAAAAAAAAAAAAAAAAA2", cutoff.minusDays(1));
+        persistSensorBatch(ordinary, "01KAAAAAAAAAAAAAAAAAAAAAA3", cutoff.minusSeconds(1));
+        persistSensorBatch(ordinary, "01KAAAAAAAAAAAAAAAAAAAAAA4", cutoff);
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+
+        // when
+        List<TargetObject> objects = retentionPurgeRepository.findTargetObjects(target, bound, cutoff, NOW, 0L, 1000);
+
+        // then
+        assertThat(objects).extracting(TargetObject::id)
+                .isEqualTo(retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000));
+        assertThat(objects).extracting(TargetObject::objectKey).containsExactly(
+                "sensor/01KAAAAAAAAAAAAAAAAAAAAAA1.json", "sensor/01KAAAAAAAAAAAAAAAAAAAAAA3.json");
     }
 
     @Test
@@ -341,6 +373,10 @@ class RetentionPurgeRepositoryTest {
 
     private void persistHeartRate(Member member, LocalDateTime createdAt) {
         persistWithCreatedAt(heartRate(member, createdAt), "heart_rate_event", "heart_rate_event_id", createdAt);
+    }
+
+    private void persistSensorBatch(Member member, String batchId, LocalDateTime createdAt) {
+        persistWithCreatedAt(sensorBatch(member, batchId), "sensor_batch", "sensor_batch_id", createdAt);
     }
 
     /** 감사 필드는 저장 시각으로 채워지므로 저장 뒤에 서버 생성 시각을 바꾼다. 오래된 행부터 넣어 PK와 시각 순서를 맞춘다. */
