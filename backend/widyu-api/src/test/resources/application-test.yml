@@ -1,4 +1,7 @@
 fcm:
+  # 알림 계약 위반이면 테스트를 실패시킨다(LLD-0198). 개발과 운영은 기본값 false로 로그와 지표만 남긴다.
+  contract:
+    strict: true
   delivery:
     # Test fixtures only. Production policy has no defaults.
     max-retries: 5

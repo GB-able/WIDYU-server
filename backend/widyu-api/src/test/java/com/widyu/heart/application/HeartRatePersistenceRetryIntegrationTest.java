@@ -9,6 +9,7 @@ import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.times;
 
 import com.widyu.decision.DecisionRecord;
+import com.widyu.fcm.application.StrictContractValidatorConfig;
 import com.widyu.decision.repository.DecisionRecordRepository;
 import com.widyu.fcm.MemberFcmToken;
 import com.widyu.fcm.application.FcmDeliveryProperties;
@@ -71,7 +72,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 @EnableConfigurationProperties({FcmDeliveryProperties.class, FirebaseProperties.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JpaAuditingConfig.class, HeartRatePersistenceService.class, FcmOutboxService.class, FcmEligibility.class,
+@Import({JpaAuditingConfig.class, StrictContractValidatorConfig.class, HeartRatePersistenceService.class, FcmOutboxService.class, FcmEligibility.class,
         NotificationSettingService.class, HeartRatePersistenceRetryIntegrationTest.RetryTestConfig.class})
 @DisplayName("심박 저장 락 충돌 재시도 통합 테스트")
 class HeartRatePersistenceRetryIntegrationTest {

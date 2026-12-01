@@ -56,7 +56,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 @EnableConfigurationProperties({FcmDeliveryProperties.class, FirebaseProperties.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JpaAuditingConfig.class, FcmOutboxService.class, FcmOutboxTransactions.class,
+@Import({JpaAuditingConfig.class, StrictContractValidatorConfig.class, FcmOutboxService.class, FcmOutboxTransactions.class,
         FcmEligibility.class, NotificationSettingService.class})
 class FcmOutboxIntegrationTest {
     @Autowired FcmOutboxService service;
@@ -141,7 +141,7 @@ class FcmOutboxIntegrationTest {
         NotificationType type = NotificationType.MEDICATION_SCHEDULE_CREATED;
         FcmSendDto message = FcmSendDto.builder().title("등록").content("내일부터 적용")
                 .notificationType(type)
-                .data(MedicationAlarmPayload.of(42L, type)).actorDisplayName("보호자")
+                .data(MedicationAlarmPayload.of(42L, type)).entityId("42").actorDisplayName("보호자")
                 .effectiveFromDate("2026-10-02").build();
 
         // when
@@ -307,8 +307,8 @@ class FcmOutboxIntegrationTest {
 
         // when
         service.enqueue(seniorId, FcmSendDto.builder().title("일정 등록").content("내일부터 적용")
-                .notificationType(visibleType).eventId("med-visible-1")
-                .data(MedicationAlarmPayload.of(7L, visibleType)).build());
+                .notificationType(visibleType).eventId("med-visible-1").entityId("7").actorDisplayName("보호자")
+                .effectiveFromDate("2026-10-02").data(MedicationAlarmPayload.of(7L, visibleType)).build());
         service.enqueue(seniorId, FcmSendDto.builder().notificationType(syncType)
                 .eventId("med-sync-1").data(MedicationAlarmPayload.of(7L, syncType)).build());
 
@@ -674,7 +674,7 @@ class FcmOutboxIntegrationTest {
 
         // when
         service.enqueue(member, FcmSendDto.builder().title("자가 확인").content("본문")
-                .notificationType(NotificationType.SAFETY_SELF_CHECK).entityId("31").build());
+                .notificationType(NotificationType.SAFETY_SELF_CHECK).entityId("inc-31").build());
         service.enqueue(member, FcmSendDto.builder().title("포인트").content("본문")
                 .notificationType(NotificationType.POINT_EARNED).entityId("31").build());
         service.enqueue(member, FcmSendDto.builder().notificationType(NotificationType.MEDICATION_SCHEDULE_SYNC)
@@ -727,8 +727,8 @@ class FcmOutboxIntegrationTest {
     @Test
     @DisplayName("잠금 해제 알림을 넣으면 시니어 이름과 0개 남은 수를 센터와 푸시에 보관한다")
     void 잠금_해제_알림을_넣으면_시니어_이름과_0개를_보관한다() {
-        // given
-        Long member = memberWithToken();
+        // given: 해금 알림은 잠긴 글을 쓴 보호자가 받는다
+        Long member = guardianWithToken();
         NotificationCopy copy = NotificationCopy.of(NotificationType.ALBUM_UNLOCKED,
                 "A06-Z", Map.of("시니어 이름", "어머니"));
 
@@ -750,11 +750,11 @@ class FcmOutboxIntegrationTest {
     @Test
     @DisplayName("보존 등급이 다르면 만료 시각과 기존 목록 응답을 각각 유지한다")
     void 보존_등급이_다르면_만료와_기존_응답을_유지한다() {
-        // given
-        Long member = memberWithToken();
+        // given: 두 안전 알림은 보호자가 받는다
+        Long member = guardianWithToken();
         service.enqueue(member, FcmSendDto.builder().title("심박 안내").content("본문")
                 .notificationType(NotificationType.SAFETY_SENIOR_OK_NOTICE_HEART)
-                .seniorId(member).eventId("incident:OK").build());
+                .seniorId(member).entityId("inc-ok").eventId("incident:OK").build());
         service.enqueue(member, FcmSendDto.builder().title("안심구역 안내").content("본문")
                 .notificationType(NotificationType.SAFE_ZONE_ENTERED)
                 .seniorId(member).eventId("zone:OK").build());

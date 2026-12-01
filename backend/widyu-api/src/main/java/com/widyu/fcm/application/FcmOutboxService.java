@@ -32,6 +32,7 @@ public class FcmOutboxService {
     private final FcmDeliveryProperties properties;
     private final FcmEligibility eligibility;
     private final FcmOutboxDispatcher dispatcher;
+    private final NotificationContractValidator contractValidator;
 
     @Transactional
     public void enqueue(Long recipientId, FcmSendDto message) {
@@ -60,6 +61,7 @@ public class FcmOutboxService {
             throw new IllegalArgumentException("알림 eventId는 40자 이하여야 합니다.");
         }
         Map<String, String> data = message.dataForEnqueue(eventId);
+        contractValidator.checkEnqueue(type, recipient.getType(), data);
         String dataPayload = FcmDelivery.encodeData(data);
         DeliveryMode mode = DeliveryMode.PUSH_AND_CENTER;
         if (type != null) {

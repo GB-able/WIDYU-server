@@ -9,6 +9,8 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.DeliveryMode;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmService;
@@ -120,6 +122,11 @@ class HealthScheduleNotificationListenerTest {
         assertThat(captor.getAllValues().get(0).dataForEnqueue("event-0")).containsEntry("deepLink", "/goal");
         assertThat(guardian.relatedMemberId()).isEqualTo(1L);
         assertThat(captor.getAllValues().get(2).eventId()).isEqualTo(guardian.eventId()).isNotBlank();
+        assertThat(FcmContractAssertions.violations(captor.getAllValues().get(0), Recipient.SENIOR)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(captor.getAllValues().get(0), Recipient.SENIOR)).isTrue();
+        assertThat(FcmContractAssertions.violations(guardian, Recipient.GUARDIAN)).isEmpty();
+        // #1200이 고쳐져 보호자 딥링크에 일정 주인 seniorId가 실린다.
+        assertThat(FcmContractAssertions.deepLinkMatches(guardian, Recipient.GUARDIAN)).isTrue();
     }
 
     @Test

@@ -15,6 +15,8 @@ import static org.mockito.Mockito.never;
 
 import com.widyu.decision.DecisionRecord;
 import com.widyu.fcm.FcmCategory;
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmService;
 import com.widyu.fcm.application.FcmOutboxService;
@@ -142,6 +144,7 @@ class IncidentServiceTest {
                 .containsEntry("entityId", opened.getIncidentRef())
                 .containsEntry("deepLink", "");
         assertThat(message.getValue().emergency()).isTrue();
+        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.SENIOR)).isEmpty();
     }
 
     @Test
@@ -238,6 +241,8 @@ class IncidentServiceTest {
                 .containsEntry("entityId", opened.getIncidentRef())
                 .containsEntry("eventId", opened.getIncidentRef())
                 .containsEntry("deepLink", "");
+        // #1198이 고쳐져 타입이 있는 경로로 보내므로 계약 위반이 없어야 한다.
+        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.SENIOR)).isEmpty();
     }
 
     @Test

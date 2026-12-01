@@ -9,6 +9,8 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmDelivery;
 import com.widyu.fcm.application.FcmDeliveryProperties;
@@ -97,7 +99,11 @@ class DegradedEmergencyAlertConsumerTest {
                 .doesNotContainKeys("type", "priority", "foregroundPresentation")
                 .containsEntry("eventId", "1760000000000-0")
                 .containsEntry("deepLink", "/location?seniorId=31")
-                .containsEntry("seniorName", "김시니어");
+                .containsEntry("seniorName", "김시니어")
+                .doesNotContainKey("entityId");
+        // 저하 경로는 사건 행이 없어 사건 키 없이도 계약을 지킨다(조건부 키, LLD-0198 AC8).
+        assertThat(FcmContractAssertions.violations(delivery.message(), Recipient.GUARDIAN)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(delivery.message(), Recipient.GUARDIAN)).isTrue();
     }
 
     @Test
@@ -120,6 +126,7 @@ class DegradedEmergencyAlertConsumerTest {
         assertThat(sent.getValue().message().data())
                 .containsEntry("notificationType", "HEART_RATE_EMERGENCY")
                 .doesNotContainKey("seniorName");
+        assertThat(FcmContractAssertions.violations(sent.getValue().message(), Recipient.GUARDIAN)).isEmpty();
         then(stream).should().acknowledge(STREAM, DegradedEmergencyAlertConsumer.GROUP, RECORD_ID);
     }
 
