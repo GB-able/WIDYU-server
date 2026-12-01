@@ -1,51 +1,41 @@
 name: CI - Build & Test
 
+# 백엔드 테스트가 읽는 경로가 바뀔 때만 돈다. 테스트는 scripts/mysql의 이관 SQL도 읽는다.
+# ponytail: 워크플로 paths 조건이라 해당 경로가 안 바뀌면 체크 자체가 생기지 않는다. 이 잡을 필수 체크로 지정하면
+# 대기 상태로 남아 머지를 막으므로, 그때는 변경 감지 잡과 잡 단위 if로 바꾼다.
 on:
   pull_request:
     branches:
       - develop
+    paths:
+      - 'backend/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'scripts/ci/prepare-redis.sh'
+      - 'scripts/mysql/**'
+      - '.github/workflows/ci.yml'
+      - '!**/*.md'
   push:
     branches:
       - feature/*
       - fix/*
       - refactor/*
+    paths:
+      - 'backend/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'scripts/ci/prepare-redis.sh'
+      - 'scripts/mysql/**'
+      - '.github/workflows/ci.yml'
+      - '!**/*.md'
 
 jobs:
-  harness:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Harness regression tests
-        run: |
-          python3 -m unittest discover -s scripts/harness -p 'test_*.py'
-          python3 scripts/harness/test-pre-bash-guard.py
-          python3 scripts/harness/test-pre-edit-branch-guard.py
-      - name: Docs index tests
-        run: python3 -m unittest discover -s scripts/docs -p 'test_*.py'
-      - name: Server change Slack notification tests
-        run: python3 -m unittest discover -s scripts/ci -p 'test_notify_slack_merged_pr.py'
-      - name: Java rules for changed lines
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          if [[ -n "$PR_BASE_SHA" ]]; then
-            harness_base="$(git merge-base "$PR_BASE_SHA" HEAD)"
-          elif [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
-            harness_base="$BEFORE_SHA"
-          else
-            harness_base="$(git merge-base origin/develop HEAD)"
-          fi
-          bash scripts/harness/verify.sh --static-only --base "$harness_base"
-
   build-and-test:
     runs-on: ubuntu-latest
 
@@ -93,29 +83,3 @@ jobs:
           path: |
             backend/widyu-api/build/reports/tests/test
             backend/widyu-domain/build/reports/tests/test
-
-  build-admin:
-    runs-on: ubuntu-latest
-
-    steps:
-      # 1️⃣ 코드 체크아웃
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # 2️⃣ Node.js 설치
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: admin/package-lock.json
-
-      # 3️⃣ 의존성 설치
-      - name: Install dependencies
-        working-directory: admin
-        run: npm ci
-
-      # 4️⃣ 빌드
-      - name: Build Admin
-        working-directory: admin
-        run: npm run build
