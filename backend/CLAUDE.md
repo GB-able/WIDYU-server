@@ -84,6 +84,7 @@
 - **멱등 키는 앱이 붙인 불변 `batch_id`(ULID)**. UK는 `batch_id`, S3 키는 `batch_id`와 원문 SHA-256을 함께 사용. 같은 `batch_id`와 같은 해시면 PUT 없이 `DUPLICATE`, 해시가 다르면 거부. 내용이 달라지는 재전송은 새 `batch_id` + `resend` 계보 6필드
 - **불변식**: 나노초 시각(`anchor_elapsed_ns`·`t0_elapsed_ns`)은 **JSON 문자열**로 받는다(number면 `SENSOR_PAYLOAD_INVALID`). `dt_ns`는 길이 n−1·`0 < dt ≤ 4294967295`, 값 배열은 n행 3열. 시계 다섯 값은 원본 그대로 두고 `measured_at_start/end_ms`만 서버가 환산
 - 가속도·자이로는 **한 배치에 오되 시간축이 독립**. `gyro: null`은 null로 저장(0 배열 금지 — AI가 정지로 읽는다). 생략인지 결측인지는 `collection_mode`로 가린다
+- 기압은 같은 IMU 배치의 선택 축 `baro`(`t0_elapsed_ns`, `dt_ns`, `hpa` 소수)다. 원문에만 남고 `sensor_batch` 칸이 없다. 회차 내보내기는 원문 그대로, 기간 내보내기 `imu.csv`는 `sensor=baro` 행이다. 판정에 쓰지 않는다 → LLD-0212
 - 시각을 단계별로 남긴다: `server_received` → `accepted` → `persisted` = `model_available_at_server`. 하나로 합치지 않고 소급하지 않는다(정책 1.1.5)
 - S3 PUT은 처리 스레드에서 동기(`apiCallTimeout` 5s), 인덱스 INSERT는 그 뒤. WebSocket 경로의 처리 스레드는 센서 전용 실행기다(LLD-0091). 서비스에 `@Transactional` 없음. 무결성 예외는 `findByBatchId` 재조회 후 원문 해시까지 같을 때만 `DUPLICATE`
 - **원시 센서값을 어떤 로그 레벨에도 남기지 않는다** (정책 1.6.7). memberId·stream·seq·accN·gyroN·result만

@@ -432,6 +432,10 @@ public class SensorBatchService {
                 && Double.compare(request.acc().fsHzRequested(), config.accFsHz()) != 0) {
             mismatchedFields.add("acc.fs_hz_requested");
         }
+        if (request.baro() != null && request.baro().fsHzRequested() != null
+                && Double.compare(request.baro().fsHzRequested(), config.baroFsHz()) != 0) {
+            mismatchedFields.add("baro.fs_hz_requested");
+        }
 
         if (mismatchedFields.isEmpty()) {
             return false;

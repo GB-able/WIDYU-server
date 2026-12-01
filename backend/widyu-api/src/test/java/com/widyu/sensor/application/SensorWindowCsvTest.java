@@ -41,6 +41,28 @@ class SensorWindowCsvTest {
     }
 
     @Test
+    @DisplayName("기압 표본은 imu 행에 sensor=baro, x=반올림 없는 숫자로 싣고 음수에도 따옴표를 붙이지 않는다")
+    void 기압_표본은_baro_행으로_싣고_구간_안만_남긴다() throws Exception {
+        // given: 기준점 경과 1초 = epoch 1000ms, 기압 100ms 간격 세 표본(1000·1100·1200ms)
+        SensorBatch batch = batch("b1", "imu_watch");
+        SensorBatchRequest request = objectMapper.readValue("""
+                {"batch_id":"b1","stream":"imu_watch",
+                 "clock":{"anchor_elapsed_ns":"1000000000","anchor_epoch_ms":1000},
+                 "baro":{"fs_hz_requested":10,"n":3,"t0_elapsed_ns":"1000000000",
+                         "dt_ns":[100000000,100000000],"hpa":[1013.25,-1.01326E3,1013.31000000000001]}}
+                """, SensorBatchRequest.class);
+        Window window = new Window(1050, 1150, 1100, 1200);
+
+        // when
+        List<String> rows = SensorWindowCsv.imuRows(batch, request, window);
+
+        // then
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).startsWith("during,").endsWith(",1100,watch-1,imu_watch,b1,baro,-1013.26,,,hPa\n");
+        assertThat(rows.get(1)).startsWith("after,").endsWith(",1200,watch-1,imu_watch,b1,baro,1013.31000000000001,,,hPa\n");
+    }
+
+    @Test
     @DisplayName("IMU 축의 간격 수가 표본 수와 맞지 않으면 원문 손상으로 거부한다")
     void IMU_축_구조가_깨지면_거부한다() throws Exception {
         // given

@@ -33,7 +33,10 @@ public record SensorProperties(
             int locationKeepaliveSec,
             int heartbeatSec,
             int refreshSec,
-            String defaultCollectionMode
+            String defaultCollectionMode,
+            // 기압 수집 여부와 표본율(LLD-0212). 묶음 주기는 가속도와 같은 batchSec다.
+            boolean baroEnabled,
+            int baroFsHz
     ) {
 
         public Config {

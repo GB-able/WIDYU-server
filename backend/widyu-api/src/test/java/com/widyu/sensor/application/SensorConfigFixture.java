@@ -15,7 +15,7 @@ final class SensorConfigFixture {
     /** 회차가 없을 때의 기본 수집 모드만 바꾼 설정(#989). */
     static SensorProperties propertiesWithDefaultMode(String defaultCollectionMode) {
         return properties(new SensorProperties.Config(
-                "continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, defaultCollectionMode));
+                "continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, defaultCollectionMode, true, 10));
     }
 
     private static SensorProperties properties(SensorProperties.Config config) {
@@ -24,7 +24,7 @@ final class SensorConfigFixture {
     }
 
     static SensorProperties.Config config() {
-        return new SensorProperties.Config("continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, "product");
+        return new SensorProperties.Config("continuous", 50, 1, 1.8, 2, 10, 1, 5, 60, 60, 60, "product", true, 10);
     }
 
     /** 내보내기 설정. `application-sensor.yml`의 기본값과 같다. */

@@ -24,6 +24,9 @@ public interface SensorConfigDocs {
 
                     **`refreshSec`은 다시 읽을 권고 주기**입니다(기본 60초). 실제 재조회 주기는 앱 정책입니다.
 
+                    **기압**: `baroEnabled`가 true면 워치가 기압을 `baroFsHz`(초당 횟수, 기본 10)로 재서
+                    IMU 배치의 `baro`에 싣습니다. false면 재지 않고 `baro`를 생략합니다.
+
                     앱이 실제 적용한 값은 배치에 실려 돌아오며, 서버가 내려보낸 값과 다르면
                     `sensor_batch.config_mismatch`로 기록합니다. **배치를 거부하지는 않습니다** —
                     설정이 적용되지 않은 채 도는 상황을 조용히 넘기지 않는 것이 목적입니다.
@@ -53,7 +56,9 @@ public interface SensorConfigDocs {
                                                 "locationMoveSec": 5,
                                                 "locationKeepaliveSec": 60,
                                                 "heartbeatSec": 60,
-                                                "refreshSec": 60
+                                                "refreshSec": 60,
+                                                "baroEnabled": true,
+                                                "baroFsHz": 10
                                               }
                                             }
                                             """
@@ -76,7 +81,9 @@ public interface SensorConfigDocs {
                                                 "locationMoveSec": 5,
                                                 "locationKeepaliveSec": 60,
                                                 "heartbeatSec": 60,
-                                                "refreshSec": 60
+                                                "refreshSec": 60,
+                                                "baroEnabled": true,
+                                                "baroFsHz": 10
                                               }
                                             }
                                             """
