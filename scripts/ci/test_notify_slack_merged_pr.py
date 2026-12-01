@@ -28,7 +28,7 @@ BODY = """## 한눈에 보기
 def run(**env):
     base = {"PATH": os.environ["PATH"], "DRY_RUN": "1", "PR_NUMBER": "1164",
             "PR_TITLE": "보호자 홈 진입 <알림> 제거", "PR_URL": "https://github.com/GB-able/WIDYU-server/pull/1164",
-            "PR_AUTHOR": "dongkyun0713", "PR_BODY": BODY}
+            "PR_AUTHOR": "dongkyun0713", "PR_BODY": BODY, "PR_LABELS": "Feature"}
     return subprocess.run(["python3", "-I", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, check=True)
 
 
@@ -68,6 +68,20 @@ class NotifySlackMergedPrTest(unittest.TestCase):
         self.assertIn("가" * 800 + "", long_text)
         self.assertIn("…", long_text)
         self.assertLess(len(long_text), 1300)
+
+    def test_internal_change_without_app_work_is_not_sent(self):
+        internal = "## 한눈에 보기\n알림 규칙을 더합니다.\n\n## 앱 영향\n앱 변경은 필요 없습니다."
+        for labels in ("Devops", "Refactor,Test", "", "bug,Devops"):
+            with self.subTest(labels=labels):
+                result = run(PR_LABELS=labels, PR_BODY=internal)
+                self.assertIn("skipped: internal server change", result.stdout)
+        self.assertIn("skipped", run(PR_LABELS="Docs", PR_BODY="## 한눈에 보기\n문서만 고칩니다.").stdout)
+
+    def test_user_facing_label_or_app_work_is_sent(self):
+        internal = "## 한눈에 보기\n동작을 바꿉니다.\n\n## 앱 영향\n앱 변경은 필요 없습니다."
+        self.assertIn("서버 변경", json.loads(run(PR_LABELS="bug", PR_BODY=internal).stdout)["text"])
+        app_work = "## 한눈에 보기\n필드를 더합니다.\n\n## 앱 영향\n위듀케어: 새 필드를 표시합니다."
+        self.assertIn("새 필드를 표시합니다", json.loads(run(PR_LABELS="Refactor", PR_BODY=app_work).stdout)["text"])
 
     def test_missing_webhook_skips_without_failing(self):
         result = run(DRY_RUN="0")

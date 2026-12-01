@@ -1,6 +1,7 @@
 name: Notify merged server PR to Slack
 
-# develop에 머지된 PR의 「한눈에 보기」 절을 팀 슬랙 채널에 보낸다(#1220).
+# develop에 머지된 PR의 「한눈에 보기」, 「앱 영향」, 노션 링크를 팀 슬랙 채널에 보낸다(#1220).
+# 서버 내부 변경은 보내지 않는다. 라벨이 Feature, bug이거나 「앱 영향」에 앱 할 일이 있을 때만 보낸다.
 # 작업 PR은 포크(dongkyun0713/WIDYU-server)에서 오므로 pull_request에서는 비밀값을 읽지 못한다.
 # pull_request_target은 base 저장소 권한으로 돌므로, PR 코드는 체크아웃하지 않고(base의 스크립트만 쓴다)
 # PR 제목과 본문은 셸에 끼워 넣지 않고 환경변수로만 넘긴다.
@@ -31,4 +32,5 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: python3 -I scripts/ci/notify-slack-merged-pr.py

@@ -1,6 +1,8 @@
 """develop에 머지된 PR의 「한눈에 보기」, 「앱 영향」 절과 노션 요청 링크를 팀 슬랙 채널에 보낸다(#1220).
 
-입력(환경변수): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, SLACK_SERVER_CHANGES_WEBHOOK_URL.
+서버 내부 변경은 보내지 않는다. 라벨이 Feature, bug이거나 「앱 영향」에 앱 할 일이 있을 때만 보낸다.
+
+입력(환경변수): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분), SLACK_SERVER_CHANGES_WEBHOOK_URL.
 DRY_RUN=1이면 보내지 않고 슬랙 JSON만 출력한다. 알림 실패가 워크플로를 실패시키지 않도록 항상 0으로 끝낸다.
 PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않고 환경변수로만 받는다.
 """
@@ -15,6 +17,12 @@ SUMMARY_KEYS = ("한눈에 보기",)
 APP_KEYS = ("앱 영향", "클라이언트 영향", "프론트")
 SUMMARY_LIMIT = 900
 APP_LIMIT = 400
+# 사용자가 겪는 동작이 바뀌는 PR 라벨. 앱 수정이 없어도 팀이 알아야 한다.
+USER_FACING_LABELS = {"Feature", "bug"}
+# 서버 내부 변경 라벨. bug와 함께 붙어도(예: CI 설정 수정) 앱 할 일이 없으면 보내지 않는다.
+INTERNAL_LABELS = {"Devops", "Setting", "Test", "Docs", "Refactor"}
+# PR 템플릿이 「앱 영향」 절에 쓰는 문장. 이 문장으로 시작하면 앱 할 일이 없다.
+NO_APP_CHANGE = "앱 변경은 필요 없습니다"
 
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*$")
 COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -66,6 +74,18 @@ def notion_links(body):
     return list(dict.fromkeys(NOTION_URL.findall(body or "")))
 
 
+def should_notify(env):
+    """서버 내부 변경(리팩터링, CI, 모니터링, 테스트, 문서)은 보내지 않는다.
+    「앱 영향」에 앱 할 일이 적혀 있으면 항상 보낸다. 그 밖에는 내부 라벨이 없고 사용자 동작 라벨이 있을 때만 보낸다."""
+    app = section(env.get("PR_BODY", ""), APP_KEYS)
+    if app and not app.startswith(NO_APP_CHANGE):
+        return True
+    labels = {label.strip() for label in env.get("PR_LABELS", "").split(",") if label.strip()}
+    if labels & INTERNAL_LABELS:
+        return False
+    return bool(labels & USER_FACING_LABELS)
+
+
 def escape(text):
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -104,6 +124,9 @@ def build_payload(env):
 
 def main():
     env = os.environ
+    if not should_notify(env):
+        print("Slack notification skipped: internal server change (no user-facing label, no app impact)")
+        return
     payload = build_payload(env)
     if env.get("DRY_RUN") == "1":
         print(json.dumps(payload, ensure_ascii=False))
