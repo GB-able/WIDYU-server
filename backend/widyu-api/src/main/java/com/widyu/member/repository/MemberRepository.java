@@ -116,6 +116,7 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     List<Member> findTop50ByOrderByIdDesc();
     Page<Member> findByNameContainingOrderByIdDesc(String name, Pageable pageable);
     Page<Member> findAllByOrderByIdDesc(Pageable pageable);
+    Page<Member> findByTypeAndStatusAndWithdrawnAtIsNullOrderByIdDesc(MemberType type, Status status, Pageable pageable);
     List<Member> findTop3ByPhoneNumberContainingOrderByIdDesc(String phoneNumber);
     boolean existsByPhoneNumberAndIdNot(String phoneNumber, Long id);
 

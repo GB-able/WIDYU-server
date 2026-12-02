@@ -36,6 +36,7 @@ class ControllerFamilyAccessTest {
             "AdminConsentController#getConsentHistory",
             "AdminSensorExportController#export",
             "AdminLocationAccessExportController#export",
+            "AdminSeniorController#getLiveStatus",
 
             // HealthScheduleService:184,225 — existsByGuardianIdAndSeniorProfileId
             "HealthScheduleController#getHealthScheduleCalendarForSenior",
