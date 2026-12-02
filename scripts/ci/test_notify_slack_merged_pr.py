@@ -85,6 +85,10 @@ class SendRuleTest(unittest.TestCase):
         self.assertEqual(apps({"PR_BODY": "## 앱 대응\n**위듀: 확인 필요**\n\n**위듀케어: 수정 불필요**"}), ["위듀"])
         self.assertEqual(apps({"PR_BODY": NO_APP_WORK}), [])
         self.assertEqual(apps({"PR_BODY": "## 앱 영향\n- 새 필드를 표시합니다."}), ["위듀", "위듀케어"])  # 예전 형식
+        center = "## 앱 대응\n**센터: 수정 필요**\n- 관리자 API로 바꾼다\n\n**위듀: 수정 불필요**"
+        self.assertEqual(apps({"PR_BODY": center}), ["센터"])
+        self.assertEqual(notify_slack.mention_of(["센터"], {"SLACK_MENTION_CENTER": "U777"}), "<@U777>")
+        self.assertIn("앱 대응 - 센터", markdown_of(PR_BODY=center))
 
     def test_deploy_sends_only_prs_with_app_work(self):
         prs = [{"number": n, "title": f"PR {n}", "user": {"login": "dev"}, "body": body}
