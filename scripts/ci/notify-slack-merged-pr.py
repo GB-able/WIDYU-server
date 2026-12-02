@@ -6,7 +6,10 @@ AI로 PR이 많아(많은 날 하루 20건 넘게) 모든 변경을 알리면 �
 
 메시지: 슬랙 markdown 블록으로 PR 제목 아래 「바꾼 이유」, 「서버 변경」(API 변경 상세 포함),
 「앱 대응 - 위듀」, 「앱 대응 - 위듀케어」를 보낸다. 앱 대응은 수정 필요, 확인 필요인 앱만 앱 이름을 붙여 나눈다.
-PR 링크와 번호, 아이콘은 쓰지 않는다. 저장소가 공개라 노션 링크도 붙이지 않는다(#1226).
+PR 링크와 번호, 아이콘은 쓰지 않는다.
+노션 요청(#1241): PR 본문의 「노션 요청: <주소>」를 「바꾼 이유」에 링크로 붙인다(노션 페이지는 초대된 사람만 열 수 있다).
+NOTION_TOKEN이 있으면 그 페이지를 Notion API로 조회해 제목을 링크 문구로 쓰고, 담당자 속성(NOTION_ASSIGNEE_PROPERTY,
+기본 담당자)의 사람을 SLACK_USER_MAP(JSON: 이메일 또는 노션 이름 → 슬랙 ID)으로 찾아 멘션한다.
 「바꾼 이유」, 「서버 변경」이 없는 예전 PR은 「한눈에 보기」를 서버 변경으로 쓴다.
 webhook이 블록을 거절하면 같은 내용을 텍스트로 다시 보낸다.
 
@@ -33,10 +36,12 @@ APP_KEYS = ("앱 대응", "앱 영향", "클라이언트 영향", "프론트")
 API_KEYS = ("API 변경 상세",)
 # 앱 할 일이 없다는 템플릿 문장. 이 문장으로 시작하면 앱 대응이 없다.
 NO_APP_WORK = ("앱 대응 없음", "앱 변경은 필요 없습니다")
+# API 변경 상세는 앱 쪽 Claude에게 그대로 붙여 넣어 구현할 수 있게 자세히 쓴다(필드 타입, 값, 앱 처리, 에러, 예시).
+# 슬랙 markdown 블록 한도(메시지당 12,000자) 안에 들도록 절별로 나눈다.
 SUMMARY_LIMIT = 400
-SERVER_LIMIT = 800
-APP_LIMIT = 1000
-API_LIMIT = 1500
+SERVER_LIMIT = 1200
+APP_LIMIT = 2000
+API_LIMIT = 6000
 
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*$")
 COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -53,6 +58,11 @@ SENTENCE_END = re.compile(r"(?<=[다요])\.(?=\s|$)")
 APP_STATUS = re.compile(r"(위듀케어|위듀)\s*:\s*(수정 필요|확인 필요|수정 불필요)")
 ACTION_STATUSES = {"수정 필요", "확인 필요"}
 MENTION_VARS = {"위듀": "SLACK_MENTION_WIDYU", "위듀케어": "SLACK_MENTION_WIDYU_CARE"}
+# PR 본문의 「노션 요청: <주소>」(#1241). 페이지는 초대된 사람만 열 수 있어 공개 저장소에 주소를 써도 된다는 사용자 결정(2026-12-02).
+# 주소 대신 32자리 페이지 ID만 써도 된다.
+NOTION_REQUEST = re.compile(r"노션 요청\s*:\s*(.+)")
+NOTION_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32}")
+NOTION_VERSION = "2022-06-28"
 
 
 def clean(body):
@@ -116,15 +126,7 @@ def app_sections(app):
 
 def mention_of(apps, env):
     """앱별 담당자 슬랙 ID를 멘션 문법으로 바꾼다. 변수가 없으면 빈 문자열(멘션 없이 보낸다)."""
-    tags = []
-    for name in apps:
-        for slack_id in env.get(MENTION_VARS[name], "").split(","):
-            slack_id = slack_id.strip()
-            if slack_id.startswith("S"):
-                tags.append(f"<!subteam^{slack_id}>")
-            elif slack_id:
-                tags.append(f"<@{slack_id}>")
-    return " ".join(dict.fromkeys(tags))
+    return slack_tags([slack_id for name in apps for slack_id in env.get(MENTION_VARS[name], "").split(",")])
 
 
 def escape(text):
@@ -181,9 +183,13 @@ def is_item(paragraph):
 
 
 def items_of(text):
-    """문단을 API 항목으로 묶는다. ①, ② … 로 시작하는 문단부터 다음 항목 전까지가 한 항목이다."""
+    """문단을 API 항목으로 묶는다. ①, ② … 로 시작하는 문단부터 다음 항목 전까지가 한 항목이다.
+    코드 블록(``` 예시) 안의 빈 줄에서는 나누지 않는다."""
     items = []
     for paragraph in text.split("\n\n"):
+        if items and items[-1].count("```") % 2 == 1:
+            items[-1] += "\n\n" + paragraph
+            continue
         if items and is_item(items[-1]) and not is_item(paragraph):
             items[-1] += "\n\n" + paragraph
             continue
@@ -211,13 +217,99 @@ def by_items(text, limit):
     return "\n\n".join(kept)
 
 
-def sections_of(env):
+def notion_reference(body):
+    """「노션 요청: <주소 또는 페이지 ID>」에서 링크와 페이지 ID를 읽는다. 마크다운 링크도 받는다. 없으면 None."""
+    match = NOTION_REQUEST.search(clean(body))
+    if not match:
+        return None
+    value = match.group(1).strip()
+    link = LINK.search(value)
+    if link:
+        value = link.group(2)
+    value = value.strip("<>` ").split()[0]
+    ids = NOTION_ID.findall(value)
+    page_id = None
+    if ids:
+        page_id = ids[-1].replace("-", "")
+    if value.startswith("https://"):
+        return {"url": value, "page_id": page_id}
+    if page_id:
+        return {"url": f"https://www.notion.so/{page_id}", "page_id": page_id}
+    return None
+
+
+def fetch_notion_page(page_id, token):
+    request = urllib.request.Request(f"https://api.notion.com/v1/pages/{page_id}", headers={
+        "Authorization": f"Bearer {token}", "Notion-Version": NOTION_VERSION})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.loads(response.read())
+
+
+def notion_request(pr_values, env):
+    """PR 본문의 「노션 요청: <주소>」로 링크를 만들고, NOTION_TOKEN이 있으면 Notion API로 제목과 담당자를 읽는다.
+    노션 요청이 없으면 None. 토큰이 없거나 조회에 실패하면 제목 없이 링크만 돌려준다."""
+    reference = notion_reference(pr_values.get("PR_BODY", ""))
+    if not reference:
+        return None
+    result = {"url": reference["url"], "title": "노션 요청", "people": []}
+    token = env.get("NOTION_TOKEN", "")
+    if not reference["page_id"] or not token:
+        return result
+    try:
+        page = fetch_notion_page(reference["page_id"], token)
+    except Exception as error:
+        print(f"Notion lookup skipped ({type(error).__name__})", file=sys.stderr)
+        return result
+    properties = page.get("properties") or {}
+    title = ""
+    for prop in properties.values():
+        if prop.get("type") == "title":
+            title = "".join(part.get("plain_text", "") for part in prop.get("title") or [])
+    assignee_property = properties.get(env.get("NOTION_ASSIGNEE_PROPERTY") or "담당자") or {}
+    people = []
+    if assignee_property.get("type") == "people":
+        people = [{"name": person.get("name") or "", "email": (person.get("person") or {}).get("email") or ""}
+                  for person in assignee_property.get("people") or []]
+    return {"url": reference["url"], "title": title or "노션 요청", "people": people}
+
+
+def slack_tags(slack_ids):
+    tags = []
+    for slack_id in slack_ids:
+        slack_id = slack_id.strip()
+        if slack_id.startswith("S"):
+            tags.append(f"<!subteam^{slack_id}>")
+        elif slack_id:
+            tags.append(f"<@{slack_id}>")
+    return " ".join(dict.fromkeys(tags))
+
+
+def assignee_mentions(notion, env):
+    """노션 담당자를 슬랙 ID로 바꾼다. SLACK_USER_MAP(JSON: 이메일 또는 노션 이름 → 슬랙 ID)에 없는 사람은 건너뛴다."""
+    if not notion:
+        return ""
+    try:
+        user_map = json.loads(env.get("SLACK_USER_MAP") or "{}")
+    except ValueError:
+        print("SLACK_USER_MAP is not valid JSON", file=sys.stderr)
+        return ""
+    ids = []
+    for person in notion["people"]:
+        slack_id = user_map.get(person["email"]) or user_map.get(person["name"])
+        if slack_id:
+            ids.append(slack_id)
+    return slack_tags(ids)
+
+
+def sections_of(env, notion=None):
     """메시지 절 (제목, 마크다운 본문) 목록: 바꾼 이유, 서버 변경(API 변경 포함), 앱 대응 - 앱 이름."""
     body = env.get("PR_BODY", "")
     sections = []
-    reason = section(body, REASON_KEYS)
+    reason = by_sentences(tables_to_lines(section(body, REASON_KEYS)), SUMMARY_LIMIT)
+    if notion:
+        reason = (reason + "\n\n" + f"노션 요청: [{notion['title']}]({notion['url']})").strip()
     if reason:
-        sections.append(("바꾼 이유", by_sentences(tables_to_lines(reason), SUMMARY_LIMIT)))
+        sections.append(("바꾼 이유", reason))
     server = section(body, SERVER_KEYS) or section(body, SUMMARY_KEYS) or first_paragraph(body)
     server = by_sentences(tables_to_lines(server or "PR 본문에 서버 변경 설명이 없습니다."), SERVER_LIMIT)
     api = section(body, API_KEYS)
@@ -238,34 +330,43 @@ def footer(env):
     return f"_작성: {env.get('PR_AUTHOR', '')} · 개발 서버 배포 완료_"
 
 
-def markdown_message(env):
+def mention_lines(app_mentions, request_mentions):
+    lines = []
+    if app_mentions:
+        lines.append(f"{app_mentions} 앱 수정이 필요합니다")
+    if request_mentions:
+        lines.append(f"{request_mentions} 노션 요청이 개발 서버에 반영됐습니다")
+    return lines
+
+
+def markdown_message(env, notion=None):
     """슬랙 markdown 블록에 넣을 일반 마크다운. 절마다 ## 제목을 쓴다."""
     lines = [f"**{env.get('PR_TITLE', '')}**"]
-    for heading, text in sections_of(env):
+    for heading, text in sections_of(env, notion):
         lines += [f"## {heading}", text]
     lines.append(footer(env))
     return "\n\n".join(lines)
 
 
-def text_message(env, mentions):
+def text_message(env, mentions, notion=None, request_mentions=""):
     """markdown 블록을 못 쓸 때 보내는 슬랙 mrkdwn 텍스트. 알림 미리보기 문구로도 쓰인다."""
-    header = "*서버 변경 알림*"
-    if mentions:
-        header += f" · {mentions} 앱 수정이 필요합니다"
-    lines = [header, f"*{escape(env.get('PR_TITLE', ''))}*"]
-    for heading, text in sections_of(env):
+    lines = ["\n".join(["*서버 변경 알림*"] + mention_lines(mentions, request_mentions)),
+             f"*{escape(env.get('PR_TITLE', ''))}*"]
+    for heading, text in sections_of(env, notion):
         lines.append(f"*{heading}*\n{to_slack(text)}")
     lines.append(footer(env))
     return "\n\n".join(lines)
 
 
-def build_payload(env, mentions=""):
+def build_payload(env, mentions="", notion=None, request_mentions=""):
     """text는 알림 미리보기와 대체 표시, blocks는 본문. 멘션은 markdown 블록 밖에 둔다."""
     blocks = []
-    if mentions:
-        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"{mentions} 앱 수정이 필요합니다"}})
-    blocks.append({"type": "markdown", "text": markdown_message(env)})
-    return {"text": text_message(env, mentions), "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
+    lines = mention_lines(mentions, request_mentions)
+    if lines:
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(lines)}})
+    blocks.append({"type": "markdown", "text": markdown_message(env, notion)})
+    return {"text": text_message(env, mentions, notion, request_mentions), "blocks": blocks,
+            "unfurl_links": False, "unfurl_media": False}
 
 
 def pr_env(pr):
@@ -340,7 +441,8 @@ def notify(pr_values, env):
     if not apps:
         print(f"Slack notification skipped for #{pr_values.get('PR_NUMBER')}: no app work")
         return
-    payload = build_payload(pr_values, mention_of(apps, env))
+    notion = notion_request(pr_values, env)
+    payload = build_payload(pr_values, mention_of(apps, env), notion, assignee_mentions(notion, env))
     if env.get("DRY_RUN") == "1":
         print(json.dumps(payload, ensure_ascii=False))
         return
