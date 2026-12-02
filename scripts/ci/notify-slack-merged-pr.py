@@ -5,7 +5,7 @@ AI로 PR이 많아(많은 날 하루 20건 넘게) 모든 변경을 알리면 �
 그 밖의 PR(앱 대응 없음, 서버 내부 변경)은 보내지 않는다.
 
 메시지: 슬랙 markdown 블록으로 PR 제목 아래 「바꾼 이유」, 「서버 변경」(API 변경 상세 포함),
-「앱 대응 - 위듀」, 「앱 대응 - 위듀케어」를 보낸다. 앱 대응은 수정 필요, 확인 필요인 앱만 앱 이름을 붙여 나눈다.
+「앱 대응 - 위듀」, 「앱 대응 - 위듀케어」, 「앱 대응 - 센터」를 보낸다. 앱 대응은 수정 필요, 확인 필요인 앱만 앱 이름을 붙여 나눈다.
 PR 링크와 번호, 아이콘은 쓰지 않는다.
 노션 요청(#1241): PR 본문의 「노션 요청: <주소>」를 「바꾼 이유」에 링크로 붙인다(노션 페이지는 초대된 사람만 열 수 있다).
 노션 담당자 멘션은 이 스크립트가 아니라 Orca 봇(widyu-slack-bot)이 이 메시지의 노션 링크를 열어 담당자를 찾고 스레드에 단다.
@@ -14,7 +14,7 @@ webhook이 블록을 거절하면 같은 내용을 텍스트로 다시 보낸다
 
 배포 모드(DEPLOY_HEAD_SHA): 직전 성공 배포 커밋부터 이번 배포 커밋까지 머지된 PR을 찾는다(배포 취소로 한 배포에 여러 PR이 들 수 있다).
   입력: DEPLOY_HEAD_SHA, GITHUB_REPOSITORY, GITHUB_TOKEN, DEPLOY_WORKFLOW(기본 deploy-dev.yml),
-        SLACK_MENTION_WIDYU, SLACK_MENTION_WIDYU_CARE(선택, 슬랙 사용자 ID U… 또는 그룹 ID S…, 쉼표 구분)
+        SLACK_MENTION_WIDYU, SLACK_MENTION_WIDYU_CARE, SLACK_MENTION_CENTER(선택, 슬랙 사용자 ID U… 또는 그룹 ID S…, 쉼표 구분)
 단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_AUTHOR, PR_BODY.
 DRY_RUN=1이면 보내지 않고 슬랙 JSON만 출력한다. 알림 실패가 워크플로를 실패시키지 않도록 항상 0으로 끝낸다.
 PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않는다.
@@ -54,9 +54,10 @@ BULLET = re.compile(r"^(\s*)[-*]\s+")
 API_ITEM = re.compile(r"^\**[①-⑳]")
 SENTENCE_END = re.compile(r"(?<=[다요])\.(?=\s|$)")
 # 「앱 대응」의 앱별 상태 표기(pr 스킬 템플릿). 위듀케어를 먼저 맞춰 위듀와 헷갈리지 않게 한다.
-APP_STATUS = re.compile(r"(위듀케어|위듀)\s*:\s*(수정 필요|확인 필요|수정 불필요)")
+APP_STATUS = re.compile(r"(위듀케어|위듀|센터)\s*:\s*(수정 필요|확인 필요|수정 불필요)")
 ACTION_STATUSES = {"수정 필요", "확인 필요"}
-MENTION_VARS = {"위듀": "SLACK_MENTION_WIDYU", "위듀케어": "SLACK_MENTION_WIDYU_CARE"}
+# 센터는 위듀 센터 웹(관리자 API를 부르는 중계 서버 포함)이다(#1245).
+MENTION_VARS = {"위듀": "SLACK_MENTION_WIDYU", "위듀케어": "SLACK_MENTION_WIDYU_CARE", "센터": "SLACK_MENTION_CENTER"}
 # PR 본문의 「노션 요청: <주소>」(#1241). 페이지는 초대된 사람만 열 수 있어 공개 저장소에 주소를 써도 된다는 사용자 결정(2026-12-02).
 # 주소 대신 32자리 페이지 ID만 써도 된다.
 NOTION_REQUEST = re.compile(r"노션 요청\s*:\s*(.+)")

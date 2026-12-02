@@ -297,6 +297,35 @@ class RealtimeLocationServiceTest {
     }
 
     @Test
+    @DisplayName("관리자가 위치도 체류 정보도 없는 어르신을 조회하면 예외 없이 빈 값을 반환하고 가족 관계를 보지 않는다")
+    void 관리자가_위치_없는_어르신을_조회하면_빈_값을_반환한다() {
+        // given
+        given(seniorLocationRepository.findBySeniorId(2L)).willReturn(Optional.empty());
+
+        // when
+        Optional<LocationUpdateResponse> response = queryService.findLastLocationForAdmin(member(2L));
+
+        // then
+        assertThat(response).isEmpty();
+        then(familyMembershipRepository).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("관리자가 가족에서 빠져 프로필이 없는 어르신을 조회해도 최신 위치를 반환한다")
+    void 관리자가_프로필_없는_어르신을_조회해도_최신_위치를_반환한다() {
+        // given
+        given(seniorLocationRepository.findBySeniorId(2L)).willReturn(Optional.of(SeniorLocation.of(2L, 37.5, 127.0)));
+
+        // when
+        Optional<LocationUpdateResponse> response = queryService.findLastLocationForAdmin(member(2L));
+
+        // then
+        assertThat(response).isPresent();
+        assertThat(response.get().latitude()).isEqualTo(37.5);
+        then(seniorProfileRepository).shouldHaveNoInteractions();
+    }
+
+    @Test
     @DisplayName("집 밖의 체류 위치이면 외출 중으로 반환한다")
     void 집_밖의_체류위치이면_외출중으로_반환한다() {
         // given

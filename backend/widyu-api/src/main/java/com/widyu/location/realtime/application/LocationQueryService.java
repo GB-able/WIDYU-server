@@ -110,8 +110,21 @@ public class LocationQueryService {
      */
     public LocationUpdateResponse getLastLocation(Long memberId, Long guardianId) {
         SeniorProfile seniorProfile = findAccessibleSenior(memberId, guardianId);
+        return lastLocationOf(seniorProfile.getMember())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "최근 위치 정보가 없습니다."));
+    }
 
-        Member seniorMember = seniorProfile.getMember();
+    /**
+     * 관리자 조회(LLD-0214): 가족 확인 없이 읽고, 위치가 없으면 비운다. 보호자 열람이 아니라 열람 기록, 통보를 남기지
+     * 않는다. 관리자 요청은 접속기록(admin_access_log)에 남는다. 어르신 여부는 호출자가 회원으로 확인한다. 가족에서
+     * 빠진 어르신은 프로필이 지워져도 회원과 위치는 남으므로 프로필을 요구하지 않는다.
+     */
+    public Optional<LocationUpdateResponse> findLastLocationForAdmin(Member senior) {
+        return lastLocationOf(senior);
+    }
+
+    private Optional<LocationUpdateResponse> lastLocationOf(Member seniorMember) {
+        Long memberId = seniorMember.getId();
 
         // 체류 시작 시각과 위치 종류는 체류 상태(MySQL)에서 읽는다. 없으면 비운다(지금 시각으로 채우지 않는다).
         // 체류 시작 시각은 안전구역 상태가 바뀐 시각이다(LLD-0191).
@@ -141,10 +154,10 @@ public class LocationQueryService {
             longitude = stayInfo.longitude();
             freshness = LocationFreshness.unknown(LocationSource.STAY);
         } else {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "최근 위치 정보가 없습니다.");
+            return Optional.empty();
         }
 
-        return LocationUpdateResponse.of(
+        return Optional.of(LocationUpdateResponse.of(
                 memberId,
                 seniorMember.getName(),
                 seniorMember.getProfileImage(),
@@ -154,7 +167,7 @@ public class LocationQueryService {
                 locationType,
                 locationName,
                 freshness
-        );
+        ));
     }
 
     /**
