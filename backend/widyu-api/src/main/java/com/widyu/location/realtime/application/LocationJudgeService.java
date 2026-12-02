@@ -139,11 +139,11 @@ public class LocationJudgeService {
         String previousLocationType = null;
         if (locked == null) {
             SeniorStayState first = SeniorStayState.start(memberId, newLat, newLng, now, locationType, locationName);
-            first.markChangedBy(tsMs);
+            first.markChangedBy(tsMs, receivedAtMs);
             locked = stayStateService.create(first);
         } else {
             // 여기서부터는 모든 경로(대기 시작과 유지, 취소, 이동)가 행을 쓴다.
-            locked.markChangedBy(tsMs);
+            locked.markChangedBy(tsMs, receivedAtMs);
             previousLocationType = locked.getLocationType();
             boolean leavingZone = previousLocationType != null && locationType == null;
             if (leavingZone && locked.holdExit(now, Duration.ofSeconds(exitConfirmSec))) {
