@@ -256,6 +256,191 @@ class StayStateOutboxAtomicityTest {
     }
 
     @Test
+    @DisplayName("대기를 연 밖 위치의 최신 위치 쓰기가 실패한 뒤 확정 시간이 지나 같은 위치가 재전송되면 이탈을 확정하지 않고 최신 위치만 다시 쓰며, 새로 잰 밖 위치에서 한 번 확정한다")
+    void 대기를_연_위치의_재전송은_확정하지_않고_최신_위치만_복구한다() {
+        // given: 최신 위치 대역은 늘 비어 있어 Redis 순서 검사가 모든 위치를 통과시킨다(Redis가 판정보다 뒤처진 상태)
+        Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
+        ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 60L);
+        try {
+            long now = System.currentTimeMillis();
+            Long seniorId = seniorWithGuardianAndHome();
+            ingestService.applyRealtime(fix(seniorId, HOME_LAT, now - 30_000), seniorId);
+            willThrow(new RedisConnectionFailureException("down"))
+                    .willReturn(null)
+                    .given(seniorLocationRepository).save(any(SeniorLocation.class));
+            LocationUpdateRequest away = fix(seniorId, AWAY_LAT, now - 20_000);
+            assertThatThrownBy(() -> ingestService.applyRealtime(away, seniorId))
+                    .isInstanceOf(RedisConnectionFailureException.class);
+            ageExitHold(seniorId);
+
+            // when: ACK를 못 받은 앱이 같은 위치를 확정 시간 뒤에 다시 보낸다
+            LocationUpdateResponse resent = ingestService.applyRealtime(away, seniorId);
+
+            // then
+            assertThat(resent.locationType()).isEqualTo("HOME");
+            assertThat(resent.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.LATEST);
+            assertThat(stayStateRepository.findById(seniorId).orElseThrow().getPendingExitSince()).isNotNull();
+            assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isZero();
+            org.mockito.BDDMockito.then(seniorLocationRepository).should(org.mockito.Mockito.times(3))
+                    .save(any(SeniorLocation.class));
+
+            // when: 확정 시간 뒤에 새로 잰 밖 위치
+            LocationUpdateResponse confirmed =
+                    ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 10_000), seniorId);
+
+            // then
+            assertThat(confirmed.locationType()).isNull();
+            assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isEqualTo(1);
+        } finally {
+            ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 0L);
+        }
+    }
+
+    @Test
+    @DisplayName("대기를 지운 안 위치의 최신 위치 쓰기가 실패한 뒤 그보다 먼저 잰 밖 위치가 늦게 오면 대기를 다시 열지 않고 최신 위치로도 쓰지 않는다")
+    void 대기를_지운_뒤_늦게_온_옛_밖_위치는_대기를_열지_않는다() {
+        // given
+        Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
+        ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 60L);
+        try {
+            long now = System.currentTimeMillis();
+            Long seniorId = seniorWithGuardianAndHome();
+            ingestService.applyRealtime(fix(seniorId, HOME_LAT, now - 40_000), seniorId);
+            ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 30_000), seniorId);
+            willThrow(new RedisConnectionFailureException("down"))
+                    .willReturn(null)
+                    .given(seniorLocationRepository).save(any(SeniorLocation.class));
+            LocationUpdateRequest back = fix(seniorId, HOME_LAT, now - 10_000);
+            assertThatThrownBy(() -> ingestService.applyRealtime(back, seniorId))
+                    .isInstanceOf(RedisConnectionFailureException.class);
+
+            // when: 취소보다 먼저 잰 밖 위치가 늦게 도착한다
+            LocationUpdateResponse late = ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 20_000), seniorId);
+
+            // then: 앞의 두 위치와 실패한 한 번만 최신 위치를 쓰려 했다
+            assertThat(late.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.REQUEST);
+            SeniorStayState state = stayStateRepository.findById(seniorId).orElseThrow();
+            assertThat(state.getPendingExitSince()).isNull();
+            assertThat(state.getChangedByTsMs()).isEqualTo(now - 10_000);
+            assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isZero();
+            org.mockito.BDDMockito.then(seniorLocationRepository).should(org.mockito.Mockito.times(3))
+                    .save(any(SeniorLocation.class));
+        } finally {
+            ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 0L);
+        }
+    }
+
+    @Test
+    @DisplayName("대기 중 밖 위치의 최신 위치 쓰기가 실패한 뒤 확정 시간이 지나 그보다 먼저 잰 밖 위치가 늦게 와도 이탈을 확정하지 않는다")
+    void 대기_중_늦게_온_옛_밖_위치는_확정하지_않는다() {
+        // given: 대기를 연 뒤 계속 밖인 위치를 판정했지만 최신 위치 쓰기가 실패했다
+        Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
+        ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 60L);
+        try {
+            long now = System.currentTimeMillis();
+            Long seniorId = seniorWithGuardianAndHome();
+            ingestService.applyRealtime(fix(seniorId, HOME_LAT, now - 40_000), seniorId);
+            ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 30_000), seniorId);
+            willThrow(new RedisConnectionFailureException("down"))
+                    .willReturn(null)
+                    .given(seniorLocationRepository).save(any(SeniorLocation.class));
+            LocationUpdateRequest stillAway = fix(seniorId, AWAY_LAT, now - 10_000);
+            assertThatThrownBy(() -> ingestService.applyRealtime(stillAway, seniorId))
+                    .isInstanceOf(RedisConnectionFailureException.class);
+            ageExitHold(seniorId);
+
+            // when: 대기 중 마지막으로 판정한 위치보다 먼저 잰 밖 위치가 확정 시간 뒤에 도착한다
+            LocationUpdateResponse late = ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 20_000), seniorId);
+
+            // then
+            assertThat(late.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.REQUEST);
+            SeniorStayState state = stayStateRepository.findById(seniorId).orElseThrow();
+            assertThat(state.getLocationType()).isEqualTo("HOME");
+            assertThat(state.getPendingExitSince()).isNotNull();
+            assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isZero();
+        } finally {
+            ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 0L);
+        }
+    }
+
+    @Test
+    @DisplayName("같은 자리 위치의 최신 위치 쓰기가 실패한 뒤 그보다 먼저 잰 밖 위치가 늦게 와 대기를 열어도 같은 자리 위치가 재전송되면 대기를 지우고 알림은 없다")
+    void 같은_자리_위치가_실패한_뒤_늦게_온_밖_위치의_대기는_재전송이_지운다() {
+        // given: 같은 자리 위치는 행을 쓰지 않으므로 그 위치를 판정에 반영했다는 기록이 없다(LLD-0218 한계)
+        Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
+        ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 60L);
+        try {
+            long now = System.currentTimeMillis();
+            Long seniorId = seniorWithGuardianAndHome();
+            ingestService.applyRealtime(fix(seniorId, HOME_LAT, now - 40_000), seniorId);
+            willThrow(new RedisConnectionFailureException("down"))
+                    .willReturn(null)
+                    .given(seniorLocationRepository).save(any(SeniorLocation.class));
+            LocationUpdateRequest stillHome = fix(seniorId, NEAR_HOME_LAT, now - 10_000);
+            assertThatThrownBy(() -> ingestService.applyRealtime(stillHome, seniorId))
+                    .isInstanceOf(RedisConnectionFailureException.class);
+            ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 20_000), seniorId);
+            assertThat(stayStateRepository.findById(seniorId).orElseThrow().getPendingExitSince()).isNotNull();
+
+            // when: ACK를 못 받은 같은 자리 위치가 다시 온다
+            ingestService.applyRealtime(stillHome, seniorId);
+
+            // then
+            SeniorStayState state = stayStateRepository.findById(seniorId).orElseThrow();
+            assertThat(state.getPendingExitSince()).isNull();
+            assertThat(state.getLocationType()).isEqualTo("HOME");
+            assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isZero();
+        } finally {
+            ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 0L);
+        }
+    }
+
+    @Test
+    @DisplayName("기기 시계가 앞서 미래 시각으로 잰 밖 위치도 최신 위치 쓰기가 실패한 뒤 확정 시간이 지나 재전송되면 이탈을 확정하지 않는다")
+    void 시계가_앞선_위치의_재전송도_확정하지_않는다() {
+        // given: 순서 시각(LLD-0140)은 받은 시각으로 잘려 재전송 때마다 커지지만, 행에는 앱이 잰 시각 원본이 남는다
+        Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
+        ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 60L);
+        try {
+            long now = System.currentTimeMillis();
+            Long seniorId = seniorWithGuardianAndHome();
+            ingestService.applyRealtime(fix(seniorId, HOME_LAT, now - 10_000), seniorId);
+            willThrow(new RedisConnectionFailureException("down"))
+                    .willReturn(null)
+                    .given(seniorLocationRepository).save(any(SeniorLocation.class));
+            LocationUpdateRequest aheadAway = fix(seniorId, AWAY_LAT, now + 120_000);
+            assertThatThrownBy(() -> ingestService.applyRealtime(aheadAway, seniorId))
+                    .isInstanceOf(RedisConnectionFailureException.class);
+            ageExitHold(seniorId);
+
+            // when
+            LocationUpdateResponse resent = ingestService.applyRealtime(aheadAway, seniorId);
+
+            // then
+            assertThat(resent.locationType()).isEqualTo("HOME");
+            assertThat(stayStateRepository.findById(seniorId).orElseThrow().getPendingExitSince()).isNotNull();
+            assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isZero();
+        } finally {
+            ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 0L);
+        }
+    }
+
+    @Test
+    @DisplayName("같은 자리(30m) 위치는 반영한 위치 시각도 쓰지 않는다")
+    void 같은_자리_위치는_반영한_위치_시각을_쓰지_않는다() {
+        // given
+        long now = System.currentTimeMillis();
+        Long seniorId = seniorWithGuardianAndHome();
+        ingestService.applyRealtime(fix(seniorId, HOME_LAT, now - 20_000), seniorId);
+
+        // when
+        ingestService.applyRealtime(fix(seniorId, NEAR_HOME_LAT, now - 10_000), seniorId);
+
+        // then
+        assertThat(stayStateRepository.findById(seniorId).orElseThrow().getChangedByTsMs()).isEqualTo(now - 20_000);
+    }
+
+    @Test
     @DisplayName("회원 순서 잠금을 거치지 않는 두 판정(다른 인스턴스)이 같은 회원의 첫 상태를 동시에 만들어도 PK가 행 하나만 남기고 진 쪽은 상태와 알림을 남기지 않는다")
     void 첫_상태를_동시에_만들어도_행은_하나다() throws Exception {
         // given
@@ -350,5 +535,18 @@ class StayStateOutboxAtomicityTest {
 
     private static LocationUpdateRequest request(Long memberId, double latitude) {
         return LocationUpdateRequest.of(memberId, latitude, HOME_LNG, null);
+    }
+
+    /** 앱이 잰 시각({@code ts_ms})을 싣은 v2 위치. */
+    private static LocationUpdateRequest fix(Long memberId, double latitude, long tsMs) {
+        return new LocationUpdateRequest(memberId, null, null, null, 2, "device-1", "session-1",
+                (long) SEQ.incrementAndGet(), null, null, null, latitude, HOME_LNG, 10.0, null, null, null, null,
+                null, null, tsMs, "move");
+    }
+
+    /** 밖으로 처음 찍힌 뒤 확정 시간(60초)이 지난 것으로 만든다. */
+    private void ageExitHold(Long seniorId) {
+        jdbc.update("UPDATE senior_stay_state SET pending_exit_since = ? WHERE member_id = ?",
+                LocalDateTime.now().minusSeconds(61), seniorId);
     }
 }

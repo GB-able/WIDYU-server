@@ -24,6 +24,7 @@ import org.hibernate.type.SqlTypes;
  * 중({@link #pendingExitSince})에는 같은 자리 위치도 판정을 탄다(LLD-0192).
  * 보호자에게 보이는 체류 시간은 {@link #zoneChangedAt}부터 센다(LLD-0191). 이탈 확정 대기 중에는 구역 상태를 바꾸지 않으므로
  * 이 시각도 그대로이고, 이탈을 확정할 때 {@link #moveTo}가 바꾼다(LLD-0192).
+ * 이미 반영한 위치나 그보다 먼저 잰 위치는 다시 판정하지 않는다({@link #changedByTsMs}, LLD-0218).
  */
 @Getter
 @Entity
@@ -73,6 +74,14 @@ public class SeniorStayState extends BaseTimeEntity {
      */
     @Column(name = "pending_exit_since")
     private LocalDateTime pendingExitSince;
+
+    /**
+     * 이 행을 마지막으로 바꾼 위치를 앱이 잰 시각({@code ts_ms} 원본, LLD-0218). 판정과 같은 트랜잭션에서 커밋되므로, 커밋 뒤
+     * Redis 최신 위치 쓰기가 실패해도 「어디까지 판정에 반영했는가」가 남는다. 같은 자리(30m) 위치는 행을 쓰지 않으므로 바꾸지
+     * 않는다(LLD-0141). 첫 행, 옛 Redis 상태에서 옮긴 행, 잰 시각이 없는 옛 형식 위치가 바꾼 행은 null이다.
+     */
+    @Column(name = "changed_by_ts_ms")
+    private Long changedByTsMs;
 
     private SeniorStayState(Long memberId, Double latitude, Double longitude, LocalDateTime stayStartedAt,
                             String locationType, String locationName,
@@ -136,6 +145,33 @@ public class SeniorStayState extends BaseTimeEntity {
     /** 이탈 확정 전에 다시 안전구역 안으로 찍혔다. 알림 없이 확정 대기만 지운다(LLD-0192). */
     public void cancelExitHold() {
         this.pendingExitSince = null;
+    }
+
+    /** 이 위치가 행을 바꾼다. 판정이 행을 쓰는 모든 경로(첫 행, 대기 시작과 유지, 취소, 이동)에서 부른다(LLD-0218). */
+    public void markChangedBy(Long tsMs) {
+        this.changedByTsMs = tsMs;
+    }
+
+    /**
+     * 이 행을 바꾼 위치와 같은 측정({@code ts_ms}가 같다)이거나 그보다 먼저 잰 위치라 다시 판정하지 않을지(LLD-0218).
+     * 같은 측정은 커밋 뒤 Redis 최신 위치 쓰기가 실패해 다시 온 재전송이다. 시각이 없으면 비교하지 않는다.
+     */
+    public boolean isChangedAtOrAfter(Long tsMs, long receivedAtMs) {
+        if (tsMs == null || changedByTsMs == null) {
+            return false;
+        }
+        return tsMs.equals(changedByTsMs) || isChangedAfter(tsMs, receivedAtMs);
+    }
+
+    /**
+     * 이 행을 바꾼 위치보다 먼저 잰 위치인지(LLD-0218). 행을 바꾼 시각이 이 위치를 받은 시각보다 미래가 아닐 때만 비교한다.
+     * 기기 시계가 앞서 미래 시각으로 바뀐 행이 그 뒤 정상 시각의 위치를 모두 막지 않게 하려는 것이다. 시각이 없으면 false다.
+     */
+    public boolean isChangedAfter(Long tsMs, long receivedAtMs) {
+        if (tsMs == null || changedByTsMs == null) {
+            return false;
+        }
+        return changedByTsMs <= receivedAtMs && tsMs < changedByTsMs;
     }
 
     /**

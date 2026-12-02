@@ -72,7 +72,7 @@ public class LocationIngestService {
      * <ul>
      *   <li>{@code APPLIED}: 판정을 커밋하고 Redis 최신 위치에 반영했다(경로, 방송은 실패해도 로그만 남긴다).</li>
      *   <li>{@code SKIPPED}: 정상 요청이지만 반영할 필요가 없다. 15분 넘게 지났거나, 최신 위치보다 먼저 잰 위치(같은 위치의
-     *   재전송 포함)이거나, 더 늦게 잰 위치가 반영됐다.</li>
+     *   재전송 포함)이거나, 판정에 이미 반영한 위치보다 먼저 잰 위치(LLD-0218)이거나, 더 늦게 잰 위치가 반영됐다.</li>
      *   <li>{@code REJECTED}: 요청 자체가 잘못됐다(입력, 본인 아님, 시니어 아님). 다시 보내도 같다.</li>
      * </ul>
      * 판정, 최신 위치 저장이 기술 오류(DB, Redis)로 실패하면 ACK 없이 오류를 보내 재전송을 받는다. 같은 회원 위치가 너무
@@ -182,6 +182,10 @@ public class LocationIngestService {
                 return skipped(request, serverReceivedAtMs);
             }
             LocationUpdateResponse response = judgeService.judge(request, serverReceivedAtMs);
+            if (!isApplied(response)) {
+                // 판정에 이미 반영한 위치보다 먼저 잰 위치(LLD-0218). 옛 좌표로 최신 위치를 덮지 않는다.
+                return response;
+            }
             projectionService.project(request, response, orderAtMs, serverReceivedAtMs);
             return response;
         }, () -> superseded(request, serverReceivedAtMs));
