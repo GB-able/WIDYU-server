@@ -185,6 +185,36 @@ class AlbumNotificationListenerTest {
     }
 
     @Test
+    @DisplayName("보호자가 어르신 게시물에 댓글이나 어르신 댓글에 답글을 달면 어르신 알림에 댓글 ID를 실어 댓글 딥링크를 완성한다")
+    void 어르신에게_가는_댓글과_답글_알림에_댓글_ID를_싣는다() {
+        // given
+        Member senior = member(1L, MemberType.SENIOR, "시니어");
+        Member guardian = member(2L, MemberType.GUARDIAN, "보호자");
+        given(memberRepository.findById(1L)).willReturn(Optional.of(senior));
+        given(memberRepository.findById(2L)).willReturn(Optional.of(guardian));
+        ArgumentCaptor<FcmSendDto> captor = ArgumentCaptor.forClass(FcmSendDto.class);
+
+        // when
+        listener.handleAlbumCommented(new AlbumCommentedEvent(10L, 2L, 1L, 20L, null, null));
+        listener.handleAlbumCommented(new AlbumCommentedEvent(10L, 2L, 3L, 21L, 20L, 1L));
+
+        // then
+        then(fcmService).should(times(2)).sendMessageToUser(eq(1L), captor.capture());
+        assertThat(captor.getAllValues()).extracting(FcmSendDto::notificationType)
+                .containsExactly(NotificationType.ALBUM_COMMENTED, NotificationType.ALBUM_REPLIED);
+        assertThat(FcmContractAssertions.enqueued(captor.getAllValues().get(0)))
+                .containsEntry("commentId", "20")
+                .containsEntry("deepLink", "/album/post?postId=10&commentId=20");
+        assertThat(FcmContractAssertions.enqueued(captor.getAllValues().get(1)))
+                .containsEntry("commentId", "21")
+                .containsEntry("deepLink", "/album/post?postId=10&commentId=21");
+        assertThat(captor.getAllValues()).allSatisfy(message -> {
+            assertThat(FcmContractAssertions.violations(message, Recipient.SENIOR)).isEmpty();
+            assertThat(FcmContractAssertions.deepLinkMatches(message, Recipient.SENIOR)).isTrue();
+        });
+    }
+
+    @Test
     @DisplayName("작성자가 자기 게시물에 댓글을 달면 알림을 만들지 않는다")
     void 작성자가_자기_게시물에_댓글을_달면_알림을_만들지_않는다() {
         // given

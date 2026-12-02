@@ -111,7 +111,9 @@ class IncidentEscalationTest {
         assertThat(message.getValue().title()).isEqualTo("시니어 님이 워치로 직접 도움을 요청했어요.");
         assertThat(message.getValue().dataForEnqueue("inc-1"))
                 .containsEntry("deliveryStage", "SECOND_ALERT")
+                .containsEntry("entityId", "inc-1")
                 .containsEntry("seniorName", "시니어");
+        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.GUARDIAN)).isEmpty();
     }
 
     @Test
@@ -160,7 +162,11 @@ class IncidentEscalationTest {
                     .containsEntry("decisionId", "dec-1")
                     .containsEntry("deepLink", "/location?seniorId=1")
                     .containsEntry("seniorName", "시니어")
+                    .containsEntry("entityId", "inc-1")
                     .doesNotContainKey("incidentRef");
+            // 사건 키는 조건부라 계약 검사만으로는 누락을 못 잡아 위에서 값을 직접 본다(LLD-0198 5.3).
+            assertThat(FcmContractAssertions.violations(message, Recipient.GUARDIAN)).isEmpty();
+            assertThat(FcmContractAssertions.deepLinkMatches(message, Recipient.GUARDIAN)).isTrue();
         });
     }
 
