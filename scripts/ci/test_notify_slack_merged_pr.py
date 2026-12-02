@@ -97,6 +97,28 @@ class SendRuleTest(unittest.TestCase):
         self.assertIn("SLACK_SERVER_CHANGES_WEBHOOK_URL is not set", run(DRY_RUN="0").stdout)
 
 
+class DetailedApiTest(unittest.TestCase):
+    """API 변경 상세는 앱 쪽 Claude에게 붙여 넣을 수 있게 길고 자세하다. JSON 예시가 잘리거나 쪼개지면 안 된다."""
+
+    EXAMPLE = ("**① 알림 목록 조회**\n`GET /api/v1/fcm` · 응답 `content[]`\n\n"
+               "**`icon`** · 신규 필드\n- 타입: `string`, 항상 포함(null 아님)\n- 앱 처리: 값에 맞는 내장 아이콘을 띄운다\n\n"
+               "응답 예시\n```json\n{\n  \"category\": \"ALBUM\",\n\n  \"icon\": \"PROFILE\"\n}\n```")
+
+    def test_code_example_with_blank_lines_stays_one_piece(self):
+        body = f"## 서버 변경\n바꿉니다.\n\n## 앱 대응\n**위듀케어: 수정 필요**\n- 표시\n\n## API 변경 상세\n{self.EXAMPLE}"
+        md = markdown_of(PR_BODY=body)
+        self.assertIn("```json\n{\n  \"category\": \"ALBUM\",\n\n  \"icon\": \"PROFILE\"\n}\n```", md)
+        self.assertIn("- 타입: `string`, 항상 포함(null 아님)", md)
+
+    def test_cut_never_splits_a_code_example(self):
+        items = "\n\n".join(self.EXAMPLE.replace("①", chr(0x2460 + i)) + "\n\n" + "설명 " * 300 for i in range(12))
+        body = f"## 서버 변경\n바꿉니다.\n\n## 앱 대응\n**위듀: 확인 필요**\n- 확인\n\n## API 변경 상세\n{items}"
+        md = markdown_of(PR_BODY=body)
+        self.assertEqual(md.count("```") % 2, 0)
+        self.assertIn("개가 더 바뀌었습니다. 길어서 생략했습니다.", md)
+        self.assertLess(len(md), 12000)  # 슬랙 markdown 블록 한도
+
+
 class MessageTest(unittest.TestCase):
     def test_sections_are_reason_server_and_app_with_app_name_in_order(self):
         md = markdown_of()
@@ -145,7 +167,7 @@ class MessageTest(unittest.TestCase):
         self.assertNotIn("수정 불필요", text)
 
     def test_long_api_detail_is_cut_between_apis(self):
-        items = "\n\n".join(f"**{chr(0x2460 + i)} API {i}**\n`GET /api/v1/x{i}`\n\n**`f{i}`** · 신규 필드\n" + "설명 " * 60
+        items = "\n\n".join(f"**{chr(0x2460 + i)} API {i}**\n`GET /api/v1/x{i}`\n\n**`f{i}`** · 신규 필드\n" + "설명 " * 300
                             for i in range(10))
         md = markdown_of(PR_BODY=f"## 서버 변경\n요약입니다.\n\n## 앱 대응\n**위듀: 확인 필요**\n\n## API 변경 상세\n{items}")
         last_kept = max(i for i in range(10) if f"**{chr(0x2460 + i)} API {i}**" in md)

@@ -33,10 +33,12 @@ APP_KEYS = ("앱 대응", "앱 영향", "클라이언트 영향", "프론트")
 API_KEYS = ("API 변경 상세",)
 # 앱 할 일이 없다는 템플릿 문장. 이 문장으로 시작하면 앱 대응이 없다.
 NO_APP_WORK = ("앱 대응 없음", "앱 변경은 필요 없습니다")
+# API 변경 상세는 앱 쪽 Claude에게 그대로 붙여 넣어 구현할 수 있게 자세히 쓴다(필드 타입, 값, 앱 처리, 에러, 예시).
+# 슬랙 markdown 블록 한도(메시지당 12,000자) 안에 들도록 절별로 나눈다.
 SUMMARY_LIMIT = 400
-SERVER_LIMIT = 800
-APP_LIMIT = 1000
-API_LIMIT = 1500
+SERVER_LIMIT = 1200
+APP_LIMIT = 2000
+API_LIMIT = 6000
 
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*$")
 COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -181,9 +183,13 @@ def is_item(paragraph):
 
 
 def items_of(text):
-    """문단을 API 항목으로 묶는다. ①, ② … 로 시작하는 문단부터 다음 항목 전까지가 한 항목이다."""
+    """문단을 API 항목으로 묶는다. ①, ② … 로 시작하는 문단부터 다음 항목 전까지가 한 항목이다.
+    코드 블록(``` 예시) 안의 빈 줄에서는 나누지 않는다."""
     items = []
     for paragraph in text.split("\n\n"):
+        if items and items[-1].count("```") % 2 == 1:
+            items[-1] += "\n\n" + paragraph
+            continue
         if items and is_item(items[-1]) and not is_item(paragraph):
             items[-1] += "\n\n" + paragraph
             continue
