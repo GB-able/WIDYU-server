@@ -256,7 +256,7 @@ class StayStateOutboxAtomicityTest {
     }
 
     @Test
-    @DisplayName("대기를 연 밖 위치의 최신 위치 쓰기가 실패한 뒤 확정 시간이 지나 같은 위치가 재전송되면 이탈을 확정하지 않고 최신 위치만 다시 쓰며, 새로 잰 밖 위치에서 한 번 확정한다")
+    @DisplayName("대기를 연 밖 위치의 최신 위치 쓰기가 실패한 뒤 확정 시간이 지나 같은 위치가 재전송되면 이탈을 확정하지 않고 최신 위치 반영만 다시 하며, 새로 잰 밖 위치에서 한 번 확정한다")
     void 대기를_연_위치의_재전송은_확정하지_않고_최신_위치만_복구한다() {
         // given: 최신 위치 대역은 늘 비어 있어 Redis 순서 검사가 모든 위치를 통과시킨다(Redis가 판정보다 뒤처진 상태)
         Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
