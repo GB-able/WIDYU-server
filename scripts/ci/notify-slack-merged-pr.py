@@ -1,19 +1,17 @@
-"""개발 서버에 배포된 서버 PR을 앱 개발자가 읽기 쉬운 슬랙 메시지로 팀 채널에 알린다(#1220, #1224, #1228).
+"""개발 서버에 배포된 서버 PR 중 앱 수정이 필요한 것만 팀 슬랙 채널에 알린다(#1220, #1224, #1228, #1238).
 
-AI로 PR이 많아(많은 날 하루 20건 넘게) PR마다 알리면 팀이 채널을 끄게 된다. 그래서 주의를 끄는 알림은 할 일이 있을 때만 보낸다.
-- 즉시 알림(배포 모드): 「앱 대응」에 수정 필요 또는 확인 필요가 있는 PR만, 배포가 끝나면 PR별로 보내고 담당자를 멘션한다.
-- 묶음 알림(묶음 모드): 그 밖의 기능, 버그 PR은 평일 아침 한 메시지로 PR당 한 줄씩 보낸다.
-- 서버 내부 변경은 보내지 않는다. 앱 대응이 있거나, 내부 라벨 없이 Feature, bug 라벨일 때만 대상이다.
+AI로 PR이 많아(많은 날 하루 20건 넘게) 모든 변경을 알리면 아무도 읽지 않는다. 그래서 「앱 대응」에
+수정 필요 또는 확인 필요가 있는 PR만, 배포가 끝나면 PR별로 보내고 해당 앱 담당자를 멘션한다.
+그 밖의 PR(앱 대응 없음, 서버 내부 변경)은 보내지 않는다.
 
-즉시 알림 메시지 순서: 변경 요약(「한눈에 보기」) → 앱 대응 사항(「앱 대응」) → API 변경 상세(「API 변경 상세」).
-저장소가 공개라 노션 주소는 PR, 이슈에 쓰지 않으며 이 알림도 노션 링크를 붙이지 않는다(#1226).
+메시지: 슬랙 markdown 블록으로 PR 제목, 「서버 변경」(한눈에 보기), 「앱 대응」(수정 불필요인 앱은 뺀다),
+「API 변경 상세」를 보낸다. PR 링크와 번호, 아이콘은 쓰지 않는다. 저장소가 공개라 노션 링크도 붙이지 않는다(#1226).
+webhook이 블록을 거절하면 같은 내용을 텍스트로 다시 보낸다.
 
 배포 모드(DEPLOY_HEAD_SHA): 직전 성공 배포 커밋부터 이번 배포 커밋까지 머지된 PR을 찾는다(배포 취소로 한 배포에 여러 PR이 들 수 있다).
   입력: DEPLOY_HEAD_SHA, GITHUB_REPOSITORY, GITHUB_TOKEN, DEPLOY_WORKFLOW(기본 deploy-dev.yml),
         SLACK_MENTION_WIDYU, SLACK_MENTION_WIDYU_CARE(선택, 슬랙 사용자 ID U… 또는 그룹 ID S…, 쉼표 구분)
-묶음 모드(DIGEST=1): 직전 묶음 시각에 마지막으로 성공한 배포 커밋부터 지금 마지막 성공 배포 커밋까지의 PR을 모은다.
-  입력: GITHUB_REPOSITORY, GITHUB_TOKEN, GITHUB_RUN_ID, DEPLOY_WORKFLOW, DIGEST_WORKFLOW(기본 server-change-digest.yml)
-단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분). 즉시 알림 모양을 그대로 만든다.
+단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_AUTHOR, PR_BODY.
 DRY_RUN=1이면 보내지 않고 슬랙 JSON만 출력한다. 알림 실패가 워크플로를 실패시키지 않도록 항상 0으로 끝낸다.
 PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않는다.
 """
@@ -21,7 +19,6 @@ import json
 import os
 import re
 import sys
-import time
 import urllib.error
 import urllib.request
 
@@ -31,10 +28,6 @@ APP_KEYS = ("앱 대응", "앱 영향", "클라이언트 영향", "프론트")
 API_KEYS = ("API 변경 상세",)
 # 앱 할 일이 없다는 템플릿 문장. 이 문장으로 시작하면 앱 대응이 없다.
 NO_APP_WORK = ("앱 대응 없음", "앱 변경은 필요 없습니다")
-# 사용자가 겪는 동작이 바뀌는 PR 라벨. 앱 수정이 없어도 팀이 알아야 한다.
-USER_FACING_LABELS = {"Feature", "bug"}
-# 서버 내부 변경 라벨. bug와 함께 붙어도(예: CI 설정 수정) 앱 대응이 없으면 보내지 않는다.
-INTERNAL_LABELS = {"Devops", "Setting", "Test", "Docs", "Refactor"}
 SUMMARY_LIMIT = 400
 APP_LIMIT = 1000
 API_LIMIT = 1500
@@ -86,24 +79,10 @@ def first_paragraph(body):
     return ""
 
 
-def has_app_work(app):
-    return bool(app) and not app.startswith(NO_APP_WORK)
-
-
-def should_notify(env):
-    """서버 내부 변경(리팩터링, CI, 모니터링, 테스트, 문서)은 보내지 않는다."""
-    if has_app_work(section(env.get("PR_BODY", ""), APP_KEYS)):
-        return True
-    labels = {label.strip() for label in env.get("PR_LABELS", "").split(",") if label.strip()}
-    if labels & INTERNAL_LABELS:
-        return False
-    return bool(labels & USER_FACING_LABELS)
-
-
 def action_apps(env):
-    """앱 대응이 필요한 앱 목록. 상태 표기 없이 할 일만 적은 예전 형식은 두 앱 모두 확인이 필요한 것으로 본다."""
+    """앱 수정이 필요한 앱 목록. 상태 표기 없이 할 일만 적은 예전 형식은 두 앱 모두 확인이 필요한 것으로 본다."""
     app = section(env.get("PR_BODY", ""), APP_KEYS)
-    if not has_app_work(app):
+    if not app or app.startswith(NO_APP_WORK):
         return []
     statuses = APP_STATUS.findall(app)
     if not statuses:
@@ -111,8 +90,15 @@ def action_apps(env):
     return list(dict.fromkeys(name for name, status in statuses if status in ACTION_STATUSES))
 
 
-def needs_action(env):
-    return bool(action_apps(env))
+def app_work_only(app):
+    """「앱 대응」에서 수정 불필요인 앱의 문단을 뺀다. 상태 표기가 없는 문단은 남긴다."""
+    kept = []
+    for paragraph in app.split("\n\n"):
+        statuses = [status for _, status in APP_STATUS.findall(paragraph)]
+        if statuses and all(status not in ACTION_STATUSES for status in statuses):
+            continue
+        kept.append(paragraph)
+    return "\n\n".join(kept)
 
 
 def mention_of(apps, env):
@@ -212,35 +198,29 @@ def by_items(text, limit):
     return "\n\n".join(kept)
 
 
-def first_sentence(text):
-    text = text.replace("\n", " ")
-    match = SENTENCE_END.search(text)
-    if match:
-        text = text[: match.end()]
-    return by_sentences(text, 200)
-
-
 def parts_of(env):
-    """메시지에 쓰는 절들(원문 마크다운). PR 링크와 번호는 쓰지 않는다(#1238)."""
+    """메시지에 쓰는 절들(원문 마크다운)."""
     body = env.get("PR_BODY", "")
-    summary = section(body, SUMMARY_KEYS) or first_paragraph(body) or "PR 본문에 요약이 없습니다."
-    # pr 스킬은 앱 할 일이 있으면 「앱 대응」 절을 반드시 쓰게 한다. 절이 없으면 할 일이 없는 PR로 본다.
-    app = section(body, APP_KEYS) or "앱 대응 없음."
-    return {"title": env.get("PR_TITLE", ""), "summary": summary, "app": app,
-            "api": section(body, API_KEYS), "author": env.get("PR_AUTHOR", "")}
+    return {
+        "title": env.get("PR_TITLE", ""),
+        "summary": section(body, SUMMARY_KEYS) or first_paragraph(body) or "PR 본문에 요약이 없습니다.",
+        "app": app_work_only(section(body, APP_KEYS)),
+        "api": section(body, API_KEYS),
+        "author": env.get("PR_AUTHOR", ""),
+    }
 
 
 def markdown_message(parts):
     """슬랙 markdown 블록에 넣을 일반 마크다운. 표는 이 블록이 지원하지 않아 목록으로 바꾼다."""
     blocks = [
-        f"## 🛠️ {parts['title']}",
-        "### 🖥️ 서버 변경",
+        f"## {parts['title']}",
+        "### 서버 변경",
         by_sentences(tables_to_lines(parts["summary"]), SUMMARY_LIMIT),
-        "### 📱 앱 대응",
+        "### 앱 대응",
         by_items(tables_to_lines(parts["app"]), APP_LIMIT),
     ]
     if parts["api"]:
-        blocks += ["### 🔧 API 변경 상세", by_items(tables_to_lines(parts["api"]), API_LIMIT)]
+        blocks += ["### API 변경 상세", by_items(tables_to_lines(parts["api"]), API_LIMIT)]
     blocks.append(f"_작성: {parts['author']} · 개발 서버 배포 완료_")
     return "\n\n".join(blocks)
 
@@ -249,30 +229,26 @@ def text_message(parts, mentions):
     """markdown 블록을 못 쓸 때 보내는 슬랙 mrkdwn 텍스트. 알림 미리보기 문구로도 쓰인다."""
     header = "*서버 변경 알림*"
     if mentions:
-        header += f" · {mentions} 앱 대응이 필요합니다"
+        header += f" · {mentions} 앱 수정이 필요합니다"
     lines = [
         header,
-        f"🛠️ *{escape(parts['title'])}*\n{by_sentences(to_slack(parts['summary']), SUMMARY_LIMIT)}",
-        f"📱 *앱 대응 사항*\n{by_items(to_slack(parts['app']), APP_LIMIT)}",
+        f"*{escape(parts['title'])}*\n{by_sentences(to_slack(parts['summary']), SUMMARY_LIMIT)}",
+        f"*앱 대응*\n{by_items(to_slack(parts['app']), APP_LIMIT)}",
     ]
     if parts["api"]:
-        lines.append(f"🔧 *API 변경 상세*\n{by_items(to_slack(parts['api']), API_LIMIT)}")
+        lines.append(f"*API 변경 상세*\n{by_items(to_slack(parts['api']), API_LIMIT)}")
     lines.append(f"_작성: {parts['author']} · 개발 서버 배포 완료_")
     return "\n\n".join(lines)
 
 
-def payload_of(text, markdown, mentions=""):
+def build_payload(env, mentions=""):
     """text는 알림 미리보기와 대체 표시, blocks는 본문. 멘션은 markdown 블록 밖에 둔다."""
+    parts = parts_of(env)
     blocks = []
     if mentions:
-        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"{mentions} 앱 대응이 필요합니다"}})
-    blocks.append({"type": "markdown", "text": markdown})
-    return {"text": text, "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
-
-
-def build_payload(env, mentions=""):
-    parts = parts_of(env)
-    return payload_of(text_message(parts, mentions), markdown_message(parts), mentions)
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"{mentions} 앱 수정이 필요합니다"}})
+    blocks.append({"type": "markdown", "text": markdown_message(parts)})
+    return {"text": text_message(parts, mentions), "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
 
 
 def pr_env(pr):
@@ -282,7 +258,6 @@ def pr_env(pr):
         "PR_TITLE": pr.get("title") or "",
         "PR_AUTHOR": (pr.get("user") or {}).get("login", ""),
         "PR_BODY": pr.get("body") or "",
-        "PR_LABELS": ",".join(label["name"] for label in pr.get("labels") or []),
     }
 
 
@@ -293,30 +268,6 @@ def prs_in_deploy(commit_shas, prs):
     return sorted(merged, key=lambda pr: pr["merged_at"])
 
 
-def build_digest(prs_values):
-    """묶음 메시지. PR당 제목과 요약 한 문장. PR 링크는 쓰지 않는다."""
-    count = len(prs_values)
-    footer = "_앱 대응이 필요한 변경은 배포 때 따로 알렸습니다._"
-    md_items, text_items = [], []
-    for values in prs_values:
-        summary = parts_of(values)["summary"]
-        md_items.append(f"- **{values.get('PR_TITLE', '')}**  \n  {first_sentence(tables_to_lines(summary))}")
-        text_items.append(f"• *{escape(values.get('PR_TITLE', ''))}*\n   {first_sentence(to_slack(summary))}")
-    markdown = "\n\n".join([f"## 📋 서버 변경 요약 · 배포 {count}건", "\n".join(md_items), footer])
-    text = "\n\n".join([f"*서버 변경 요약* · 개발 서버 배포 {count}건", "\n".join(text_items), footer])
-    return payload_of(text, markdown)
-
-
-def digest_bounds(deploy_runs, previous_digest_at):
-    """묶음 범위 (시작 커밋, 끝 커밋). 끝은 지금 마지막 성공 배포, 시작은 직전 묶음 시각에 마지막이던 성공 배포.
-    deploy_runs는 성공한 배포 실행을 최신순으로 담는다. 시작을 못 찾으면 None(끝 커밋의 PR만 본다)."""
-    if not deploy_runs:
-        return None, None
-    end = deploy_runs[0]["head_sha"]
-    start = next((run["head_sha"] for run in deploy_runs if run["updated_at"] <= previous_digest_at), None)
-    return start, end
-
-
 def github(path, token):
     request = urllib.request.Request(f"https://api.github.com{path}", headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
@@ -324,45 +275,19 @@ def github(path, token):
         return json.loads(response.read())
 
 
-def successful_deploys(env, per_page):
-    workflow = env.get("DEPLOY_WORKFLOW", "deploy-dev.yml")
-    return github(f"/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/{workflow}/runs?branch=develop"
-                  f"&event=push&status=success&per_page={per_page}", env["GITHUB_TOKEN"])["workflow_runs"]
-
-
-def prs_between(env, start, end):
-    """start 다음부터 end까지의 커밋으로 develop에 머지된 PR. start가 없으면 end 커밋의 PR만 본다."""
-    repo, token = env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"]
-    commit_shas = [end]
-    if start:
-        compare = github(f"/repos/{repo}/compare/{start}...{end}", token)
-        commit_shas = [commit["sha"] for commit in compare.get("commits", [])]
-    prs = github(f"/repos/{repo}/pulls?state=closed&base=develop&sort=updated&direction=desc&per_page=100", token)
-    return prs_in_deploy(commit_shas, prs)
-
-
 def deployed_prs(env):
-    """직전 성공 배포부터 이번 배포까지 develop에 머지된 PR."""
-    head = env["DEPLOY_HEAD_SHA"]
-    previous = next((run["head_sha"] for run in successful_deploys(env, 10) if run["head_sha"] != head), None)
-    return prs_between(env, previous, head)
-
-
-def digest_prs(env):
-    """직전 묶음 이후 배포된 PR. 직전 묶음이 없으면 24시간 전을 직전 묶음 시각으로 본다."""
-    workflow = env.get("DIGEST_WORKFLOW", "server-change-digest.yml")
-    try:
-        runs = github(f"/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/{workflow}/runs?status=success&per_page=5",
-                      env["GITHUB_TOKEN"])["workflow_runs"]
-    except Exception:  # 워크플로가 아직 기본 브랜치에 없으면 404다. 첫 실행처럼 24시간 전을 쓴다.
-        runs = []
-    previous = next((run["created_at"] for run in runs if str(run["id"]) != env.get("GITHUB_RUN_ID")), None)
-    if previous is None:
-        previous = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400))
-    start, end = digest_bounds(successful_deploys(env, 100), previous)
-    if end is None or start == end:
-        return []
-    return prs_between(env, start, end)
+    """직전 성공 배포부터 이번 배포까지 develop에 머지된 PR. 직전 배포를 못 찾으면 이번 커밋의 PR만 본다."""
+    repo, token, head = env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"], env["DEPLOY_HEAD_SHA"]
+    workflow = env.get("DEPLOY_WORKFLOW", "deploy-dev.yml")
+    runs = github(f"/repos/{repo}/actions/workflows/{workflow}/runs?branch=develop&event=push"
+                  f"&status=success&per_page=10", token)["workflow_runs"]
+    previous = next((run["head_sha"] for run in runs if run["head_sha"] != head), None)
+    commit_shas = [head]
+    if previous:
+        compare = github(f"/repos/{repo}/compare/{previous}...{head}", token)
+        commit_shas = [commit["sha"] for commit in compare.get("commits", [])] or [head]
+    prs = github(f"/repos/{repo}/pulls?state=closed&base=develop&sort=updated&direction=desc&per_page=50", token)
+    return prs_in_deploy(commit_shas, prs)
 
 
 def post(payload, webhook):
@@ -392,7 +317,13 @@ def send(payload, webhook):
         print(f"Slack notification failed: {type(error).__name__}", file=sys.stderr)
 
 
-def deliver(payload, env):
+def notify(pr_values, env):
+    """앱 수정이 필요한 PR이면 보낸다. 아니면 건너뛴다."""
+    apps = action_apps(pr_values)
+    if not apps:
+        print(f"Slack notification skipped for #{pr_values.get('PR_NUMBER')}: no app work")
+        return
+    payload = build_payload(pr_values, mention_of(apps, env))
     if env.get("DRY_RUN") == "1":
         print(json.dumps(payload, ensure_ascii=False))
         return
@@ -403,50 +334,19 @@ def deliver(payload, env):
     send(payload, webhook)
 
 
-def notify(pr_values, env):
-    """단일 PR 모드(미리보기): 대상 PR이면 즉시 알림 모양을 만든다."""
-    if not should_notify(pr_values):
-        print(f"Slack notification skipped for #{pr_values.get('PR_NUMBER')}: internal server change")
-        return
-    deliver(build_payload(pr_values, mention_of(action_apps(pr_values), env)), env)
-
-
-def notify_deploy(prs, env):
-    """배포 모드: 앱 대응이 필요한 PR만 즉시 보낸다. 나머지 대상 PR은 묶음 알림이 맡는다."""
-    for pr in prs:
-        values = pr_env(pr)
-        apps = action_apps(values)
-        if not apps:
-            print(f"Deferred to digest or skipped: #{values['PR_NUMBER']}")
-            continue
-        deliver(build_payload(values, mention_of(apps, env)), env)
-
-
-def notify_digest(prs, env):
-    """묶음 모드: 앱 대응이 필요 없는 대상 PR을 한 메시지로 보낸다. 보낼 것이 없으면 보내지 않는다."""
-    values = [pr_env(pr) for pr in prs]
-    picked = [v for v in values if should_notify(v) and not needs_action(v)]
-    print(f"Digest PRs: {[v['PR_NUMBER'] for v in picked]}")
-    if picked:
-        deliver(build_digest(picked), env)
-
-
 def main():
     env = os.environ
-    if env.get("DIGEST") == "1":
-        mode, collect, handle = "digest", digest_prs, notify_digest
-    elif env.get("DEPLOY_HEAD_SHA"):
-        mode, collect, handle = "deploy", deployed_prs, notify_deploy
-    else:
+    if not env.get("DEPLOY_HEAD_SHA"):
         notify(env, env)
         return
     try:
-        prs = collect(env)
+        prs = deployed_prs(env)
     except Exception as error:  # GitHub API 실패는 배포 결과와 무관하다.
-        print(f"Slack notification skipped: could not list {mode} PRs ({type(error).__name__})", file=sys.stderr)
+        print(f"Slack notification skipped: could not list deployed PRs ({type(error).__name__})", file=sys.stderr)
         return
-    print(f"{mode} PRs: {[pr['number'] for pr in prs]}")
-    handle(prs, env)
+    print(f"Deployed PRs: {[pr['number'] for pr in prs]}")
+    for pr in prs:
+        notify(pr_env(pr), env)
 
 
 if __name__ == "__main__":
