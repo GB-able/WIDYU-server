@@ -294,7 +294,7 @@ jobs:
         run: bash scripts/ci/notify-discord-deploy.sh
 
   # 새 버전이 HTTPS 헬스체크까지 통과한 뒤에만, 이번 배포에 반영된 서버 PR 중 앱 대응이 필요한 것을 팀 슬랙에 즉시 알린다(#1224, #1228).
-  # 앱 대응이 필요 없는 기능, 버그 PR은 server-change-digest.yml이 평일 아침에 묶어서 보낸다. 이전 버전으로 복구된 배포는 실패라 보내지 않는다.
+  # 앱 수정이 필요 없는 PR은 보내지 않는다(#1238). 이전 버전으로 복구된 배포는 실패라 보내지 않는다.
   notify-server-changes:
     name: Notify server changes to Slack
     needs: deploy-to-dev-server
