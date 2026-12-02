@@ -4,8 +4,10 @@ AI로 PR이 많아(많은 날 하루 20건 넘게) 모든 변경을 알리면 �
 수정 필요 또는 확인 필요가 있는 PR만, 배포가 끝나면 PR별로 보내고 해당 앱 담당자를 멘션한다.
 그 밖의 PR(앱 대응 없음, 서버 내부 변경)은 보내지 않는다.
 
-메시지: 슬랙 markdown 블록으로 PR 제목, 「서버 변경」(한눈에 보기), 「앱 대응」(수정 불필요인 앱은 뺀다),
-「API 변경 상세」를 보낸다. PR 링크와 번호, 아이콘은 쓰지 않는다. 저장소가 공개라 노션 링크도 붙이지 않는다(#1226).
+메시지: 슬랙 markdown 블록으로 PR 제목 아래 「바꾼 이유」, 「서버 변경」(API 변경 상세 포함),
+「앱 대응 - 위듀」, 「앱 대응 - 위듀케어」를 보낸다. 앱 대응은 수정 필요, 확인 필요인 앱만 앱 이름을 붙여 나눈다.
+PR 링크와 번호, 아이콘은 쓰지 않는다. 저장소가 공개라 노션 링크도 붙이지 않는다(#1226).
+「바꾼 이유」, 「서버 변경」이 없는 예전 PR은 「한눈에 보기」를 서버 변경으로 쓴다.
 webhook이 블록을 거절하면 같은 내용을 텍스트로 다시 보낸다.
 
 배포 모드(DEPLOY_HEAD_SHA): 직전 성공 배포 커밋부터 이번 배포 커밋까지 머지된 PR을 찾는다(배포 취소로 한 배포에 여러 PR이 들 수 있다).
@@ -22,6 +24,9 @@ import sys
 import urllib.error
 import urllib.request
 
+REASON_KEYS = ("바꾼 이유",)
+SERVER_KEYS = ("서버 변경",)
+# 「바꾼 이유」, 「서버 변경」 절이 생기기 전 PR의 요약 절
 SUMMARY_KEYS = ("한눈에 보기",)
 # 「앱 대응」이 현재 템플릿이다. 예전 PR의 「앱 영향」, 「클라이언트 영향」, 「프론트」 제목도 받는다.
 APP_KEYS = ("앱 대응", "앱 영향", "클라이언트 영향", "프론트")
@@ -29,6 +34,7 @@ API_KEYS = ("API 변경 상세",)
 # 앱 할 일이 없다는 템플릿 문장. 이 문장으로 시작하면 앱 대응이 없다.
 NO_APP_WORK = ("앱 대응 없음", "앱 변경은 필요 없습니다")
 SUMMARY_LIMIT = 400
+SERVER_LIMIT = 800
 APP_LIMIT = 1000
 API_LIMIT = 1500
 
@@ -90,15 +96,22 @@ def action_apps(env):
     return list(dict.fromkeys(name for name, status in statuses if status in ACTION_STATUSES))
 
 
-def app_work_only(app):
-    """「앱 대응」에서 수정 불필요인 앱의 문단을 뺀다. 상태 표기가 없는 문단은 남긴다."""
-    kept = []
+def app_sections(app):
+    """「앱 대응」을 앱별 (앱 이름, 상태, 할 일)로 나누고 수정 불필요인 앱은 뺀다.
+    상태 줄(**위듀케어: 수정 필요**) 다음부터 다음 상태 줄 전까지가 그 앱의 할 일이다.
+    상태 표기가 없는 예전 형식은 (None, None, 전체)로 돌려준다."""
+    found = []
     for paragraph in app.split("\n\n"):
-        statuses = [status for _, status in APP_STATUS.findall(paragraph)]
-        if statuses and all(status not in ACTION_STATUSES for status in statuses):
+        first, _, rest = paragraph.partition("\n")
+        match = APP_STATUS.search(first)
+        if match:
+            found.append([match.group(1), match.group(2), rest.strip()])
             continue
-        kept.append(paragraph)
-    return "\n\n".join(kept)
+        if found:
+            found[-1][2] = (found[-1][2] + "\n\n" + paragraph).strip()
+            continue
+        found.append([None, None, paragraph.strip()])
+    return [tuple(item) for item in found if item[1] is None or item[1] in ACTION_STATUSES]
 
 
 def mention_of(apps, env):
@@ -198,57 +211,61 @@ def by_items(text, limit):
     return "\n\n".join(kept)
 
 
-def parts_of(env):
-    """메시지에 쓰는 절들(원문 마크다운)."""
+def sections_of(env):
+    """메시지 절 (제목, 마크다운 본문) 목록: 바꾼 이유, 서버 변경(API 변경 포함), 앱 대응 - 앱 이름."""
     body = env.get("PR_BODY", "")
-    return {
-        "title": env.get("PR_TITLE", ""),
-        "summary": section(body, SUMMARY_KEYS) or first_paragraph(body) or "PR 본문에 요약이 없습니다.",
-        "app": app_work_only(section(body, APP_KEYS)),
-        "api": section(body, API_KEYS),
-        "author": env.get("PR_AUTHOR", ""),
-    }
+    sections = []
+    reason = section(body, REASON_KEYS)
+    if reason:
+        sections.append(("바꾼 이유", by_sentences(tables_to_lines(reason), SUMMARY_LIMIT)))
+    server = section(body, SERVER_KEYS) or section(body, SUMMARY_KEYS) or first_paragraph(body)
+    server = by_sentences(tables_to_lines(server or "PR 본문에 서버 변경 설명이 없습니다."), SERVER_LIMIT)
+    api = section(body, API_KEYS)
+    if api:
+        server += "\n\n**API 변경**\n\n" + by_items(tables_to_lines(api), API_LIMIT)
+    sections.append(("서버 변경", server))
+    for name, status, todo in app_sections(section(body, APP_KEYS)):
+        heading = "앱 대응"
+        if name:
+            heading += f" - {name}"
+        if status == "확인 필요":
+            heading += " (확인 필요)"
+        sections.append((heading, by_items(tables_to_lines(todo), APP_LIMIT) or "할 일 설명이 없습니다."))
+    return sections
 
 
-def markdown_message(parts):
-    """슬랙 markdown 블록에 넣을 일반 마크다운. 표는 이 블록이 지원하지 않아 목록으로 바꾼다."""
-    blocks = [
-        f"## {parts['title']}",
-        "### 서버 변경",
-        by_sentences(tables_to_lines(parts["summary"]), SUMMARY_LIMIT),
-        "### 앱 대응",
-        by_items(tables_to_lines(parts["app"]), APP_LIMIT),
-    ]
-    if parts["api"]:
-        blocks += ["### API 변경 상세", by_items(tables_to_lines(parts["api"]), API_LIMIT)]
-    blocks.append(f"_작성: {parts['author']} · 개발 서버 배포 완료_")
-    return "\n\n".join(blocks)
+def footer(env):
+    return f"_작성: {env.get('PR_AUTHOR', '')} · 개발 서버 배포 완료_"
 
 
-def text_message(parts, mentions):
+def markdown_message(env):
+    """슬랙 markdown 블록에 넣을 일반 마크다운. 절마다 ## 제목을 쓴다."""
+    lines = [f"**{env.get('PR_TITLE', '')}**"]
+    for heading, text in sections_of(env):
+        lines += [f"## {heading}", text]
+    lines.append(footer(env))
+    return "\n\n".join(lines)
+
+
+def text_message(env, mentions):
     """markdown 블록을 못 쓸 때 보내는 슬랙 mrkdwn 텍스트. 알림 미리보기 문구로도 쓰인다."""
     header = "*서버 변경 알림*"
     if mentions:
         header += f" · {mentions} 앱 수정이 필요합니다"
-    lines = [
-        header,
-        f"*{escape(parts['title'])}*\n{by_sentences(to_slack(parts['summary']), SUMMARY_LIMIT)}",
-        f"*앱 대응*\n{by_items(to_slack(parts['app']), APP_LIMIT)}",
-    ]
-    if parts["api"]:
-        lines.append(f"*API 변경 상세*\n{by_items(to_slack(parts['api']), API_LIMIT)}")
-    lines.append(f"_작성: {parts['author']} · 개발 서버 배포 완료_")
+    lines = [header, f"*{escape(env.get('PR_TITLE', ''))}*"]
+    for heading, text in sections_of(env):
+        lines.append(f"*{heading}*\n{to_slack(text)}")
+    lines.append(footer(env))
     return "\n\n".join(lines)
 
 
 def build_payload(env, mentions=""):
     """text는 알림 미리보기와 대체 표시, blocks는 본문. 멘션은 markdown 블록 밖에 둔다."""
-    parts = parts_of(env)
     blocks = []
     if mentions:
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"{mentions} 앱 수정이 필요합니다"}})
-    blocks.append({"type": "markdown", "text": markdown_message(parts)})
-    return {"text": text_message(parts, mentions), "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
+    blocks.append({"type": "markdown", "text": markdown_message(env)})
+    return {"text": text_message(env, mentions), "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
 
 
 def pr_env(pr):

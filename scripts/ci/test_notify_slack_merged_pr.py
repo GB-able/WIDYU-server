@@ -15,9 +15,13 @@ _spec = importlib.util.spec_from_file_location("notify_slack", SCRIPT)
 notify_slack = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(notify_slack)
 
-BODY = """## 한눈에 보기
-알림 목록에 잘못된 카테고리 칩이 표시되는 문제를 고치고, 알림별 아이콘 정보를 추가했습니다. 자세한 기준은 [LLD-0117](https://github.com/x/y/blob/develop/docs/lld/a.md)에 있습니다.
+BODY = """## 바꾼 이유
+알림 목록 카테고리 칩이 탭과 맞지 않고, 사진 없는 어르신 알림 아이콘이 비었습니다.
 <!-- 리뷰용 메모 -->
+
+## 서버 변경
+- 알림 목록 `category`를 저장 카테고리 대신 탭 값으로 보냅니다.
+- 알림마다 아이콘 종류 `icon`을 새로 싣습니다. 기준은 [LLD-0117](https://github.com/x/y/blob/develop/docs/lld/a.md)에 있습니다.
 
 ## 앱 대응
 **위듀케어: 수정 필요**
@@ -33,7 +37,6 @@ BODY = """## 한눈에 보기
 **`category`** · 값 변경
 변경 전: `ALBUM_UPLOAD`
 변경 후: `ALBUM`
-저장 카테고리 대신 탭 구분 값을 반환합니다.
 
 ## 변경 동작
 - 이 절은 보내지 않습니다.
@@ -45,7 +48,7 @@ BODY = """## 한눈에 보기
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 """
-NO_APP_WORK = "## 한눈에 보기\n홈 진입 알림을 끕니다.\n\n## 앱 대응\n앱 대응 없음."
+NO_APP_WORK = "## 바꾼 이유\n알림이 쌓였습니다.\n\n## 서버 변경\n홈 진입 알림을 끕니다.\n\n## 앱 대응\n앱 대응 없음."
 
 
 def run(**env):
@@ -72,14 +75,14 @@ def printed(function, *args):
 class SendRuleTest(unittest.TestCase):
     def test_only_prs_with_app_work_are_sent(self):
         self.assertIn("skipped for #1186: no app work", run(PR_BODY=NO_APP_WORK).stdout)
-        self.assertIn("no app work", run(PR_BODY="## 한눈에 보기\n요약만 있습니다.").stdout)
-        self.assertIn("no app work", run(PR_BODY="## 앱 대응\n**위듀: 수정 불필요**\n**위듀케어: 수정 불필요**").stdout)
+        self.assertIn("no app work", run(PR_BODY="## 서버 변경\n요약만 있습니다.").stdout)
+        self.assertIn("no app work", run(PR_BODY="## 앱 대응\n**위듀: 수정 불필요**\n\n**위듀케어: 수정 불필요**").stdout)
         self.assertEqual(payload_of()["blocks"][-1]["type"], "markdown")
 
     def test_action_apps_follow_status_marks(self):
         apps = notify_slack.action_apps
         self.assertEqual(apps({"PR_BODY": BODY}), ["위듀케어"])
-        self.assertEqual(apps({"PR_BODY": "## 앱 대응\n**위듀: 확인 필요**\n**위듀케어: 수정 불필요**"}), ["위듀"])
+        self.assertEqual(apps({"PR_BODY": "## 앱 대응\n**위듀: 확인 필요**\n\n**위듀케어: 수정 불필요**"}), ["위듀"])
         self.assertEqual(apps({"PR_BODY": NO_APP_WORK}), [])
         self.assertEqual(apps({"PR_BODY": "## 앱 영향\n- 새 필드를 표시합니다."}), ["위듀", "위듀케어"])  # 예전 형식
 
@@ -95,54 +98,64 @@ class SendRuleTest(unittest.TestCase):
 
 
 class MessageTest(unittest.TestCase):
-    def test_markdown_has_plain_headings_in_order_without_icons_or_pr_link(self):
+    def test_sections_are_reason_server_and_app_with_app_name_in_order(self):
         md = markdown_of()
-        order = [md.index(part) for part in
-                 ("## 알림 목록 <카테고리> 변경", "### 서버 변경", "### 앱 대응", "### API 변경 상세", "_작성: dongkyun0713")]
+        order = [md.index(part) for part in ("**알림 목록 <카테고리> 변경**", "## 바꾼 이유", "## 서버 변경",
+                                             "**API 변경**", "## 앱 대응 - 위듀케어", "_작성: dongkyun0713")]
         self.assertEqual(order, sorted(order))
+        self.assertIn("## 바꾼 이유\n\n알림 목록 카테고리 칩이 탭과 맞지 않고", md)
+        self.assertIn("## 서버 변경\n\n- 알림 목록 `category`를 저장 카테고리 대신 탭 값으로 보냅니다.", md)
+        self.assertIn("변경 전: `ALBUM_UPLOAD`\n변경 후: `ALBUM`", md)
+
+    def test_app_section_shows_only_apps_that_need_work_without_status_line(self):
+        md = markdown_of()
+        self.assertIn("## 앱 대응 - 위듀케어\n\n- `category`를 변경된 탭 값 기준으로 처리\n- `icon` 필드에 따라 아이콘 표시", md)
+        self.assertNotIn("## 앱 대응 - 위듀\n", md)
+        self.assertNotIn("수정 불필요", md)
+        self.assertNotIn("**위듀케어: 수정 필요**", md)  # 앱 이름은 제목으로 옮겼다
+
+    def test_both_apps_and_check_needed_get_their_own_sections(self):
+        body = ("## 서버 변경\n권한을 바꿉니다.\n\n## 앱 대응\n**위듀: 확인 필요**\n- 403 토스트 확인\n\n"
+                "추가 설명 문단입니다.\n\n**위듀케어: 수정 필요**\n- 버튼 숨김")
+        md = markdown_of(PR_BODY=body)
+        self.assertIn("## 앱 대응 - 위듀 (확인 필요)\n\n- 403 토스트 확인\n\n추가 설명 문단입니다.", md)
+        self.assertIn("## 앱 대응 - 위듀케어\n\n- 버튼 숨김", md)
+        self.assertNotIn("## 바꾼 이유", md)  # 절이 없으면 빼고 보낸다
+
+    def test_legacy_pr_uses_summary_as_server_change_and_table_as_list(self):
+        body = "## 한눈에 보기\n요약입니다.\n\n## 앱 영향\n| 필드 | 변경 |\n| --- | --- |\n| `icon` | 새 필드 |"
+        md = markdown_of(PR_BODY=body)
+        self.assertIn("## 서버 변경\n\n요약입니다.", md)
+        self.assertIn("## 앱 대응\n\n- `icon` / 새 필드", md)
+        self.assertNotIn("| ---", md)
+
+    def test_no_icons_pr_link_or_hidden_sections(self):
+        md = markdown_of()
         for icon in ("🛠", "🖥", "📱", "🔧", "📋"):
             self.assertNotIn(icon, md)
-        self.assertNotIn("pull/1186", md)
-        self.assertNotIn("#1186", md)
-
-    def test_app_section_keeps_only_apps_that_need_work(self):
-        md = markdown_of()
-        self.assertIn("### 앱 대응\n\n**위듀케어: 수정 필요**\n- `category`를 변경된 탭 값 기준으로 처리", md)
-        self.assertNotIn("위듀: 수정 불필요", md)
-
-    def test_only_summary_app_and_api_sections_are_sent(self):
-        md = markdown_of()
-        self.assertIn("변경 전: `ALBUM_UPLOAD`\n변경 후: `ALBUM`", md)
-        self.assertIn("[LLD-0117](https://github.com/x/y/blob/develop/docs/lld/a.md)", md)
-        for hidden in ("이 절은 보내지 않습니다", "리뷰용 메모", "Closes #1158", "숨김", "Generated with"):
+        for hidden in ("pull/1186", "#1186", "이 절은 보내지 않습니다", "리뷰용 메모", "Closes #1158", "숨김", "Generated with"):
             self.assertNotIn(hidden, md)
+        self.assertIn("[LLD-0117](https://github.com/x/y/blob/develop/docs/lld/a.md)", md)
 
-    def test_text_fallback_has_no_icons_or_pr_link(self):
+    def test_text_fallback_has_same_sections(self):
         text = payload_of()["text"]
-        self.assertTrue(text.startswith("*서버 변경 알림*\n\n*알림 목록 &lt;카테고리&gt; 변경*"))
-        self.assertIn("*앱 대응*\n*위듀케어: 수정 필요*\n• `category`를 변경된 탭 값 기준으로 처리", text)
-        self.assertNotIn("위듀: 수정 불필요", text)
-        for icon in ("🛠", "📱", "🔧"):
-            self.assertNotIn(icon, text)
-
-    def test_table_becomes_list(self):
-        body = "## 한눈에 보기\n요약\n\n## 앱 영향\n| 필드 | 변경 |\n| --- | --- |\n| `icon` | 새 필드 |"
-        md = markdown_of(PR_BODY=body)
-        self.assertIn("### 앱 대응\n\n- `icon` / 새 필드", md)
-        self.assertNotIn("| ---", md)
+        order = [text.index(part) for part in ("*서버 변경 알림*", "*알림 목록 &lt;카테고리&gt; 변경*", "*바꾼 이유*",
+                                               "*서버 변경*", "*앱 대응 - 위듀케어*\n• `category`")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("수정 불필요", text)
 
     def test_long_api_detail_is_cut_between_apis(self):
         items = "\n\n".join(f"**{chr(0x2460 + i)} API {i}**\n`GET /api/v1/x{i}`\n\n**`f{i}`** · 신규 필드\n" + "설명 " * 60
                             for i in range(10))
-        md = markdown_of(PR_BODY=f"## 한눈에 보기\n요약입니다.\n\n## 앱 대응\n**위듀: 확인 필요**\n\n## API 변경 상세\n{items}")
+        md = markdown_of(PR_BODY=f"## 서버 변경\n요약입니다.\n\n## 앱 대응\n**위듀: 확인 필요**\n\n## API 변경 상세\n{items}")
         last_kept = max(i for i in range(10) if f"**{chr(0x2460 + i)} API {i}**" in md)
         self.assertIn(f"**`f{last_kept}`** · 신규 필드", md)  # 담은 항목은 내용까지 온전하다
         self.assertIn(f"_API {9 - last_kept}개가 더 바뀌었습니다. 길어서 생략했습니다._", md)
 
-    def test_long_summary_is_cut_at_sentence_boundary(self):
-        summary = "첫 문장입니다. " + "길게 이어지는 설명입니다. " * 40
-        md = markdown_of(PR_BODY=f"## 한눈에 보기\n{summary}\n\n## 앱 대응\n**위듀: 수정 필요**")
-        line = md.split("### 서버 변경\n\n")[1].split("\n")[0]
+    def test_long_reason_is_cut_at_sentence_boundary(self):
+        reason = "첫 문장입니다. " + "길게 이어지는 설명입니다. " * 40
+        md = markdown_of(PR_BODY=f"## 바꾼 이유\n{reason}\n\n## 서버 변경\n바꿉니다.\n\n## 앱 대응\n**위듀: 수정 필요**\n- 할 일")
+        line = md.split("## 바꾼 이유\n\n")[1].split("\n")[0]
         self.assertTrue(line.startswith("첫 문장입니다.") and line.endswith("다."), line)
         self.assertLessEqual(len(line), 400)
 
