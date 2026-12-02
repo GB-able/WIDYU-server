@@ -13,7 +13,7 @@ AI로 PR이 많아(많은 날 하루 20건 넘게) PR마다 알리면 팀이 채
         SLACK_MENTION_WIDYU, SLACK_MENTION_WIDYU_CARE(선택, 슬랙 사용자 ID U… 또는 그룹 ID S…, 쉼표 구분)
 묶음 모드(DIGEST=1): 직전 묶음 시각에 마지막으로 성공한 배포 커밋부터 지금 마지막 성공 배포 커밋까지의 PR을 모은다.
   입력: GITHUB_REPOSITORY, GITHUB_TOKEN, GITHUB_RUN_ID, DEPLOY_WORKFLOW, DIGEST_WORKFLOW(기본 server-change-digest.yml)
-단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_URL, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분). 즉시 알림 모양을 그대로 만든다.
+단일 PR 모드(미리보기, 테스트): PR_NUMBER, PR_TITLE, PR_AUTHOR, PR_BODY, PR_LABELS(쉼표 구분). 즉시 알림 모양을 그대로 만든다.
 DRY_RUN=1이면 보내지 않고 슬랙 JSON만 출력한다. 알림 실패가 워크플로를 실패시키지 않도록 항상 0으로 끝낸다.
 PR 본문은 신뢰할 수 없는 입력이다. 셸에 끼워 넣지 않는다.
 """
@@ -22,6 +22,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 SUMMARY_KEYS = ("한눈에 보기",)
@@ -191,8 +192,8 @@ def items_of(text):
     return items
 
 
-def by_items(text, limit, url):
-    """API 상세는 항목 단위로 담고, 넘치면 남은 API 수와 PR 링크로 안내한다. 항목 중간에서 자르지 않는다."""
+def by_items(text, limit):
+    """API 상세는 항목 단위로 담고, 넘치면 남은 API 수만 알린다. 항목 중간에서 자르지 않는다."""
     if len(text) <= limit:
         return text
     items = items_of(text)
@@ -201,54 +202,77 @@ def by_items(text, limit, url):
     for index, item in enumerate(items):
         if used + len(item) > limit and kept:
             remaining = sum(1 for rest in items[index:] if is_item(rest))
-            note = "나머지 상세는"
+            note = "_나머지 상세는 길어서 생략했습니다._"
             if remaining:
-                note = f"API {remaining}개 더 바뀌었습니다. 상세는"
-            kept.append(f"_{note} <{url}|PR에서> 확인해 주세요._")
+                note = f"_API {remaining}개가 더 바뀌었습니다. 길어서 생략했습니다._"
+            kept.append(note)
             break
         kept.append(item)
         used += len(item) + 2
     return "\n\n".join(kept)
 
 
-def first_sentence(body):
-    summary = to_slack(section(body, SUMMARY_KEYS) or first_paragraph(body)).replace("\n", " ")
-    match = SENTENCE_END.search(summary)
+def first_sentence(text):
+    text = text.replace("\n", " ")
+    match = SENTENCE_END.search(text)
     if match:
-        summary = summary[: match.end()]
-    return by_sentences(summary, 200)
+        text = text[: match.end()]
+    return by_sentences(text, 200)
 
 
-def build_payload(env, mentions=""):
-    number = env.get("PR_NUMBER", "")
-    title = escape(env.get("PR_TITLE", ""))
-    url = env.get("PR_URL", "")
+def parts_of(env):
+    """메시지에 쓰는 절들(원문 마크다운). PR 링크와 번호는 쓰지 않는다(#1238)."""
     body = env.get("PR_BODY", "")
+    summary = section(body, SUMMARY_KEYS) or first_paragraph(body) or "PR 본문에 요약이 없습니다."
+    # pr 스킬은 앱 할 일이 있으면 「앱 대응」 절을 반드시 쓰게 한다. 절이 없으면 할 일이 없는 PR로 본다.
+    app = section(body, APP_KEYS) or "앱 대응 없음."
+    return {"title": env.get("PR_TITLE", ""), "summary": summary, "app": app,
+            "api": section(body, API_KEYS), "author": env.get("PR_AUTHOR", "")}
 
-    summary = section(body, SUMMARY_KEYS) or first_paragraph(body)
-    summary = by_sentences(to_slack(summary), SUMMARY_LIMIT)
-    if not summary:
-        summary = "PR 본문에 요약이 없습니다. 링크에서 확인해 주세요."
-    app = section(body, APP_KEYS)
-    if app:
-        app = by_items(to_slack(app), APP_LIMIT, url)
-    else:
-        # pr 스킬은 앱 할 일이 있으면 이 절을 반드시 쓰게 한다. 절이 없으면 할 일이 없는 PR로 본다.
-        app = "앱 대응 없음."
 
+def markdown_message(parts):
+    """슬랙 markdown 블록에 넣을 일반 마크다운. 표는 이 블록이 지원하지 않아 목록으로 바꾼다."""
+    blocks = [
+        f"## 🛠️ {parts['title']}",
+        "### 🖥️ 서버 변경",
+        by_sentences(tables_to_lines(parts["summary"]), SUMMARY_LIMIT),
+        "### 📱 앱 대응",
+        by_items(tables_to_lines(parts["app"]), APP_LIMIT),
+    ]
+    if parts["api"]:
+        blocks += ["### 🔧 API 변경 상세", by_items(tables_to_lines(parts["api"]), API_LIMIT)]
+    blocks.append(f"_작성: {parts['author']} · 개발 서버 배포 완료_")
+    return "\n\n".join(blocks)
+
+
+def text_message(parts, mentions):
+    """markdown 블록을 못 쓸 때 보내는 슬랙 mrkdwn 텍스트. 알림 미리보기 문구로도 쓰인다."""
     header = "*서버 변경 알림*"
     if mentions:
         header += f" · {mentions} 앱 대응이 필요합니다"
     lines = [
         header,
-        f"🛠️ *<{url}|#{number} {title}>*\n{summary}",
-        f"📱 *앱 대응 사항*\n{app}",
+        f"🛠️ *{escape(parts['title'])}*\n{by_sentences(to_slack(parts['summary']), SUMMARY_LIMIT)}",
+        f"📱 *앱 대응 사항*\n{by_items(to_slack(parts['app']), APP_LIMIT)}",
     ]
-    api = section(body, API_KEYS)
-    if api:
-        lines.append(f"🔧 *API 변경 상세*\n{by_items(to_slack(api), API_LIMIT, url)}")
-    lines.append(f"_작성: {env.get('PR_AUTHOR', '')} · 개발 서버 배포 완료_")
-    return {"text": "\n\n".join(lines), "unfurl_links": False, "unfurl_media": False}
+    if parts["api"]:
+        lines.append(f"🔧 *API 변경 상세*\n{by_items(to_slack(parts['api']), API_LIMIT)}")
+    lines.append(f"_작성: {parts['author']} · 개발 서버 배포 완료_")
+    return "\n\n".join(lines)
+
+
+def payload_of(text, markdown, mentions=""):
+    """text는 알림 미리보기와 대체 표시, blocks는 본문. 멘션은 markdown 블록 밖에 둔다."""
+    blocks = []
+    if mentions:
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"{mentions} 앱 대응이 필요합니다"}})
+    blocks.append({"type": "markdown", "text": markdown})
+    return {"text": text, "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
+
+
+def build_payload(env, mentions=""):
+    parts = parts_of(env)
+    return payload_of(text_message(parts, mentions), markdown_message(parts), mentions)
 
 
 def pr_env(pr):
@@ -256,7 +280,6 @@ def pr_env(pr):
     return {
         "PR_NUMBER": str(pr["number"]),
         "PR_TITLE": pr.get("title") or "",
-        "PR_URL": pr.get("html_url") or "",
         "PR_AUTHOR": (pr.get("user") or {}).get("login", ""),
         "PR_BODY": pr.get("body") or "",
         "PR_LABELS": ",".join(label["name"] for label in pr.get("labels") or []),
@@ -271,18 +294,17 @@ def prs_in_deploy(commit_shas, prs):
 
 
 def build_digest(prs_values):
-    """묶음 메시지. PR당 제목 한 줄과 요약 한 문장."""
-    items = []
+    """묶음 메시지. PR당 제목과 요약 한 문장. PR 링크는 쓰지 않는다."""
+    count = len(prs_values)
+    footer = "_앱 대응이 필요한 변경은 배포 때 따로 알렸습니다._"
+    md_items, text_items = [], []
     for values in prs_values:
-        title = escape(values.get("PR_TITLE", ""))
-        items.append(f"• *<{values.get('PR_URL', '')}|#{values.get('PR_NUMBER', '')} {title}>*\n"
-                     f"   {first_sentence(values.get('PR_BODY', ''))}")
-    text = "\n\n".join([
-        f"*서버 변경 요약* · 개발 서버 배포 {len(prs_values)}건",
-        "\n".join(items),
-        "_앱 대응이 필요한 변경은 배포 때 따로 알렸습니다._",
-    ])
-    return {"text": text, "unfurl_links": False, "unfurl_media": False}
+        summary = parts_of(values)["summary"]
+        md_items.append(f"- **{values.get('PR_TITLE', '')}**  \n  {first_sentence(tables_to_lines(summary))}")
+        text_items.append(f"• *{escape(values.get('PR_TITLE', ''))}*\n   {first_sentence(to_slack(summary))}")
+    markdown = "\n\n".join([f"## 📋 서버 변경 요약 · 배포 {count}건", "\n".join(md_items), footer])
+    text = "\n\n".join([f"*서버 변경 요약* · 개발 서버 배포 {count}건", "\n".join(text_items), footer])
+    return payload_of(text, markdown)
 
 
 def digest_bounds(deploy_runs, previous_digest_at):
@@ -343,13 +365,30 @@ def digest_prs(env):
     return prs_between(env, start, end)
 
 
-def send(payload, webhook):
+def post(payload, webhook):
     request = urllib.request.Request(webhook, data=json.dumps(payload).encode(), method="POST",
                                      headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return response.status
+
+
+def send(payload, webhook):
+    """블록(markdown)으로 보내고, webhook이 블록을 거절하면(4xx) 같은 내용을 텍스트로 다시 보낸다."""
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            print(f"Slack notification sent: HTTP {response.status}")
+        print(f"Slack notification sent: HTTP {post(payload, webhook)}")
+        return
+    except urllib.error.HTTPError as error:
+        if not (400 <= error.code < 500 and payload.get("blocks")):
+            print(f"Slack notification failed: HTTP {error.code}", file=sys.stderr)
+            return
+        print(f"Slack rejected blocks (HTTP {error.code}), retrying as text", file=sys.stderr)
     except Exception as error:  # 알림 실패는 배포 결과와 무관하다. URL은 출력하지 않는다.
+        print(f"Slack notification failed: {type(error).__name__}", file=sys.stderr)
+        return
+    text_only = {key: value for key, value in payload.items() if key != "blocks"}
+    try:
+        print(f"Slack notification sent as text: HTTP {post(text_only, webhook)}")
+    except Exception as error:
         print(f"Slack notification failed: {type(error).__name__}", file=sys.stderr)
 
 

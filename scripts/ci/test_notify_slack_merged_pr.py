@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+from unittest import mock
+import urllib.error
 
 SCRIPT = Path(__file__).resolve().parent / "notify-slack-merged-pr.py"
 _spec = importlib.util.spec_from_file_location("notify_slack", SCRIPT)
@@ -71,7 +73,9 @@ class MessageTest(unittest.TestCase):
 
     def test_title_summary_and_app_work_are_slack_formatted(self):
         text = text_of()
-        self.assertIn("🛠️ *<https://github.com/GB-able/WIDYU-server/pull/1186|#1186 알림 목록 &lt;카테고리&gt; 변경>*", text)
+        self.assertIn("🛠️ *알림 목록 &lt;카테고리&gt; 변경*", text)
+        self.assertNotIn("pull/1186", text)  # PR 링크는 쓰지 않는다
+        self.assertNotIn("#1186", text)
         self.assertIn("<https://github.com/x/y/blob/develop/docs/lld/a.md|LLD-0117>", text)
         self.assertIn("*위듀케어: 수정 필요*\n• `category`를 변경된 탭 값 기준으로 처리\n• `icon` 필드에 따라 아이콘 표시", text)
         self.assertIn("*위듀: 수정 불필요*", text)
@@ -84,14 +88,13 @@ class MessageTest(unittest.TestCase):
         self.assertIn("*`category`* · 값 변경\n변경 전: `ALBUM_UPLOAD`\n변경 후: `ALBUM`", text)
         self.assertNotIn("```", text)
 
-    def test_long_api_detail_is_cut_between_apis_with_pr_link(self):
+    def test_long_api_detail_is_cut_between_apis(self):
         items = "\n\n".join(f"**{chr(0x2460 + i)} API {i}**\n`GET /api/v1/x{i}`\n\n**`f{i}`** · 신규 필드\n" + "설명 " * 60
                             for i in range(10))
         text = text_of(PR_BODY=f"## 한눈에 보기\n요약입니다.\n\n## 앱 대응\n**위듀: 확인 필요**\n\n## API 변경 상세\n{items}")
         last_kept = max(i for i in range(10) if f"*{chr(0x2460 + i)} API {i}*" in text)
         self.assertIn(f"*`f{last_kept}`* · 신규 필드", text)  # 담은 항목은 내용까지 온전하다
-        self.assertIn(f"API {9 - last_kept}개 더 바뀌었습니다.", text)
-        self.assertIn("개 더 바뀌었습니다. 상세는 <https://github.com/GB-able/WIDYU-server/pull/1186|PR에서> 확인해 주세요.", text)
+        self.assertIn(f"_API {9 - last_kept}개가 더 바뀌었습니다. 길어서 생략했습니다._", text)
         self.assertIn("*위듀: 확인 필요*", text)
         self.assertLess(len(text), 2500)
 
@@ -192,8 +195,48 @@ class ActionTest(unittest.TestCase):
         out = printed(notify_slack.notify_deploy, prs, {"DRY_RUN": "1"})
         payloads = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
         self.assertEqual(len(payloads), 1)
-        self.assertIn("#1 PR 1", payloads[0]["text"])
+        self.assertIn("*PR 1*", payloads[0]["text"])
         self.assertIn("Deferred to digest or skipped: #2", out)
+
+
+class MarkdownBlockTest(unittest.TestCase):
+    def test_body_is_a_markdown_block_with_headings_and_no_pr_link(self):
+        payload = json.loads(run().stdout)
+        markdown = payload["blocks"][-1]
+        self.assertEqual(markdown["type"], "markdown")
+        md = markdown["text"]
+        order = [md.index(part) for part in
+                 ("## 🛠️ 알림 목록 <카테고리> 변경", "### 🖥️ 서버 변경", "### 📱 앱 대응", "### 🔧 API 변경 상세", "_작성: dongkyun0713")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("**위듀케어: 수정 필요**\n- `category`를 변경된 탭 값 기준으로 처리", md)
+        self.assertIn("변경 전: `ALBUM_UPLOAD`\n변경 후: `ALBUM`", md)
+        self.assertNotIn("pull/1186", md)
+        for hidden in ("이 절은 보내지 않습니다", "리뷰용 메모", "Closes #1158", "Generated with"):
+            self.assertNotIn(hidden, md)
+
+    def test_table_becomes_list_in_markdown_block(self):
+        body = "## 한눈에 보기\n요약\n\n## 앱 영향\n| 필드 | 변경 |\n| --- | --- |\n| `icon` | 새 필드 |"
+        md = json.loads(run(PR_BODY=body).stdout)["blocks"][-1]["text"]
+        self.assertIn("### 📱 앱 대응\n\n- `icon` / 새 필드", md)
+        self.assertNotIn("| ---", md)
+
+    def test_mention_is_a_separate_block_outside_markdown(self):
+        payload = json.loads(run(PR_BODY=ACTION_BODY, SLACK_MENTION_WIDYU_CARE="U999").stdout)
+        self.assertEqual(payload["blocks"][0], {"type": "section", "text": {"type": "mrkdwn", "text": "<@U999> 앱 대응이 필요합니다"}})
+        self.assertNotIn("<@", payload["blocks"][1]["text"])
+
+    def test_rejected_blocks_are_resent_as_text_but_server_errors_are_not(self):
+        payload = {"text": "t", "blocks": [{"type": "markdown", "text": "m"}]}
+        rejected = urllib.error.HTTPError("https://hooks", 400, "invalid_blocks", None, None)
+        with mock.patch.object(notify_slack, "post", side_effect=[rejected, 200]) as post:
+            printed(notify_slack.send, payload, "https://hooks")
+        self.assertEqual(post.call_count, 2)
+        self.assertNotIn("blocks", post.call_args_list[1].args[0])
+        self.assertEqual(post.call_args_list[1].args[0]["text"], "t")
+        down = urllib.error.HTTPError("https://hooks", 503, "unavailable", None, None)
+        with mock.patch.object(notify_slack, "post", side_effect=[down]) as post:
+            printed(notify_slack.send, payload, "https://hooks")
+        self.assertEqual(post.call_count, 1)
 
 
 class DigestTest(unittest.TestCase):
@@ -201,13 +244,17 @@ class DigestTest(unittest.TestCase):
         prs = [rest_pr(1, ACTION_BODY), rest_pr(2, NO_ACTION_BODY), rest_pr(3, NO_ACTION_BODY, ("Devops",)),
                rest_pr(4, "## 한눈에 보기\n위치 카드 시간을 고칩니다.", ("Feature",))]
         out = printed(notify_slack.notify_digest, prs, {"DRY_RUN": "1"})
-        text = json.loads(next(line for line in out.splitlines() if line.startswith("{")))["text"]
+        payload = json.loads(next(line for line in out.splitlines() if line.startswith("{")))
+        text, markdown = payload["text"], payload["blocks"][-1]["text"]
         self.assertTrue(text.startswith("*서버 변경 요약* · 개발 서버 배포 2건"))
-        self.assertIn("• *<https://github.com/o/r/pull/2|#2 PR 2>*\n   홈 진입 알림을 끕니다.", text)
+        self.assertIn("• *PR 2*\n   홈 진입 알림을 끕니다.", text)
+        self.assertTrue(markdown.startswith("## 📋 서버 변경 요약 · 배포 2건"))
+        self.assertIn("- **PR 2**  \n  홈 진입 알림을 끕니다.", markdown)
         self.assertNotIn("지도 알림은 그대로입니다", text)  # 요약은 첫 문장만
-        self.assertIn("#4 PR 4", text)
-        self.assertNotIn("#1 PR 1", text)  # 앱 대응 필요는 배포 때 이미 보냈다
-        self.assertNotIn("#3 PR 3", text)  # 내부 변경
+        self.assertIn("*PR 4*", text)
+        self.assertNotIn("*PR 1*", text)  # 앱 대응 필요는 배포 때 이미 보냈다
+        self.assertNotIn("*PR 3*", text)  # 내부 변경
+        self.assertNotIn("github.com/o/r/pull", text + markdown)
 
     def test_empty_digest_is_not_sent(self):
         out = printed(notify_slack.notify_digest, [rest_pr(3, NO_ACTION_BODY, ("Devops",))], {"DRY_RUN": "1"})
