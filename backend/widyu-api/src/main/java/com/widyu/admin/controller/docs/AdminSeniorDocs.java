@@ -24,7 +24,9 @@ public interface AdminSeniorDocs {
     @ApiResponse(responseCode = "200", description = "조회 성공")
     @ApiResponse(responseCode = "403", description = "관리자 토큰이 아닙니다.")
     ApiResponseTemplate<AdminPageResponse<AdminSeniorResponse>> getSeniors(
-            @Min(value = 0, message = "page는 0 이상이어야 합니다.") int page,
+            // 오프셋(page × size)이 int를 넘으면 JPA가 500을 낸다. 상한을 두어 400으로 막는다.
+            @Min(value = 0, message = "page는 0 이상 10000 이하여야 합니다.")
+            @Max(value = 10000, message = "page는 0 이상 10000 이하여야 합니다.") int page,
             @Min(value = 1, message = "size는 1 이상 100 이하여야 합니다.")
             @Max(value = 100, message = "size는 1 이상 100 이하여야 합니다.") int size);
 

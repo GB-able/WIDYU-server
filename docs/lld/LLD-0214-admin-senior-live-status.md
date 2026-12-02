@@ -43,7 +43,7 @@
 
 ### 3.1 어르신 목록
 
-`GET /api/v1/admin/seniors?page=0&size=20` (`size` 1~100, `page` 0 이상)
+`GET /api/v1/admin/seniors?page=0&size=20` (`size` 1~100, `page` 0~10000). `page` 상한은 오프셋(page × size)이 int를 넘어 JPA가 500을 내지 않게 400으로 막기 위한 것이다
 
 - 회원 유형 `SENIOR`, 상태 `ACTIVE`, 탈퇴 시각이 빈 회원만, 회원 ID 내림차순
 - 항목: `memberId`, `name`, `profileImage`. **전화번호를 싣지 않는다**(센터로 나가는 자료)
@@ -60,7 +60,7 @@
 | `heartRate` | `HeartRateStatusResponse`(`heartRateStatus`, `heartRate`, `measuredAt`). 최근 30초 안에 잰 값이 없으면 `UNKNOWN`과 null(#1023). 보호자 화면의 10초 지연 재생은 적용하지 않는다 |
 | `isWearing` | `heartRate.measuredAt`이 있으면 true. 홈 카드의 「최근 30초 안 심박 수신」과 같은 기준 |
 
-오류: 목록 조건(어르신, `ACTIVE`, 탈퇴 시각 없음)이 아닌 회원은 404 `NOT_FOUND`다. 탈퇴해도 어르신 프로필이 남으므로 중계 서버가 받아 둔 ID로 탈퇴 직전 심박을 읽지 않게 회원 상태를 먼저 본다. 관리자 토큰이 아니면 403.
+오류: 목록 조건(어르신, `ACTIVE`, 탈퇴 시각 없음)이 아닌 회원은 404 `NOT_FOUND`다. 탈퇴해도 어르신 프로필이 남으므로 중계 서버가 받아 둔 ID로 탈퇴 직전 심박을 읽지 않게 회원 상태를 먼저 본다. 반대로 방장이 가족에서 뺀 어르신은 프로필만 지워지고 회원은 활성으로 남아 목록에 나오므로, 상태 조회는 프로필을 요구하지 않고 회원으로 위치를 읽는다. 관리자 토큰이 아니면 403.
 
 ## 4. 처리 흐름
 
@@ -82,7 +82,8 @@
 | 시나리오 | 테스트 |
 | --- | --- |
 | 위치, 체류 정보가 없는 어르신을 관리자가 조회하면 빈 값, 가족 저장소를 보지 않는다 | `RealtimeLocationServiceTest` |
-| 어르신이 아닌 회원을 관리자가 조회하면 NOT_FOUND | `RealtimeLocationServiceTest` |
+| 가족에서 빠져 프로필이 없는 어르신도 관리자 위치 조회는 최신 위치를 준다 | `RealtimeLocationServiceTest` |
+| page 상한을 넘으면 조회하지 않고 400 | `AdminSeniorControllerTest` |
 | 최근 심박이 있으면 착용 중, BPM과 위치를 싣는다 | `AdminSeniorFacadeTest` |
 | 위치, 최근 심박이 없으면 위치 null, 미착용 | `AdminSeniorFacadeTest` |
 | 탈퇴한 어르신은 위치, 심박을 읽지 않고 NOT_FOUND | `AdminSeniorFacadeTest` |

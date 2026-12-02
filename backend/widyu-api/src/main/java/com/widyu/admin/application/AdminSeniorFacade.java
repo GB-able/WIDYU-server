@@ -10,6 +10,7 @@ import com.widyu.heart.application.HeartRateService;
 import com.widyu.heart.dto.response.HeartRateStatusResponse;
 import com.widyu.location.realtime.application.LocationQueryService;
 import com.widyu.location.realtime.dto.LocationUpdateResponse;
+import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.MemberRepository;
 import lombok.RequiredArgsConstructor;
@@ -43,15 +44,12 @@ public class AdminSeniorFacade {
      * 목록과 같은 조건(활성, 미탈퇴 어르신)이 아니면 404다. 탈퇴해도 어르신 프로필은 남아 받아 둔 ID로 계속 읽을 수 있다.
      */
     public AdminSeniorLiveStatusResponse getLiveStatus(Long memberId) {
-        boolean listed = memberRepository.findById(memberId)
+        Member senior = memberRepository.findById(memberId)
                 .filter(member -> member.getType() == MemberType.SENIOR)
                 .filter(member -> member.getStatus() == Status.ACTIVE)
                 .filter(member -> member.getWithdrawnAt() == null)
-                .isPresent();
-        if (!listed) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "존재하지 않는 시니어입니다.");
-        }
-        LocationUpdateResponse location = locationQueryService.findLastLocationForAdmin(memberId).orElse(null);
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "존재하지 않는 시니어입니다."));
+        LocationUpdateResponse location = locationQueryService.findLastLocationForAdmin(senior).orElse(null);
         HeartRateStatusResponse heartRate = heartRateService.getHeartRateStatus(memberId);
         return AdminSeniorLiveStatusResponse.of(memberId, location, heartRate);
     }

@@ -300,11 +300,10 @@ class RealtimeLocationServiceTest {
     @DisplayName("관리자가 위치도 체류 정보도 없는 어르신을 조회하면 예외 없이 빈 값을 반환하고 가족 관계를 보지 않는다")
     void 관리자가_위치_없는_어르신을_조회하면_빈_값을_반환한다() {
         // given
-        given(seniorProfileRepository.findByMemberId(2L)).willReturn(Optional.of(seniorProfile(10L, member(2L))));
         given(seniorLocationRepository.findBySeniorId(2L)).willReturn(Optional.empty());
 
         // when
-        Optional<LocationUpdateResponse> response = queryService.findLastLocationForAdmin(2L);
+        Optional<LocationUpdateResponse> response = queryService.findLastLocationForAdmin(member(2L));
 
         // then
         assertThat(response).isEmpty();
@@ -312,15 +311,18 @@ class RealtimeLocationServiceTest {
     }
 
     @Test
-    @DisplayName("관리자가 어르신이 아닌 회원을 조회하면 NOT_FOUND 예외가 발생한다")
-    void 관리자가_어르신이_아닌_회원을_조회하면_예외가_발생한다() {
+    @DisplayName("관리자가 가족에서 빠져 프로필이 없는 어르신을 조회해도 최신 위치를 반환한다")
+    void 관리자가_프로필_없는_어르신을_조회해도_최신_위치를_반환한다() {
         // given
-        given(seniorProfileRepository.findByMemberId(1L)).willReturn(Optional.empty());
+        given(seniorLocationRepository.findBySeniorId(2L)).willReturn(Optional.of(SeniorLocation.of(2L, 37.5, 127.0)));
 
-        // when & then
-        assertThatThrownBy(() -> queryService.findLastLocationForAdmin(1L))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.NOT_FOUND);
+        // when
+        Optional<LocationUpdateResponse> response = queryService.findLastLocationForAdmin(member(2L));
+
+        // then
+        assertThat(response).isPresent();
+        assertThat(response.get().latitude()).isEqualTo(37.5);
+        then(seniorProfileRepository).shouldHaveNoInteractions();
     }
 
     @Test
