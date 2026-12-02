@@ -60,20 +60,21 @@
 | `heartRate` | `HeartRateStatusResponse`(`heartRateStatus`, `heartRate`, `measuredAt`). 최근 30초 안에 잰 값이 없으면 `UNKNOWN`과 null(#1023). 보호자 화면의 10초 지연 재생은 적용하지 않는다 |
 | `isWearing` | `heartRate.measuredAt`이 있으면 true. 홈 카드의 「최근 30초 안 심박 수신」과 같은 기준 |
 
-오류: 어르신 프로필이 없는 회원(보호자, 없는 ID)은 404 `NOT_FOUND`. 관리자 토큰이 아니면 403.
+오류: 목록 조건(어르신, `ACTIVE`, 탈퇴 시각 없음)이 아닌 회원은 404 `NOT_FOUND`다. 탈퇴해도 어르신 프로필이 남으므로 중계 서버가 받아 둔 ID로 탈퇴 직전 심박을 읽지 않게 회원 상태를 먼저 본다. 관리자 토큰이 아니면 403.
 
 ## 4. 처리 흐름
 
 `AdminSeniorController` → `AdminSeniorFacade`
 
 - 목록: `MemberRepository.findByTypeAndStatusAndWithdrawnAtIsNullOrderByIdDesc`
-- 상태: `LocationQueryService.findLastLocationForAdmin`(읽기 트랜잭션) → `HeartRateService.getHeartRateStatus`. 퍼사드는 트랜잭션을 두지 않는다
+- 상태: 회원 상태 확인(어르신, 활성, 미탈퇴) → `LocationQueryService.findLastLocationForAdmin`(읽기 트랜잭션) → `HeartRateService.getHeartRateStatus`. 퍼사드는 트랜잭션을 두지 않는다
 
 ## 5. 불변식
 
 - 관리자 조회는 `location_access_log`를 만들지 않고 어르신에게 통보하지 않는다. `LocationAccessLogService`를 부르지 않는다
 - 관리자 요청은 `AdminAccessLogInterceptor`가 `admin_access_log`에 남긴다(누가, 언제, 어느 경로)
 - 보호자 `getLastLocation`은 그대로 가족 확인 뒤 위치가 없으면 404다
+- 두 경로는 `local`, `dev` 프로필에서만 등록한다(`@Profile`). 운영에서는 경로가 없다. 운영 사용은 9절 고지를 정한 뒤 연다
 - 응답, 로그에 전화번호를 넣지 않는다. 좌표를 로그에 남기지 않는다(LLD-0029)
 
 ## 6. 테스트
@@ -84,6 +85,7 @@
 | 어르신이 아닌 회원을 관리자가 조회하면 NOT_FOUND | `RealtimeLocationServiceTest` |
 | 최근 심박이 있으면 착용 중, BPM과 위치를 싣는다 | `AdminSeniorFacadeTest` |
 | 위치, 최근 심박이 없으면 위치 null, 미착용 | `AdminSeniorFacadeTest` |
+| 탈퇴한 어르신은 위치, 심박을 읽지 않고 NOT_FOUND | `AdminSeniorFacadeTest` |
 | 보호자 마지막 위치 조회 회귀(권한 없음 403, 위치 없음 404, 체류 좌표) | 기존 `RealtimeLocationServiceTest` |
 | 관리자가 아닌 토큰의 `/api/v1/admin/**` 거절 | 기존 `AdminCurrentAuthoritySecurityTest`(경로 규칙 공유) |
 
