@@ -174,6 +174,11 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
   - `false`(개발과 운영): **발송을 막지 않고** WARN 로그와 지표만 남긴다.
   - **WARN 로그에 payload 값을 남기지 않는다.** 타입, 규칙, 단계, 키 이름만 남긴다. 값에 이름, 회원 ID, 사건 정보가 들어 있기 때문이다.
   - 검증기 자체에서 예외가 나도 잡아서 로그만 남기고 발송을 계속한다.
+- **data 값이 null이면(#1234)** 접수는 null을 지우기 전에 검증기에 보이고, 검사 뒤 null 값만 빼고 저장한다. `dataForEnqueue`는 null을 그대로 남기고(`Map.copyOf`를 쓰지 않는다), 빼는 일은 `FcmOutboxService.enqueue` 한 곳에서 한다. 전에는 `dataForEnqueue`의 `Map.copyOf`가 검증기보다 먼저 NullPointerException을 던져 위급 알림 접수가 통째로 멈췄다.
+  - 조건부 키가 null이면 `format:키`(조건부 키는 생략만 허용), 필수 키나 필수 봉투 키가 null이면 `missing:키`다. 필수 키 null은 필수 키 누락과 같게 다룬다. strict는 예외, `false`는 로그와 지표를 남기고 그 키 없이 접수를 계속한다.
+  - 계약에 없는 키나 타입을 판정하지 못하는 옛 푸시의 null 값은 검사 대상이 아니라 위반 없이 빠진다. 검증기는 계약 키의 누락과 형식만 본다.
+  - 2026-12-02 develop(77a0f068) 생산 코드에는 data에 null을 넣는 경로가 없다. 생산자가 `Map.of`, null 검사 뒤 넣기(`IncidentEscalation`의 `decisionId`), 빌더 필드의 `putIfPresent`만 쓴다. 생산자 쪽 검사 하나가 빠질 때 위급 알림이 접수되지 않는 일을 공통 접수 지점에서 막는 방어다.
+  - 전송 단계에는 같은 문제가 없다. outbox 행의 data는 위 접수만 저장하므로 null이 남지 않고, 복원(`FcmDelivery.from`)은 null 값을 `INVALID_PAYLOAD`로 거부한다. DB 장애 저하 경로(`DegradedDelivery`)는 스트림 필드를 null 검사 뒤 싣는다. 그래서 `FcmHttpTransport`에는 null 처리를 더하지 않았다.
 
 ### 5.3 생성 경로 테스트
 조건부 키와 ID 의미는 런타임 검증기로 판단하지 못하므로, 그 값을 만드는 경로의 테스트에서 확인한다.
@@ -236,6 +241,7 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 | 테스트 중 payload 계약 위반(strict) | 테스트 실패 |
 | 생성 경로 테스트 실패(조건부 키, ID 의미) | 테스트 실패 |
 | 운영 중 payload 계약 위반 | 로그(값 없이)와 지표, 발송 계속 |
+| 운영 중 data 값 null | 위반으로 로그와 지표, 그 키를 빼고 접수 계속(5.2) |
 | 검증기 내부 예외 | 로그, 발송 계속 |
 | 앱 비교 불일치 | 보고만(비차단) |
 | 하위 호환성 위험 | 보고만(비차단), BREAKING이면 PR 본문에 옛 앱 영향 기재 |
@@ -259,6 +265,7 @@ DB 변경 없음. 지표 `fcm.contract.violation`을 새로 둔다.
 - [x] AC12: 다른 알림에 있는 키를 해당 알림의 유효한 키로 판단하지 않는다(추적 불가면 `UNKNOWN`). (키는 모두 `UNKNOWN`)
 - [x] AC13: strict=false에서 검증기 내부 예외가 나도 발송 흐름이 유지된다(테스트). (`NotificationContractValidatorTest`)
 - [x] AC14: 앱 저장소 접근 실패(`SKIPPED`)와 분석 불가(`UNKNOWN`)를 정상 통과(`OK`)와 구분해 출력한다. (`test_check_app_contract.py`)
+- [x] AC15: data 값이 null이어도 접수가 예외로 멈추지 않는다. strict=false면 위반 지표가 오르고 그 키 없이 저장되며, strict면 계약 위반 예외가 난다. 필수 키 null은 누락 위반으로 기록된다(#1234). (`FcmOutboxServiceNullDataTest`)
 - [ ] `./gradlew :backend:widyu-domain:test :backend:widyu-api:test`가 통과한다.
 
 ## 8. 테스트 시나리오와 평가
