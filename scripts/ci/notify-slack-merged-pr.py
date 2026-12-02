@@ -7,9 +7,9 @@ AI로 PR이 많아(많은 날 하루 20건 넘게) 모든 변경을 알리면 �
 메시지: 슬랙 markdown 블록으로 PR 제목 아래 「바꾼 이유」, 「서버 변경」(API 변경 상세 포함),
 「앱 대응 - 위듀」, 「앱 대응 - 위듀케어」를 보낸다. 앱 대응은 수정 필요, 확인 필요인 앱만 앱 이름을 붙여 나눈다.
 PR 링크와 번호, 아이콘은 쓰지 않는다.
-노션 요청(#1241): 저장소가 공개라 PR 본문에는 「노션 요청: <페이지 ID>」만 쓴다(#1226). NOTION_TOKEN이 있으면 그 페이지를
-Notion API로 조회해 「바꾼 이유」에 노션 링크를 붙이고, 담당자 속성(NOTION_ASSIGNEE_PROPERTY, 기본 담당자)의 사람을
-SLACK_USER_MAP(JSON: 이메일 또는 노션 이름 → 슬랙 ID)으로 찾아 멘션한다. 노션 주소는 슬랙에만 간다.
+노션 요청(#1241): PR 본문의 「노션 요청: <주소>」를 「바꾼 이유」에 링크로 붙인다(노션 페이지는 초대된 사람만 열 수 있다).
+NOTION_TOKEN이 있으면 그 페이지를 Notion API로 조회해 제목을 링크 문구로 쓰고, 담당자 속성(NOTION_ASSIGNEE_PROPERTY,
+기본 담당자)의 사람을 SLACK_USER_MAP(JSON: 이메일 또는 노션 이름 → 슬랙 ID)으로 찾아 멘션한다.
 「바꾼 이유」, 「서버 변경」이 없는 예전 PR은 「한눈에 보기」를 서버 변경으로 쓴다.
 webhook이 블록을 거절하면 같은 내용을 텍스트로 다시 보낸다.
 
@@ -58,8 +58,10 @@ SENTENCE_END = re.compile(r"(?<=[다요])\.(?=\s|$)")
 APP_STATUS = re.compile(r"(위듀케어|위듀)\s*:\s*(수정 필요|확인 필요|수정 불필요)")
 ACTION_STATUSES = {"수정 필요", "확인 필요"}
 MENTION_VARS = {"위듀": "SLACK_MENTION_WIDYU", "위듀케어": "SLACK_MENTION_WIDYU_CARE"}
-# PR 본문의 「노션 요청: <페이지 ID>」. 저장소가 공개라 주소 대신 32자리 페이지 ID만 쓴다(#1241).
-NOTION_REQUEST = re.compile(r"노션 요청\s*:\s*`?([0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})\b")
+# PR 본문의 「노션 요청: <주소>」(#1241). 페이지는 초대된 사람만 열 수 있어 공개 저장소에 주소를 써도 된다는 사용자 결정(2026-12-02).
+# 주소 대신 32자리 페이지 ID만 써도 된다.
+NOTION_REQUEST = re.compile(r"노션 요청\s*:\s*(.+)")
+NOTION_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32}")
 NOTION_VERSION = "2022-06-28"
 
 
@@ -215,10 +217,24 @@ def by_items(text, limit):
     return "\n\n".join(kept)
 
 
-def notion_page_id(body):
+def notion_reference(body):
+    """「노션 요청: <주소 또는 페이지 ID>」에서 링크와 페이지 ID를 읽는다. 마크다운 링크도 받는다. 없으면 None."""
     match = NOTION_REQUEST.search(clean(body))
-    if match:
-        return match.group(1).replace("-", "")
+    if not match:
+        return None
+    value = match.group(1).strip()
+    link = LINK.search(value)
+    if link:
+        value = link.group(2)
+    value = value.strip("<>` ").split()[0]
+    ids = NOTION_ID.findall(value)
+    page_id = None
+    if ids:
+        page_id = ids[-1].replace("-", "")
+    if value.startswith("https://"):
+        return {"url": value, "page_id": page_id}
+    if page_id:
+        return {"url": f"https://www.notion.so/{page_id}", "page_id": page_id}
     return None
 
 
@@ -230,17 +246,20 @@ def fetch_notion_page(page_id, token):
 
 
 def notion_request(pr_values, env):
-    """PR 본문의 「노션 요청: <페이지 ID>」를 Notion API로 조회해 링크, 제목, 담당자를 돌려준다.
-    ID나 토큰이 없거나 조회에 실패하면 None(노션 없이 보낸다). 노션 주소는 슬랙에만 쓴다."""
-    page_id = notion_page_id(pr_values.get("PR_BODY", ""))
-    token = env.get("NOTION_TOKEN", "")
-    if not page_id or not token:
+    """PR 본문의 「노션 요청: <주소>」로 링크를 만들고, NOTION_TOKEN이 있으면 Notion API로 제목과 담당자를 읽는다.
+    노션 요청이 없으면 None. 토큰이 없거나 조회에 실패하면 제목 없이 링크만 돌려준다."""
+    reference = notion_reference(pr_values.get("PR_BODY", ""))
+    if not reference:
         return None
+    result = {"url": reference["url"], "title": "노션 요청", "people": []}
+    token = env.get("NOTION_TOKEN", "")
+    if not reference["page_id"] or not token:
+        return result
     try:
-        page = fetch_notion_page(page_id, token)
+        page = fetch_notion_page(reference["page_id"], token)
     except Exception as error:
         print(f"Notion lookup skipped ({type(error).__name__})", file=sys.stderr)
-        return None
+        return result
     properties = page.get("properties") or {}
     title = ""
     for prop in properties.values():
@@ -251,7 +270,7 @@ def notion_request(pr_values, env):
     if assignee_property.get("type") == "people":
         people = [{"name": person.get("name") or "", "email": (person.get("person") or {}).get("email") or ""}
                   for person in assignee_property.get("people") or []]
-    return {"url": page.get("url") or "", "title": title or "노션 요청", "people": people}
+    return {"url": reference["url"], "title": title or "노션 요청", "people": people}
 
 
 def slack_tags(slack_ids):
