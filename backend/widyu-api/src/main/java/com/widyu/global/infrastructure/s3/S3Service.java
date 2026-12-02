@@ -1,5 +1,6 @@
 package com.widyu.global.infrastructure.s3;
 
+import java.util.List;
 import org.springframework.web.multipart.MultipartFile;
 
 public interface S3Service {
@@ -19,5 +20,10 @@ public interface S3Service {
     String generateFilePath(String directory, String fileName);
     boolean deleteFile(String url);
     S3DeleteResult deleteFileByKey(String objectKey);
+    /**
+     * 키 1,000개 이하를 DeleteObjects 한 번으로 지우고 지우지 못한 키를 돌려준다(LLD-0136 5.5).
+     * 없는 키도 S3는 지운 것으로 답한다. 호출 자체가 실패하면 예외를 던진다.
+     */
+    List<String> deleteFilesByKeys(List<String> objectKeys);
     String extractObjectKey(String url);
 }

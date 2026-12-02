@@ -28,6 +28,7 @@ import com.widyu.location.access.LocationAccessPath;
 import com.widyu.location.raw.LocationFix;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
+import com.widyu.sensor.SensorBatch;
 import com.widyu.study.StudyParticipation;
 import com.widyu.study.WithdrawalScope;
 import java.time.LocalDate;
@@ -54,6 +55,38 @@ final class RetentionFixture {
         participation.withdraw(WithdrawalScope.ALL, null, LocalDateTime.of(2026, 10, 1, 0, 0));
         participation.markDeletionProcessed(LocalDateTime.of(2026, 10, 2, 0, 0));
         return participation;
+    }
+
+    static SensorBatch sensorBatch(Member member, String batchId) {
+        return SensorBatch.builder()
+                .batchId(batchId)
+                .member(member)
+                .stream("hr")
+                .source("watch")
+                .deviceId("watch-1")
+                .sessionId("s-1")
+                .seq(1L)
+                .bootId("b1")
+                .clockMappingId("cm-1")
+                .anchorElapsedNs(1L)
+                .anchorEpochMs(1L)
+                .uncertaintyMs(2.0)
+                .measuredAtStartMs(1L)
+                .measuredAtEndMs(2L)
+                .serverReceivedAtMs(3L)
+                .acceptedAtMs(3L)
+                .persistedAtMs(3L)
+                .modelAvailableAtServerMs(3L)
+                .onBody(true)
+                .wearState("WORN_VALID")
+                .qualityStatus("OK")
+                .gyroBackfill(false)
+                .isResend(false)
+                .configMismatch(false)
+                .s3Key("sensor/" + batchId + ".json")
+                .byteSize(256)
+                .payloadSha256("b".repeat(64))
+                .build();
     }
 
     static HeartRateEvent heartRate(Member member, LocalDateTime measuredAt) {

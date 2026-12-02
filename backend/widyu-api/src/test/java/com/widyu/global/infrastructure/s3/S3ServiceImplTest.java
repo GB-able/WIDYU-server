@@ -2,6 +2,7 @@ package com.widyu.global.infrastructure.s3;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
 import com.widyu.global.properties.S3Properties;
@@ -9,6 +10,7 @@ import com.widyu.global.util.PhotoFixture;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteOrder;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -16,9 +18,13 @@ import org.mockito.Mockito;
 import org.springframework.mock.web.MockMultipartFile;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Error;
 
-@DisplayName("S3ServiceImpl 사진 업로드 단위 테스트")
+@DisplayName("S3ServiceImpl 업로드와 묶음 삭제 단위 테스트")
 class S3ServiceImplTest {
 
     private static final S3Properties PROPERTIES = new S3Properties(
@@ -57,6 +63,44 @@ class S3ServiceImplTest {
 
         // then
         assertThat(storedBody(s3Client)).isEqualTo(bytes);
+    }
+
+    @Test
+    @DisplayName("여러 키를 지우면 DeleteObjects 한 번을 조용한 모드로 보내고 지우지 못한 키만 돌려준다")
+    void 여러_키를_지우면_DeleteObjects_한_번을_보내고_지우지_못한_키만_돌려준다() {
+        // given
+        S3Client s3Client = Mockito.mock(S3Client.class);
+        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES);
+        given(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).willReturn(DeleteObjectsResponse.builder()
+                .errors(S3Error.builder().key("sensor/b").code("AccessDenied").build())
+                .build());
+
+        // when
+        List<String> failed = s3Service.deleteFilesByKeys(List.of("sensor/a", "sensor/b"));
+
+        // then
+        ArgumentCaptor<DeleteObjectsRequest> request = ArgumentCaptor.forClass(DeleteObjectsRequest.class);
+        then(s3Client).should().deleteObjects(request.capture());
+        assertThat(failed).containsExactly("sensor/b");
+        assertThat(request.getValue().bucket()).isEqualTo("bucket");
+        assertThat(request.getValue().delete().quiet()).isTrue();
+        assertThat(request.getValue().delete().objects()).extracting(ObjectIdentifier::key)
+                .containsExactly("sensor/a", "sensor/b");
+    }
+
+    @Test
+    @DisplayName("지울 키가 없으면 S3를 부르지 않는다")
+    void 지울_키가_없으면_S3를_부르지_않는다() {
+        // given
+        S3Client s3Client = Mockito.mock(S3Client.class);
+        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES);
+
+        // when
+        List<String> failed = s3Service.deleteFilesByKeys(List.of());
+
+        // then
+        assertThat(failed).isEmpty();
+        then(s3Client).shouldHaveNoInteractions();
     }
 
     private byte[] storedBody(S3Client s3Client) throws IOException {

@@ -674,6 +674,7 @@ erDiagram
         String errorType "nullable. 예외 클래스 이름"
         Long deletedRows "nullable. 실제로 지운 행 수, 세기만 했으면 NULL"
         Boolean capped "nullable. 하룻밤 상한에 닿아 멈췄는지"
+        Long failedObjects "nullable. S3 원문을 지우지 못해 남긴 sensor_batch 행 수"
         LocalDateTime startedAt
         LocalDateTime finishedAt
     }
@@ -990,6 +991,7 @@ erDiagram
 | 2026-11-14 | ENUM 18개 테이블(`member`, `payment`, `fcm_outbox` 등), CHECK 17개 테이블(`incident`, `study_participation`, `senior_stay_state` 등) | native ENUM 컬럼 23개를 VARCHAR로 바꾸고, enum 값 CHECK 제약 31개를 지운다 (LLD-0155). 이후 enum 값 추가에 스키마 변경이 필요 없다 | `db/migration/V2__enum_columns_to_varchar.sql` |
 | 2026-11-12 | `activity_window` | 신규 테이블 (LLD-0138). 손목 움직임 5초 구간의 샘플 수·크기 합계·제곱합과 상태(`REST`/`LOW`/`ACTIVE`, VARCHAR). `sensor_batch.original_batch_id` 인덱스 추가. 운영 구축 때 적용 | `scripts/mysql/create_activity_window.sql` |
 | 2026-11-12 | `member`, `member_withdrawal_request` | `member.withdrawn_at` 추가와 기존 탈퇴자 백필, 어르신 탈퇴 요청 신규 테이블(`status` VARCHAR), `admin_audit_log.action` 값 2개 추가 (LLD-0137). 운영 구축 때 적용 | `scripts/mysql/alter_member_withdrawn_at.sql`, `scripts/mysql/create_member_withdrawal_request.sql`, `scripts/mysql/alter_admin_audit_log_action.sql` |
+| 2026-12-02 | `data_purge_log` | `failed_objects BIGINT NULL` 추가 (LLD-0136 3단계). S3 원문을 지우지 못해 남긴 `sensor_batch` 행 수, 원문이 없는 테이블과 세기만 한 행, 기존 행은 NULL | `db/migration/V19__data_purge_log_failed_objects.sql` |
 | 2026-12-01 | `data_purge_log` | `deleted_rows BIGINT NULL`, `capped BIT(1) NULL` 추가 (LLD-0136 2단계). 실제로 지운 행 수와 하룻밤 상한 도달 여부, 세기만 한 행과 기존 행은 NULL | `db/migration/V18__data_purge_log_deleted_rows.sql` |
 | 2026-11-12 | `data_purge_log` | 신규 테이블 (LLD-0136). 보관 기간 정리 작업의 날짜·테이블별 대상 건수·참가자 제외 건수. 회원 ID 없음. 운영 구축 때 적용 | `scripts/mysql/create_data_purge_log.sql` |
 | 2026-11-09 | `device_event` | 신규 테이블 (LLD-0129). 실험 모드 기기 상태 바뀜의 종류·바뀐 시각·종류별 값과 항목 원문 JSON. `source`·`kind`는 VARCHAR | `scripts/mysql/create_device_event.sql` |

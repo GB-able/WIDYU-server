@@ -106,11 +106,14 @@ public enum RetentionTarget {
     }
 
     /**
-     * 기간 지난 행을 실제로 지우는지. {@code sensor_batch}는 인덱스 행이 S3 원문의 유일한 목록이라 원문보다
-     * 먼저 지우면 원문이 고아가 된다. S3 삭제가 들어오는 3단계까지 세기만 한다(LLD-0136 5.5).
+     * 행이 가리키는 S3 원문 키 칸. 없으면 null. {@code sensor_batch}는 인덱스 행이 원문의 유일한 목록이라
+     * 원문을 먼저 지우고 성공한 키의 행만 지운다(LLD-0136 5.5).
      */
-    public boolean deletesRows() {
-        return this != SENSOR_BATCH;
+    public String objectKeyColumn() {
+        if (this == SENSOR_BATCH) {
+            return "s3_key";
+        }
+        return null;
     }
 
     public List<String> dependentDeletes() {

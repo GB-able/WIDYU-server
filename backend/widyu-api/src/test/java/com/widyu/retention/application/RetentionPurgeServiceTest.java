@@ -9,14 +9,17 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 
+import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.properties.RetentionPurgeProperties;
 import com.widyu.retention.DataPurgeLog;
 import com.widyu.retention.repository.DataPurgeLogRepository;
 import com.widyu.retention.repository.RetentionPurgeRepository;
+import com.widyu.retention.repository.RetentionPurgeRepository.TargetObject;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -27,11 +30,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.transaction.PlatformTransactionManager;
+import software.amazon.awssdk.core.exception.SdkClientException;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("보관 기간 정리 테스트")
@@ -41,6 +46,7 @@ class RetentionPurgeServiceTest {
 
     @Mock private RetentionPurgeRepository retentionPurgeRepository;
     @Mock private DataPurgeLogRepository dataPurgeLogRepository;
+    @Mock private S3Service s3Service;
 
     @Test
     @DisplayName("dry-run이면 대상 테이블마다 건수만 센 기록을 한 행씩 남기고 아무것도 지우지 않는다")
@@ -74,6 +80,9 @@ class RetentionPurgeServiceTest {
         then(retentionPurgeRepository).should(never())
                 .findTargetIds(any(), anyLong(), any(), any(), anyLong(), anyInt());
         then(retentionPurgeRepository).should(never()).deleteByIds(any(), anyList(), anyLong(), any(), any());
+        then(retentionPurgeRepository).should(never())
+                .findTargetObjects(any(), anyLong(), any(), any(), anyLong(), anyInt());
+        then(s3Service).shouldHaveNoInteractions();
     }
 
     @Test
@@ -114,28 +123,73 @@ class RetentionPurgeServiceTest {
     }
 
     @Test
-    @DisplayName("dry-run을 꺼도 센서 묶음 행은 S3 원문이 고아가 되지 않게 세기만 한다")
-    void dry_run을_꺼도_센서_묶음_행은_세기만_한다() {
+    @DisplayName("dry-run을 끄면 센서 묶음은 S3 원문을 먼저 지우고 지운 키의 행만 지운 뒤 실패한 원문 수를 남긴다")
+    void dry_run을_끄면_센서_묶음은_S3_원문을_먼저_지우고_지운_키의_행만_지운다() {
         // given
         RetentionPurgeService service = service(false, 300_000);
+        RetentionTarget target = RetentionTarget.SENSOR_BATCH;
+        LocalDateTime cutoff = target.cutoff(NOW);
         given(retentionPurgeRepository.findBoundary(any(), any()))
                 .willReturn(100L);
         given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any()))
-                .willReturn(5L);
+                .willReturn(0L);
+        given(retentionPurgeRepository.countTargets(eq(target), eq(100L), eq(cutoff), eq(NOW)))
+                .willReturn(3L);
+        given(retentionPurgeRepository.findTargetObjects(eq(target), eq(100L), eq(cutoff), eq(NOW), eq(0L), eq(1000)))
+                .willReturn(List.of(new TargetObject(4L, "sensor/a"), new TargetObject(9L, "sensor/b"),
+                        new TargetObject(12L, "sensor/c")));
+        given(retentionPurgeRepository.findTargetObjects(eq(target), eq(100L), eq(cutoff), eq(NOW), eq(12L), eq(1000)))
+                .willReturn(List.of());
+        given(s3Service.deleteFilesByKeys(List.of("sensor/a", "sensor/b", "sensor/c")))
+                .willReturn(List.of("sensor/b"));
+        given(retentionPurgeRepository.deleteByIds(eq(target), eq(List.of(4L, 12L)), anyLong(), any(), any()))
+                .willReturn(2L);
 
         // when
         service.purgeExpired(NOW);
 
         // then
         Map<String, DataPurgeLog> logs = savedLogs();
-        assertThat(logs.get("sensor_batch").isDryRun()).isTrue();
-        assertThat(logs.get("sensor_batch").getTargetRows()).isEqualTo(5L);
-        assertThat(logs.get("sensor_batch").getDeletedRows()).isNull();
-        assertThat(logs.get("heart_rate_event").isDryRun()).isFalse();
+        DataPurgeLog sensorBatch = logs.get("sensor_batch");
+        assertThat(sensorBatch.isDryRun()).isFalse();
+        assertThat(sensorBatch.getTargetRows()).isEqualTo(3L);
+        assertThat(sensorBatch.getDeletedRows()).isEqualTo(2L);
+        assertThat(sensorBatch.getFailedObjects()).isEqualTo(1L);
+        assertThat(sensorBatch.getErrorType()).isNull();
+        assertThat(logs.get("heart_rate_event").getFailedObjects()).isNull();
+        InOrder order = inOrder(s3Service, retentionPurgeRepository);
+        order.verify(s3Service).deleteFilesByKeys(anyList());
+        order.verify(retentionPurgeRepository).deleteByIds(eq(target), anyList(), anyLong(), any(), any());
         then(retentionPurgeRepository).should(never())
-                .findTargetIds(eq(RetentionTarget.SENSOR_BATCH), anyLong(), any(), any(), anyLong(), anyInt());
+                .findTargetIds(eq(target), anyLong(), any(), any(), anyLong(), anyInt());
+    }
+
+    @Test
+    @DisplayName("S3 묶음 삭제 호출이 예외로 끝나면 센서 묶음 행을 지우지 않고 예외 종류를 남긴다")
+    void S3_묶음_삭제_호출이_예외로_끝나면_센서_묶음_행을_지우지_않고_예외_종류를_남긴다() {
+        // given
+        RetentionPurgeService service = service(false, 300_000);
+        RetentionTarget target = RetentionTarget.SENSOR_BATCH;
+        given(retentionPurgeRepository.findBoundary(any(), any()))
+                .willReturn(100L);
+        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any()))
+                .willReturn(0L);
+        given(retentionPurgeRepository.findTargetObjects(eq(target), anyLong(), any(), any(), eq(0L), anyInt()))
+                .willReturn(List.of(new TargetObject(4L, "sensor/a")));
+        given(s3Service.deleteFilesByKeys(anyList()))
+                .willThrow(SdkClientException.create("timeout"));
+
+        // when
+        service.purgeExpired(NOW);
+
+        // then
+        Map<String, DataPurgeLog> logs = savedLogs();
+        assertThat(logs.get("sensor_batch").getErrorType()).isEqualTo("SdkClientException");
+        assertThat(logs.get("sensor_batch").getDeletedRows()).isZero();
+        assertThat(logs.get("sensor_batch").getFailedObjects()).isZero();
+        assertThat(logs.get("location_access_log").getErrorType()).isNull();
         then(retentionPurgeRepository).should(never())
-                .deleteByIds(eq(RetentionTarget.SENSOR_BATCH), anyList(), anyLong(), any(), any());
+                .deleteByIds(eq(target), anyList(), anyLong(), any(), any());
     }
 
     @Test
@@ -238,7 +292,8 @@ class RetentionPurgeServiceTest {
 
     private RetentionPurgeService service(boolean dryRun, long maxRowsPerTable) {
         return new RetentionPurgeService(retentionPurgeRepository, dataPurgeLogRepository,
-                new RetentionPurgeProperties(dryRun, maxRowsPerTable), mock(PlatformTransactionManager.class));
+                new RetentionPurgeProperties(dryRun, maxRowsPerTable), mock(PlatformTransactionManager.class),
+                s3Service);
     }
 
     private static List<Long> ids(long from, int size) {
