@@ -5,11 +5,11 @@
 | 항목 | 값 |
 | --- | --- |
 | 상태 | Review |
-| Issue | #1158 |
+| Issue | #1158, #1232(심박 기준 편입) |
 | 관련 ADR | ADR-0043 결정 7(탈퇴 30일 뒤 삭제와 묘비, 2026-11-23 기획자 답변으로 남기는 기록 확정). 결정 4(참가자 제외)와 결정 9(dry-run 먼저)는 이 작업에 적용하지 않는다 |
-| 관련 LLD | LLD-0186(어르신 탈퇴 실행, 선행), LLD-0137(탈퇴 시각), LLD-0136(보관 기간 정리, `data_purge_log`), LLD-0030(S3 삭제 작업 큐) |
+| 관련 LLD | LLD-0186(어르신 탈퇴 실행, 선행), LLD-0137(탈퇴 시각), LLD-0136(보관 기간 정리, `data_purge_log`), LLD-0030(S3 삭제 작업 큐), LLD-0208(심박 기준) |
 | 작성자 | Claude |
-| 작성일 | 2026-11-23 |
+| 작성일 | 2026-11-23, 2026-12-02(심박 기준 편입, 4.5) |
 
 ## 1. 목적 / 배경
 
@@ -67,6 +67,7 @@ FK를 가리키는 쪽부터 지운다. 조건은 이 enum에만 있다.
 | 계정 | `social_refresh_token`, `social_account`, `local_account`, `family_membership` | 회원의 계정과 가족 연결 |
 | 위치 열람 | `location_access_log` | `senior_member_id`. 탈퇴 보호자가 본 행(`viewer_member_id`)은 어르신의 열람 확인 자료라 남긴다 |
 | 어르신 프로필 | `point_history`, `senior_profile` | 주소, 생년월일, 포인트 |
+| 심박 기준 | `heart_baseline` | `member_id`. 회원별 낮, 밤 평소 심박 기준(LLD-0208). FK가 없어 순서와 무관하다. 실증 참가자도 지운다(#1232) |
 | 연구 자료 | `followup_answer`, `followup_card`, `label_annotation`, `incident_label`, `incident_response_attempt`, `incident_guardian_response`, `incident`, `decision_record`, `heart_rate_event`, `heart_rate_emergency`, `device_heartbeat`, `device_event`, `activity_window`, `sensor_dropped_range`, `sensor_batch_rejection`, `location_fix`, `sensor_batch` | 회원 자료. 실증 참가자도 지운다 |
 | 실증 회차와 참여 | `run_export`, `run_marker`, `run_device_assignment`, `collection_run`, `study_participation_consent`, `study_participation_history`, `study_participation_withdrawal_item`, `study_participation` | 4.3 |
 | 처리 기록 | `social_unlink_task` | 끝난 소셜 연동 해제 작업 |
@@ -98,6 +99,19 @@ FK는 `run_device_assignment.run_id`, `run_marker.run_id` → `collection_run.id
 ### 4.4 `data_purge_log` 기록
 
 실행마다 단계마다 한 행, 지운 건수를 `target_rows`에(실행 시작 때 0으로 만들고 회원별 삭제 트랜잭션 안에서 더한다. 실행 도중 프로세스가 멈춰도 이미 지운 회원의 건수는 남는다), `dry_run=false`, `exempt_rows`는 비운다. 대상은 `withdrawn.<단계 이름 소문자>`(예: `withdrawn.album`). 댓글 가림은 `withdrawn.album_comment_mask`, 감사 로그 이름 걷기는 `withdrawn.admin_audit_log_name`, 실패한 회원이 있으면 `withdrawn.member` 행에 `error_type = FAILED_MEMBERS=<수>`를 남긴다. `cutoff_at`은 「이 시각보다 앞서 탈퇴한 회원」이다. 대상 회원이 없으면 기록하지 않는다. 회원 ID는 남기지 않는다(LLD-0136 4.3).
+
+### 4.5 회원을 가리키는 표 점검 (2026-12-02, #1232)
+
+`heart_baseline`(V17, #1217)이 이 작업 뒤에 생겨 4.1에서 빠져 있었다. 같은 일이 또 있었는지 develop의 Flyway 버전 파일(V1~V18)에서 모든 표를 뽑아 4.1 단계 표와 비교하고, 회원을 가리키는 칸(`member_id`, `senior_id`, `guardian_id`, `*_member_id`, `reviewer_id`, `resolved_by` 등)을 가진 표를 따로 훑었다.
+
+- 4.1에 없던 표는 `heart_baseline` 하나였고 이번에 넣었다.
+- 단계에 없는 나머지 표는 4.1 「남기는 것」(회원 묘비, 동의, 결제 7표, 관리자 접속기록과 업무 기록, S3 삭제 작업 큐 2표, 기기 시계 매핑), 회원 칸이 없는 표(`family`, `medicine` 약품 목록, `data_purge_log`), V10에서 지운 `member_withdrawal_request`다.
+- 단계가 있는 표 안에서 다른 회원 행에 탈퇴자 ID가 남는 칸은 4.1이 이미 다룬다(다른 앨범의 좋아요, 조회, 잠금 해제, 가린 댓글, 열람자 위치 열람 기록, 다른 어르신 사건의 보호자 대응). 4.1에 적히지 않았던 것은 두 가지다.
+  - `label_annotation.reviewer_id`: 다른 어르신 사건 라벨을 탈퇴 회원이 검토했으면 그 ID가 남는다. 검토는 관리자 권한(`MemberRole.ADMIN`) 회원만 하고(`IncidentLabelService`), 남는 것은 묘비 회원 ID뿐이며 사건 보관 기간(180일)에 라벨과 함께 지워진다. 보호자 대응 칸과 같은 이유로 남긴다.
+  - `fcm_notification.senior_id`: 다른 보호자가 받은 알림이 가리키는 탈퇴 어르신 ID다. 4.1의 `senior_display_name`과 같은 행이라 같은 이유로 그 행의 보관 기간까지 남는다.
+- Redis 임시 저장(`@RedisHash` 7종)은 모두 만료 시간이 있어 이 작업 대상이 아니다. 심박 최신값 `heart_rate_result`는 24시간이다.
+
+**보관 기간 정리(LLD-0136 2단계)는 `heart_baseline`을 다루지 않는다.** 이 표는 쌓이는 기록이 아니라 회원마다 최대 2행인 현재 상태이고, AI 응답 값이 바뀔 때마다 덮어쓴다. 「심박 측정값 30일」을 `updated_at`에 걸면 착용을 한 달 쉰 회원의 기준이 지워지고, 그 뒤 AI가 재시작하면 기준을 처음부터 다시 쌓는다. 이 표를 둔 이유(LLD-0208 1절)와 어긋난다. 회원이 남아 있는 동안은 두고, 탈퇴 30일 뒤 이 작업이 지운다. 기준은 원본 측정값(30일)에서 계산한 요약값인데, 원본보다 오래 남겨도 처리방침에 맞는지는 9절 4번으로 남긴다. 지금은 기준 저장 스위치(`ai.baseline-sync-enabled`)가 기본 꺼짐이라 개발 서버에도 행이 생기지 않는다.
 
 ## 5. 처리 흐름
 
@@ -154,6 +168,7 @@ ADR-0043 대안 3은 전체 센서 정리(약 81만 행)에 큐를 기각했다.
 - [x] 회차 내보내기를 만드는 중인 탈퇴 회원은 지우지 않고 다음 실행으로 미룬다. 고른 뒤 내보내기가 대기 상태로 생긴 회원도 회차 잠금 뒤 다시 보고 미룬다.
 - [x] 앞 회원이 실패해도 뒤 회원을 지우고 `FAILED_MEMBERS` 수를 남긴다.
 - [x] 관리자 상태 변경 감사 로그는 이름 없이 저장하고, 옛 상세의 탈퇴 회원 이름은 정리 때 걷는다. 다른 회원의 기록은 그대로다.
+- [x] 30일이 지난 탈퇴 회원의 심박 기준(낮, 밤)이 지워지고 `withdrawn.heart_baseline`에 2건이 남는다. 30일이 지나지 않은 탈퇴 회원과 다른 회원의 심박 기준은 남는다. 실증 참가자의 심박 기준도 지워진다(#1232).
 - [x] 실증 참가자도 심박, 참여 기록과 이력, 회차와 기기 배정, 마커, 내보내기가 지워지고 내보내기 zip의 S3 삭제 작업이 저장된다. 기기 시계 매핑은 남는다.
 - [x] 고른 뒤 관리자가 되살린 회원은 지우지 않는다. 탈퇴자 기기 토큰으로 다른 보호자가 받은 알림은 토큰만 끊고 남는다. 키 없는 실패 내보내기도 워커 규칙 키로 zip 삭제를 예약한다. 되살린 회원은 자료 삭제 시각도 비워진다(2026-11-30 Codex 검수).
 - [x] 실제 MySQL 8(일회용 컨테이너, Flyway V1~V7로 만든 스키마, `ddl-auto=validate`)에서 `WithdrawnMemberPurgeServiceTest` 5건과 `SeniorWithdrawalLocationDeletionTest` 2건을 돌려 자료가 있는 상태의 FK 삭제 순서(앨범 답글, 원댓글, 실증 참여 이력, 회차, 배정, 마커, 내보내기)와 다른 가족 앨범 댓글 가림, 내보내기 중인 회원 미루기를 확인했다. `FlywayMigrationMySqlTest`도 통과했다(2026-11-23). 번호를 V11로 올린 뒤 빈 MySQL 8에 V1~V5, V8~V11을 적용하는 `FlywayMigrationMySqlTest`를 다시 돌렸고, 그 스키마에서 `WithdrawnMemberPurgeServiceTest` 8건과 `SeniorWithdrawalLocationDeletionTest` 2건이 통과했다(2026-11-30).
@@ -170,6 +185,7 @@ ADR-0043 대안 3은 전체 센서 정리(약 81만 행)에 큐를 기각했다.
 - [x] 1. 실증 참가자의 탈퇴 뒤 연구 자료(ADR-0043 후속 2). 2026-11-23 기획자 답변: 참여 기록까지 모두 지운다.
 - [x] 2. 다른 가족 앨범에 단 댓글(5.3). 2026-11-23 기획자 답변: 내용만 가린다.
 - [ ] 3. RDS 백업에 지운 자료가 남는 기간과 처리방침 문구(ADR-0043 후속 5).
+- [ ] 4. 회원별 심박 기준(`heart_baseline`)의 보관 기간. 원본 측정값은 30일 뒤 지우는데, 그 값에서 계산한 기준은 회원이 남아 있는 동안 둔다(4.5). 처리방침의 「심박 30일」에 요약값도 들어가는지, 들어가면 마지막 갱신 뒤 며칠에 지울지 사용자 결정이 필요하다.
 
 ## 10. 참고
 
