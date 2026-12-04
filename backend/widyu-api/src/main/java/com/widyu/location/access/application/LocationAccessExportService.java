@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 운영자가 어르신 한 분의 위치 열람 기록을 기간으로 CSV로 꺼낸다(LLD-0132). 어르신이 고객센터에 요청하면
  * 본인 확인 뒤 이메일로 보내는 데 쓴다(위치정보 이용약관 제6조).
  *
- * <p>읽기만 한다. 통보 경로({@link LocationAccessLogService})는 건드리지 않는다. 관리자·대상 회원은
+ * <p>읽기만 한다. 기록 경로({@link LocationAccessLogService})는 건드리지 않는다. 관리자·대상 회원은
  * 관리자 접속기록 인터셉터가 남기고, 읽기라 업무 행위 기록({@code admin_audit_log})은 남기지 않는다(ADR-0036 결정 5).
  * 로그에는 회원 ID와 건수만 남긴다.
  */

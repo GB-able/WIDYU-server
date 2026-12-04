@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 상태 | Review |
+| 상태 | Superseded by LLD-0219 (2026-12-04, 위치 열람 통보 전체 중단) |
 | Issue | #1163 |
 | 관련 ADR | [ADR-0036](../adr/ADR-0036-privacy-records-consent-access-logs.md) 결정 3·4. [LLD-0130](LLD-0130-location-access-notice-immediate.md) 「열람마다 즉시 통보」와 [LLD-0179](LLD-0179-location-access-notice-type-and-copy.md) L01의 대상에서 `HOME_OUTING`을 뺀다 |
 | 작성자 | Claude |
