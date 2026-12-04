@@ -2,6 +2,7 @@ package com.widyu.location.realtime.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 /**
  * 위치 갱신 페이로드(LLD-0048 3절). v2는 부록 B의 snake_case 필드를 함께 싣고,
@@ -22,9 +23,11 @@ public record LocationUpdateRequest(
 
     @JsonProperty("v") Integer v,
 
-    @JsonProperty("device_id") String deviceId,
+    // 위치 원본(location_fix)과 체류 상태 행(senior_stay_state.changed_by_*)의 VARCHAR(64)에 맞춘다(LLD-0048, LLD-0218).
+    // 넘으면 판정 커밋이 실패하고 재전송해도 같으므로 입력 오류로 거절한다.
+    @Size(max = 64) @JsonProperty("device_id") String deviceId,
 
-    @JsonProperty("session_id") String sessionId,
+    @Size(max = 64) @JsonProperty("session_id") String sessionId,
 
     @JsonProperty("seq") Long seq,
 
