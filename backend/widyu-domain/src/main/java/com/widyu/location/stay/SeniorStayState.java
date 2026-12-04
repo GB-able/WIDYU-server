@@ -180,7 +180,22 @@ public class SeniorStayState extends BaseTimeEntity {
         if (isSameMeasurement(deviceId, sessionId, seq)) {
             return true;
         }
-        return isChangedAfter(tsMs, receivedAtMs);
+        return isChangedAfter(deviceId, sessionId, seq, tsMs, receivedAtMs);
+    }
+
+    /**
+     * 이 행을 바꾼 위치와 다른 측정이면서 그보다 먼저, 또는 같은 순간에 잰 위치인지(LLD-0218). Redis 최신 위치와 같은 순서
+     * 시각으로 비교한다. 원본 시각으로 비교하면 시계가 앞서던 기기가 보정된 뒤 실제로 더 늦게 잰 위치를 먼저 잰 것으로 본다.
+     * 순서 시각이 같은 다른 측정도 거른다. 서버는 {@code seq} 순서에 기대지 않으므로(ADR-0041) 같은 순간의 두 측정은 앞뒤를
+     * 가릴 수 없고, 거르면 그 순간의 측정 하나를 건너뛸 뿐이지만 판정하면 옛 측정의 재전송으로 이탈을 확정할 수 있다.
+     * 같은 측정의 재전송은 최신 위치 반영을 다시 해야 하므로 여기서 거르지 않는다. 시각이 없으면 false다.
+     */
+    public boolean isChangedAfter(String deviceId, String sessionId, Long seq, Long tsMs, long receivedAtMs) {
+        Long order = orderAt(tsMs, receivedAtMs);
+        if (order == null || changedByOrderMs == null || isSameMeasurement(deviceId, sessionId, seq)) {
+            return false;
+        }
+        return order <= changedByOrderMs;
     }
 
     private boolean isSameMeasurement(String deviceId, String sessionId, Long seq) {
@@ -188,18 +203,6 @@ public class SeniorStayState extends BaseTimeEntity {
             return false;
         }
         return deviceId.equals(changedByDeviceId) && sessionId.equals(changedBySessionId) && seq.equals(changedBySeq);
-    }
-
-    /**
-     * 이 행을 바꾼 위치보다 먼저 잰 위치인지(LLD-0218). Redis 최신 위치와 같은 순서 시각으로 비교한다. 원본 시각으로
-     * 비교하면 시계가 앞서던 기기가 보정된 뒤 실제로 더 늦게 잰 위치를 먼저 잰 것으로 본다. 시각이 없으면 false다.
-     */
-    public boolean isChangedAfter(Long tsMs, long receivedAtMs) {
-        Long order = orderAt(tsMs, receivedAtMs);
-        if (order == null || changedByOrderMs == null) {
-            return false;
-        }
-        return order < changedByOrderMs;
     }
 
     /** 순서 시각. 미래로 잰 시각은 받은 시각으로 자른다({@code LocationIngestService}와 같은 규칙, LLD-0140). */

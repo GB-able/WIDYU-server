@@ -22,7 +22,7 @@ class SeniorStayStateChangeOrderTest {
 
         // when
         boolean settled = state.isChangedAtOrAfter(DEVICE, SESSION, CHANGED_SEQ, CHANGED_TS, CHANGED_TS + 120_000);
-        boolean earlier = state.isChangedAfter(CHANGED_TS, CHANGED_TS + 120_000);
+        boolean earlier = state.isChangedAfter(DEVICE, SESSION, CHANGED_SEQ, CHANGED_TS, CHANGED_TS + 120_000);
 
         // then
         assertThat(settled).isTrue();
@@ -36,7 +36,7 @@ class SeniorStayStateChangeOrderTest {
         SeniorStayState state = changedBy(CHANGED_SEQ, CHANGED_TS, CHANGED_TS + 1_000);
 
         // when
-        boolean earlier = state.isChangedAfter(CHANGED_TS - 20_000, CHANGED_TS + 5_000);
+        boolean earlier = state.isChangedAfter(DEVICE, SESSION, CHANGED_SEQ - 2, CHANGED_TS - 20_000, CHANGED_TS + 5_000);
         boolean settled = state.isChangedAtOrAfter(DEVICE, SESSION, CHANGED_SEQ - 2, CHANGED_TS - 20_000,
                 CHANGED_TS + 5_000);
 
@@ -95,6 +95,21 @@ class SeniorStayStateChangeOrderTest {
         // then
         assertThat(sameTsNextFix).isFalse();
         assertThat(otherSession).isFalse();
+    }
+
+    @Test
+    @DisplayName("행을 바꾼 위치와 순서 시각이 같은 다른 측정은 앞뒤를 가릴 수 없어 먼저 잰 위치로 거른다")
+    void 순서_시각이_같은_다른_측정은_거른다() {
+        // given: 같은 순간에 잰 밖 위치 두 건 중 두 번째(seq 11)가 행을 바꿨다
+        SeniorStayState state = changedBy(CHANGED_SEQ + 1, CHANGED_TS, CHANGED_TS + 1_000);
+
+        // when: 첫 번째(seq 10)가 60초 뒤 재전송된다
+        boolean earlier = state.isChangedAfter(DEVICE, SESSION, CHANGED_SEQ, CHANGED_TS, CHANGED_TS + 61_000);
+        boolean settled = state.isChangedAtOrAfter(DEVICE, SESSION, CHANGED_SEQ, CHANGED_TS, CHANGED_TS + 61_000);
+
+        // then
+        assertThat(earlier).isTrue();
+        assertThat(settled).isTrue();
     }
 
     @Test
