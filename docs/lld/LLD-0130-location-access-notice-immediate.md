@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 상태 | Review |
+| 상태 | Superseded by LLD-0219 (2026-12-04, 위치 열람 통보 전체 중단) |
 | Issue | #994 |
 | 관련 ADR | [ADR-0036](../adr/ADR-0036-privacy-records-consent-access-logs.md) 결정 4를 바꾼다. 기존 설계는 [LLD-0056](LLD-0056-location-access-log.md) 5.2~5.4 |
 | 작성자 | Claude |

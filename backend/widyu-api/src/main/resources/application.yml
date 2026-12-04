@@ -31,13 +31,6 @@ admin:
   email: ${ADMIN_EMAIL}
   password: ${ADMIN_PASSWORD}
 
-# 보호자의 위치 열람 통보 운영값(LLD-0056 4절, ADR-0036 결정 4)
-location-access:
-  # 같은 보호자의 반복 조회를 합치던 immediate-cooldown-min은 없앴다. 열람마다 즉시 통보한다(LLD-0130).
-  # 미통보 기록을 묶어 내보내는 정기 요약. 하루 한 번 묶음은 동의가 있어도 안 되므로 끈다("-" = 등록 안 함, LLD-0130).
-  # 남은 미통보 기록은 서버 시작 1분 뒤 한 번 요약으로 나간다.
-  digest-cron: ${LOCATION_ACCESS_DIGEST_CRON:-}
-
 # 처리방침 보관 기간 정리 작업(LLD-0136). 테이블별 지울 대상 건수를 data_purge_log에 남기고, dry-run이 꺼져 있으면 지운다.
 retention:
   purge:

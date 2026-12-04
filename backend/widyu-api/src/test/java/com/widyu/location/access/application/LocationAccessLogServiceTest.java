@@ -2,18 +2,11 @@ package com.widyu.location.access.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 
-import com.widyu.fcm.FcmCategory;
-import com.widyu.fcm.NotificationType;
-import com.widyu.fcm.application.FcmService;
-import com.widyu.fcm.dto.FcmSendDto;
-import com.widyu.fcm.dto.NotificationCopy;
 import com.widyu.location.access.LocationAccessLog;
 import com.widyu.location.access.LocationAccessPath;
 import com.widyu.location.access.dto.response.LocationAccessLogResponse;
@@ -29,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,7 +34,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("LocationAccessLogService 위치 열람 기록·통보 단위 테스트")
+@DisplayName("LocationAccessLogService 위치 열람 기록 단위 테스트")
 class LocationAccessLogServiceTest {
 
     private static final Long VIEWER_ID = 55L;
@@ -47,7 +42,6 @@ class LocationAccessLogServiceTest {
 
     @Mock private LocationAccessLogRepository locationAccessLogRepository;
     @Mock private com.widyu.member.repository.MemberRepository memberRepository;
-    @Mock private FcmService fcmService;
 
     private LocationAccessLogService locationAccessLogService;
 
@@ -55,23 +49,21 @@ class LocationAccessLogServiceTest {
     void setUp() {
         locationAccessLogService = new LocationAccessLogService(
                 locationAccessLogRepository,
-                memberRepository,
-                fcmService);
+                memberRepository);
     }
 
     @Test
-    @DisplayName("시니어가 자기 위치를 조회하면 기록도 통보도 남기지 않는다")
+    @DisplayName("시니어가 자기 위치를 조회하면 기록을 남기지 않는다")
     void 본인_조회는_기록하지_않는다() {
         // given & when
         locationAccessLogService.record(SENIOR_ID, SENIOR_ID, LocationAccessPath.REST_LAST);
 
         // then
         then(locationAccessLogRepository).should(never()).save(any(LocationAccessLog.class));
-        then(fcmService).should(never()).sendMessageToUser(anyLong(), any(FcmSendDto.class));
     }
 
     @Test
-    @DisplayName("어르신이 이미 탈퇴했으면 보호자 조회를 기록하지도 통보하지도 않는다")
+    @DisplayName("어르신이 이미 탈퇴했으면 보호자 조회를 기록하지 않는다")
     void 탈퇴한_어르신이면_기록하지_않는다() {
         // given
         Member withdrawn = senior();
@@ -83,7 +75,6 @@ class LocationAccessLogServiceTest {
 
         // then
         then(locationAccessLogRepository).should(never()).save(any(LocationAccessLog.class));
-        then(fcmService).should(never()).sendMessageToUser(anyLong(), any(FcmSendDto.class));
     }
 
     @Test
@@ -103,78 +94,22 @@ class LocationAccessLogServiceTest {
         assertThat(savedLog().getSeniorMemberId()).isEqualTo(SENIOR_ID);
     }
 
-    @Test
-    @DisplayName("즉시 통보 시니어를 보호자가 처음 조회하면 FCM 한 건을 보내고 통보 시각을 남긴다")
-    void 즉시_모드_첫_조회는_FCM을_보내고_통보_시각을_남긴다() {
-        // given
-        givenSaveReturnsArgument();
-        given(memberRepository.findById(VIEWER_ID)).willReturn(Optional.of(guardian()));
-
-        // when
-        locationAccessLogService.record(VIEWER_ID, SENIOR_ID, LocationAccessPath.REST_LAST);
-
-        // then
-        ArgumentCaptor<FcmSendDto> sent = ArgumentCaptor.forClass(FcmSendDto.class);
-        then(fcmService).should().sendMessageToUser(eq(SENIOR_ID), sent.capture());
-        LocalDateTime accessedAt = savedLog().getAccessedAt();
-        assertThat(sent.getValue().notificationType()).isEqualTo(NotificationType.LOCATION_ACCESS_NOTICE);
-        assertThat(sent.getValue().fcmCategory()).isEqualTo(FcmCategory.LOCATION_NOTICE);
-        assertThat(sent.getValue().title()).isEqualTo("김보호 님이 내 위치를 확인했어요.");
-        assertThat(sent.getValue().content()).isEqualTo(
-                NotificationCopy.clockText(accessedAt) + "에 가족 안부 확인을 위해 위치를 봤어요.");
-        assertThat(sent.getValue().relatedMemberId()).isEqualTo(VIEWER_ID);
-        assertThat(sent.getValue().emergency()).isFalse();
-        assertThat(savedLog().getNotifiedAt()).isNotNull();
-        assertThat(savedLog().getPath()).isEqualTo(LocationAccessPath.REST_LAST);
-    }
-
-    @Test
-    @DisplayName("보호자 이름을 찾지 못해도 통보를 거르지 않고 「보호자」로 채워 보낸다")
-    void 보호자_이름이_없어도_통보한다() {
-        // given
-        givenSaveReturnsArgument();
-        given(memberRepository.findById(VIEWER_ID)).willReturn(Optional.empty());
-
-        // when
-        locationAccessLogService.record(VIEWER_ID, SENIOR_ID, LocationAccessPath.REST_TRAIL);
-
-        // then
-        ArgumentCaptor<FcmSendDto> sent = ArgumentCaptor.forClass(FcmSendDto.class);
-        then(fcmService).should().sendMessageToUser(eq(SENIOR_ID), sent.capture());
-        assertThat(sent.getValue().title()).isEqualTo("보호자 님이 내 위치를 확인했어요.");
-    }
-
-    @Test
-    @DisplayName("보호자가 홈 화면의 외출 여부를 보면 기록만 남기고 시니어에게 알리지 않는다")
-    void 홈_외출_여부_열람은_기록만_남기고_알리지_않는다() {
+    @ParameterizedTest
+    @EnumSource(LocationAccessPath.class)
+    @DisplayName("보호자가 어느 경로로 위치를 봐도 기록만 남기고 통보 시각은 비워 둔다")
+    void 모든_경로의_열람은_기록만_남기고_알리지_않는다(LocationAccessPath path) {
         // given
         givenSaveReturnsArgument();
 
         // when
-        locationAccessLogService.record(VIEWER_ID, SENIOR_ID, LocationAccessPath.HOME_OUTING);
+        locationAccessLogService.record(VIEWER_ID, SENIOR_ID, path);
 
         // then
-        assertThat(savedLog().getPath()).isEqualTo(LocationAccessPath.HOME_OUTING);
-        assertThat(savedLog().getNotifiedAt()).isNull();
-        then(fcmService).should(never()).sendMessageToUser(anyLong(), any(FcmSendDto.class));
-    }
-
-    @Test
-    @DisplayName("같은 보호자가 연달아 조회하면 조회마다 FCM을 보내고 통보 시각을 남긴다")
-    void 같은_보호자가_연달아_조회해도_매번_통보한다() {
-        // given
-        givenSaveReturnsArgument();
-        given(memberRepository.findById(VIEWER_ID)).willReturn(Optional.of(guardian()));
-
-        // when
-        locationAccessLogService.record(VIEWER_ID, SENIOR_ID, LocationAccessPath.WS_SUBSCRIBE);
-        locationAccessLogService.record(VIEWER_ID, SENIOR_ID, LocationAccessPath.WS_SUBSCRIBE);
-
-        // then
-        then(fcmService).should(times(2)).sendMessageToUser(eq(SENIOR_ID), any(FcmSendDto.class));
-        ArgumentCaptor<LocationAccessLog> saved = ArgumentCaptor.forClass(LocationAccessLog.class);
-        then(locationAccessLogRepository).should(times(2)).save(saved.capture());
-        assertThat(saved.getAllValues()).allSatisfy(log -> assertThat(log.getNotifiedAt()).isNotNull());
+        LocationAccessLog saved = savedLog();
+        assertThat(saved.getViewerMemberId()).isEqualTo(VIEWER_ID);
+        assertThat(saved.getSeniorMemberId()).isEqualTo(SENIOR_ID);
+        assertThat(saved.getPath()).isEqualTo(path);
+        assertThat(saved.getNotifiedAt()).isNull();
     }
 
     @Test
