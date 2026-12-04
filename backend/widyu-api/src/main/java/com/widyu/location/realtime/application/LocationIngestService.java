@@ -51,6 +51,8 @@ public class LocationIngestService {
     private static final Set<String> REASONS = Set.of("move", "keepalive", "incident");
     private static final double MAX_LATITUDE = 90.0;
     private static final double MAX_LONGITUDE = 180.0;
+    /** 위치 원본(location_fix)과 체류 상태 행(senior_stay_state.changed_by_*)의 식별자 칸 VARCHAR(64)(LLD-0048, LLD-0218). */
+    private static final int MAX_ID_LENGTH = 64;
     // 응급 이동 경로는 최근 15분만 보여 준다. 그보다 오래 전에 잰 위치는 실시간 경로에 반영하지 않는다(LLD-0114).
     private static final long REALTIME_MAX_AGE_MS = Duration.ofMinutes(15).toMillis();
 
@@ -72,7 +74,7 @@ public class LocationIngestService {
      * <ul>
      *   <li>{@code APPLIED}: 판정을 커밋하고 Redis 최신 위치에 반영했다(경로, 방송은 실패해도 로그만 남긴다).</li>
      *   <li>{@code SKIPPED}: 정상 요청이지만 반영할 필요가 없다. 15분 넘게 지났거나, 최신 위치보다 먼저 잰 위치(같은 위치의
-     *   재전송 포함)이거나, 더 늦게 잰 위치가 반영됐다.</li>
+     *   재전송 포함)이거나, 판정에 이미 반영한 위치보다 먼저 잰 위치(LLD-0218)이거나, 더 늦게 잰 위치가 반영됐다.</li>
      *   <li>{@code REJECTED}: 요청 자체가 잘못됐다(입력, 본인 아님, 시니어 아님). 다시 보내도 같다.</li>
      * </ul>
      * 판정, 최신 위치 저장이 기술 오류(DB, Redis)로 실패하면 ACK 없이 오류를 보내 재전송을 받는다. 같은 회원 위치가 너무
@@ -182,6 +184,10 @@ public class LocationIngestService {
                 return skipped(request, serverReceivedAtMs);
             }
             LocationUpdateResponse response = judgeService.judge(request, serverReceivedAtMs);
+            if (!isApplied(response)) {
+                // 판정에 이미 반영한 위치보다 먼저 잰 위치(LLD-0218). 옛 좌표로 최신 위치를 덮지 않는다.
+                return response;
+            }
             projectionService.project(request, response, orderAtMs, serverReceivedAtMs);
             return response;
         }, () -> superseded(request, serverReceivedAtMs));
@@ -296,6 +302,15 @@ public class LocationIngestService {
         if (Math.abs(request.resolvedLatitude()) > MAX_LATITUDE || Math.abs(request.resolvedLongitude()) > MAX_LONGITUDE) {
             throw new BusinessException(ErrorCode.LOCATION_FIX_INVALID);
         }
+        // 식별자가 칸보다 길면 판정 커밋이 실패하고 재전송해도 같으므로 입력 오류로 거절한다(LLD-0218).
+        if (exceedsIdColumn(request.deviceId()) || exceedsIdColumn(request.sessionId())) {
+            throw new BusinessException(ErrorCode.LOCATION_FIX_INVALID);
+        }
+    }
+
+    /** MySQL VARCHAR 길이는 문자 수라 UTF-16 단위가 아니라 코드 포인트로 센다. 이모지 하나는 String 길이 2, 문자 1이다. */
+    private static boolean exceedsIdColumn(String id) {
+        return id != null && id.codePointCount(0, id.length()) > MAX_ID_LENGTH;
     }
 
     /** 수신 스레드에서 정한 요청. {@code rejection}이 있으면 입력 오류라 실시간 처리 없이 그 응답으로 끝난다. */

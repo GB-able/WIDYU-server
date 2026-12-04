@@ -22,6 +22,7 @@ public record LocationUpdateRequest(
 
     @JsonProperty("v") Integer v,
 
+    // 길이(64자)는 LocationIngestService가 문자 단위로 검사한다(LLD-0218).
     @JsonProperty("device_id") String deviceId,
 
     @JsonProperty("session_id") String sessionId,

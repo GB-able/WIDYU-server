@@ -73,7 +73,17 @@ public class LocationJudgeService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "탈퇴했거나 이용이 정지된 시니어입니다.");
         }
 
-        StayInfo stayInfo = decideStay(request.resolvedLatitude(), request.resolvedLongitude(), seniorMember);
+        // 커밋한 판정에 이미 반영한 위치보다 먼저 잰 위치다. 커밋 뒤 Redis 최신 위치 쓰기가 실패해 Redis 순서 검사를
+        // 통과한 옛 위치라, 판정도 최신 위치 반영도 하지 않고 생략으로 답한다(LLD-0218).
+        SeniorStayState current = stayStateService.find(memberId).orElse(null);
+        if (current != null && current.isChangedAfter(request.tsMs(), receivedAtMs)) {
+            log.debug("판정 생략(판정에 반영한 위치보다 먼저 잰 위치) - memberId: {}", memberId);
+            return LocationUpdateResponse.received(memberId, request.resolvedLatitude(), request.resolvedLongitude(),
+                    LocationFreshness.of(request.tsMs(), receivedAtMs, LocationSource.REQUEST,
+                            System.currentTimeMillis()));
+        }
+
+        StayInfo stayInfo = decideStay(current, request, seniorMember, receivedAtMs);
 
         return LocationUpdateResponse.of(
                 memberId,
@@ -89,7 +99,7 @@ public class LocationJudgeService {
     }
 
     /**
-     * 체류 정보 계산과 체류, 안전구역 상태 저장(LLD-0141).
+     * 체류 정보 계산과 체류, 안전구역 상태 저장(LLD-0141). {@code current}는 잠그지 않고 읽은 상태 행이다(없으면 null).
      * - 체류 지점에서 30m 이내면 기존 체류를 유지하고 상태 행을 쓰지도 잠그지도 않는다.
      * - 30m 넘게 움직였으면 행을 잠그고 최신 값으로 다시 판정한 뒤 새 체류로 바꾼다.
      * - 안전구역(HOME, OTHER) 75m 반경 내면 해당 타입, 아니면 null.
@@ -98,18 +108,24 @@ public class LocationJudgeService {
      * - 안전구역 안에서 밖으로 찍히면 바로 옮기지 않고 {@link #exitConfirmSec} 동안 계속 밖일 때 이탈로 확정한다. 그 전에
      *   다시 안으로 찍히면 아무 알림 없이 확정 대기만 지운다(LLD-0192).
      *
+     * - 이 행을 마지막으로 바꾼 위치와 같은 측정이나 같은 순간에 잰 측정은 다시 판정하지 않는다. 커밋 뒤 Redis 최신 위치 쓰기가 실패해 같은 위치가
+     *   재전송돼도 상태와 확정 대기가 바뀌지 않고, 호출자가 최신 위치 반영만 다시 한다. 그보다 먼저 잰 위치는 {@link #judge}가
+     *   이 메서드 전에 거른다(LLD-0218).
+     *
      * <p>같은 회원의 처리는 JVM 순서 잠금이 한 번에 하나씩 보내고, DB 행 잠금은 상태를 바꾸는 순간의 마지막 방어선이다.
      */
-    private StayInfo decideStay(Double newLat, Double newLng, Member member) {
+    private StayInfo decideStay(SeniorStayState current, LocationUpdateRequest request, Member member,
+                                long receivedAtMs) {
         Long memberId = member.getId();
-        SeniorStayState current = stayStateService.find(memberId).orElse(null);
-        if (isSettledSameStay(current, newLat, newLng)) {
-            log.debug("같은 위치 유지 - memberId: {}", memberId);
+        Double newLat = request.resolvedLatitude();
+        Double newLng = request.resolvedLongitude();
+        if (isSettled(current, request, receivedAtMs)) {
+            log.debug("판정 생략(같은 자리이거나 이미 반영한 위치) - memberId: {}", memberId);
             return StayInfo.from(current);
         }
 
         SeniorStayState locked = stayStateService.lockForChange(memberId).orElse(null);
-        if (isSettledSameStay(locked, newLat, newLng)) {
+        if (isSettled(locked, request, receivedAtMs)) {
             return StayInfo.from(locked);
         }
 
@@ -123,9 +139,12 @@ public class LocationJudgeService {
 
         String previousLocationType = null;
         if (locked == null) {
-            locked = stayStateService.create(
-                    SeniorStayState.start(memberId, newLat, newLng, now, locationType, locationName));
+            SeniorStayState first = SeniorStayState.start(memberId, newLat, newLng, now, locationType, locationName);
+            markChangedBy(first, request, receivedAtMs);
+            locked = stayStateService.create(first);
         } else {
+            // 여기서부터는 모든 경로(대기 시작과 유지, 취소, 이동)가 행을 쓴다.
+            markChangedBy(locked, request, receivedAtMs);
             previousLocationType = locked.getLocationType();
             boolean leavingZone = previousLocationType != null && locationType == null;
             if (leavingZone && locked.holdExit(now, Duration.ofSeconds(exitConfirmSec))) {
@@ -144,9 +163,25 @@ public class LocationJudgeService {
         return StayInfo.from(locked);
     }
 
-    /** 같은 자리이고 이탈 확정을 기다리지 않으면 판정 없이 끝낸다. 확정 대기 중에는 같은 자리여도 확정 검사를 해야 한다. */
-    private static boolean isSettledSameStay(SeniorStayState state, Double newLat, Double newLng) {
-        return isSameStay(state, newLat, newLng) && state.getPendingExitSince() == null;
+    /**
+     * 판정 없이 끝낼지. 이미 반영한 위치나 그보다 먼저 잰 위치(LLD-0218), 또는 같은 자리이고 이탈 확정을 기다리지 않는
+     * 위치다. 확정 대기 중에는 같은 자리여도 확정 검사를 해야 한다(LLD-0192).
+     */
+    private static boolean isSettled(SeniorStayState state, LocationUpdateRequest request, long receivedAtMs) {
+        if (state == null) {
+            return false;
+        }
+        if (state.isChangedAtOrAfter(request.deviceId(), request.sessionId(), request.seq(), request.tsMs(),
+                receivedAtMs)) {
+            return true;
+        }
+        return isSameStay(state, request.resolvedLatitude(), request.resolvedLongitude())
+                && state.getPendingExitSince() == null;
+    }
+
+    /** 이 위치가 행을 바꿨다고 남긴다. 재전송은 측정 식별자로, 먼저 잰 위치는 순서 시각으로 알아본다(LLD-0218). */
+    private static void markChangedBy(SeniorStayState state, LocationUpdateRequest request, long receivedAtMs) {
+        state.markChangedBy(request.deviceId(), request.sessionId(), request.seq(), request.tsMs(), receivedAtMs);
     }
 
     private static boolean isSameStay(SeniorStayState state, Double newLat, Double newLng) {
