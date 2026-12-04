@@ -98,7 +98,8 @@ public final class NotificationContracts {
         put(NotificationType.ALBUM_LIKED, both, req("entityId", ALBUM_ID));
         put(NotificationType.ALBUM_UNLOCKED, guardian, req("entityId", ALBUM_ID), req("seniorId", MEMBER_ID),
                 cond("seniorDisplayName", NONE, "시니어 이름이 있을 때만. 없으면 대체 문구로 보내고 키를 뺀다(LLD-0066 6절)"),
-                req("remainingLockedCount", NONE));
+                rule("remainingLockedCount", Presence.OPTIONAL, NONE,
+                        "앱은 푸시 data로 읽지 않는다. 알림센터 목록은 알림 행의 remaining_locked_count 컬럼에서 읽는다"));
         put(NotificationType.ALBUM_ALL_VIEWED, guardian, req("seniorId", MEMBER_ID));
         put(NotificationType.ALBUM_OPENED_BY_SENIOR, senior, req("entityId", ALBUM_ID));
         // 위듀케어는 /post?postId= 를 /post/<id> 로 바꿔 연다.

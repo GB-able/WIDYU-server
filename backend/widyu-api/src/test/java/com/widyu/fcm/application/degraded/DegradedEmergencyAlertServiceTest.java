@@ -8,8 +8,11 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.application.FcmDeliveryProperties;
+import com.widyu.fcm.dto.FcmSendDto;
 import com.widyu.fcm.dto.NotificationCopy;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
@@ -25,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -121,6 +125,43 @@ class DegradedEmergencyAlertServiceTest {
     }
 
     @Test
+    @DisplayName("이름 있는 스냅샷으로 적재한 항목을 보내면 시니어 이름을 싣고 알림 계약을 지킨다")
+    void 이름_있는_스냅샷으로_적재한_항목은_시니어_이름을_싣고_보낸다() {
+        // given
+        given(marker.tryMark(SENIOR_ID)).willReturn(true);
+        given(snapshots.find(SENIOR_ID)).willReturn(Optional.of(snapshot(1)));
+        given(redis.opsForStream()).willReturn(stream);
+
+        // when
+        service(new SimpleMeterRegistry()).alertWithoutDatabase(SENIOR_ID, MEASURED_AT);
+
+        // then
+        FcmSendDto message = sentMessage();
+        assertThat(message.data()).containsEntry("seniorName", "김시니어");
+        assertThat(FcmContractAssertions.violations(message, Recipient.GUARDIAN)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(message, Recipient.GUARDIAN)).isTrue();
+    }
+
+    @Test
+    @DisplayName("이름 없는 스냅샷으로 적재한 항목을 보내면 시니어 이름 키만 빼고 알림 계약을 지킨다")
+    void 이름_없는_스냅샷으로_적재한_항목은_이름_키_없이_보낸다() {
+        // given
+        given(marker.tryMark(SENIOR_ID)).willReturn(true);
+        given(snapshots.find(SENIOR_ID)).willReturn(Optional.of(new EmergencyRecipientSnapshot(null, null,
+                List.of(new EmergencyRecipientSnapshot.Recipient(101L, 201L, "token-1")))));
+        given(redis.opsForStream()).willReturn(stream);
+
+        // when
+        service(new SimpleMeterRegistry()).alertWithoutDatabase(SENIOR_ID, MEASURED_AT);
+
+        // then
+        FcmSendDto message = sentMessage();
+        assertThat(message.data()).doesNotContainKey("seniorName");
+        assertThat(FcmContractAssertions.violations(message, Recipient.GUARDIAN)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(message, Recipient.GUARDIAN)).isTrue();
+    }
+
+    @Test
     @DisplayName("Redis에 쓰지 못해도 예외를 밖으로 내지 않고 실패 수만 센다")
     void Redis에_쓰지_못해도_예외를_밖으로_내지_않는다() {
         // given
@@ -131,6 +172,15 @@ class DegradedEmergencyAlertServiceTest {
         assertThatCode(() -> service(meterRegistry).alertWithoutDatabase(SENIOR_ID, MEASURED_AT))
                 .doesNotThrowAnyException();
         assertThat(meterRegistry.counter("fcm.degraded.skipped", "reason", "redis_error").count()).isEqualTo(1.0);
+    }
+
+    /** 적재한 스트림 항목을 소비자와 같은 변환으로 발송 메시지로 만든다. 적재와 발송 두 단계를 함께 본다(LLD-0198 5.3). */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private FcmSendDto sentMessage() {
+        ArgumentCaptor<MapRecord> captor = ArgumentCaptor.forClass(MapRecord.class);
+        then(stream).should().add(captor.capture());
+        MapRecord<String, Object, Object> enqueued = captor.getValue().withId(RecordId.of("1760000000000-0"));
+        return DegradedDelivery.from(enqueued).toFcmDelivery().message();
     }
 
     private DegradedEmergencyAlertService service(SimpleMeterRegistry meterRegistry) {

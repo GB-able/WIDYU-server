@@ -8,6 +8,8 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 
+import com.widyu.fcm.FcmContractAssertions;
+import com.widyu.fcm.NotificationContracts.Recipient;
 import com.widyu.fcm.application.FcmService;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.dto.FcmSendDto;
@@ -115,6 +117,44 @@ class MedicineScheduleNotificationListenerTest {
                 .isEqualTo("김할머니 님의 약 복용 인증이 아직 확인되지 않았어요.");
         assertThat(guardianCaptor.getValue().dataForEnqueue(guardianCaptor.getValue().eventId()))
                 .containsEntry("deepLink", "/goal/medicine?seniorId=1");
+    }
+
+    @Test
+    @DisplayName("보호자 복약 미인증 알림의 seniorId는 시니어 프로필 ID가 아니라 시니어 회원 ID를 싣는다")
+    void 보호자_복약_미인증_알림의_seniorId는_시니어_회원_ID다() {
+        // given
+        Member senior = Member.createMember(MemberType.SENIOR, "김할머니", "01011112222");
+        ReflectionTestUtils.setField(senior, "id", 1L);
+        Family family = Family.createFamily("ABCDEF");
+        ReflectionTestUtils.setField(family, "id", 100L);
+        SeniorProfile profile = SeniorProfile.createSeniorProfile(senior, family, "서울", "INVITE1",
+                LocalDate.of(1950, 1, 1));
+        // 두 ID가 같으면 어느 쪽을 실어도 통과하므로 서로 다른 값으로 둔다.
+        ReflectionTestUtils.setField(profile, "id", 900L);
+        ReflectionTestUtils.setField(senior, "seniorProfile", profile);
+        Member guardian = Member.createMember(MemberType.GUARDIAN, "김보호", "01033334444");
+        ReflectionTestUtils.setField(guardian, "id", 2L);
+        MedicineSchedule schedule = MedicineSchedule.create(senior, LocalTime.of(8, 0));
+        ReflectionTestUtils.setField(schedule, "id", 15L);
+        given(medicineScheduleRepository.findByAlarmTimeAndStatusEffectiveOn(any(), eq(Status.ACTIVE), any()))
+                .willReturn(List.of(schedule));
+        given(medicationProofRepository.findVerifiedScheduleIds(any(), any())).willReturn(List.of());
+        given(familyMembershipRepository.findAllByFamilyIdWithGuardian(100L))
+                .willReturn(List.of(FamilyMembership.createMembership(family, guardian)));
+
+        // when
+        listener.checkMedicineSchedulesAt(LocalDateTime.of(2026, 10, 2, 8, 30));
+
+        // then
+        ArgumentCaptor<FcmSendDto> guardianCaptor = ArgumentCaptor.forClass(FcmSendDto.class);
+        then(fcmService).should().sendMessageToUser(eq(2L), guardianCaptor.capture());
+        FcmSendDto message = guardianCaptor.getValue();
+        assertThat(FcmContractAssertions.enqueued(message))
+                .containsEntry("seniorId", "1")
+                .containsEntry("entityId", "15")
+                .containsEntry("deepLink", "/goal/medicine?seniorId=1");
+        assertThat(FcmContractAssertions.violations(message, Recipient.GUARDIAN)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(message, Recipient.GUARDIAN)).isTrue();
     }
 
     @Test

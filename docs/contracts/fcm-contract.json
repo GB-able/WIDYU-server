@@ -178,8 +178,9 @@
           "presence" : "REQUIRED"
         },
         "remainingLockedCount" : {
+          "condition" : "앱은 푸시 data로 읽지 않는다. 알림센터 목록은 알림 행의 remaining_locked_count 컬럼에서 읽는다",
           "idKind" : "NONE",
-          "presence" : "REQUIRED"
+          "presence" : "OPTIONAL"
         },
         "seniorDisplayName" : {
           "condition" : "시니어 이름이 있을 때만. 없으면 대체 문구로 보내고 키를 뺀다(LLD-0066 6절)",
