@@ -83,8 +83,7 @@ public class LocationJudgeService {
                             System.currentTimeMillis()));
         }
 
-        StayInfo stayInfo = decideStay(current, request.resolvedLatitude(), request.resolvedLongitude(), seniorMember,
-                request.tsMs(), receivedAtMs);
+        StayInfo stayInfo = decideStay(current, request, seniorMember, receivedAtMs);
 
         return LocationUpdateResponse.of(
                 memberId,
@@ -115,16 +114,18 @@ public class LocationJudgeService {
      *
      * <p>같은 회원의 처리는 JVM 순서 잠금이 한 번에 하나씩 보내고, DB 행 잠금은 상태를 바꾸는 순간의 마지막 방어선이다.
      */
-    private StayInfo decideStay(SeniorStayState current, Double newLat, Double newLng, Member member, Long tsMs,
+    private StayInfo decideStay(SeniorStayState current, LocationUpdateRequest request, Member member,
                                 long receivedAtMs) {
         Long memberId = member.getId();
-        if (isSettled(current, newLat, newLng, tsMs, receivedAtMs)) {
+        Double newLat = request.resolvedLatitude();
+        Double newLng = request.resolvedLongitude();
+        if (isSettled(current, request, receivedAtMs)) {
             log.debug("판정 생략(같은 자리이거나 이미 반영한 위치) - memberId: {}", memberId);
             return StayInfo.from(current);
         }
 
         SeniorStayState locked = stayStateService.lockForChange(memberId).orElse(null);
-        if (isSettled(locked, newLat, newLng, tsMs, receivedAtMs)) {
+        if (isSettled(locked, request, receivedAtMs)) {
             return StayInfo.from(locked);
         }
 
@@ -139,11 +140,11 @@ public class LocationJudgeService {
         String previousLocationType = null;
         if (locked == null) {
             SeniorStayState first = SeniorStayState.start(memberId, newLat, newLng, now, locationType, locationName);
-            first.markChangedBy(tsMs, receivedAtMs);
+            markChangedBy(first, request, receivedAtMs);
             locked = stayStateService.create(first);
         } else {
             // 여기서부터는 모든 경로(대기 시작과 유지, 취소, 이동)가 행을 쓴다.
-            locked.markChangedBy(tsMs, receivedAtMs);
+            markChangedBy(locked, request, receivedAtMs);
             previousLocationType = locked.getLocationType();
             boolean leavingZone = previousLocationType != null && locationType == null;
             if (leavingZone && locked.holdExit(now, Duration.ofSeconds(exitConfirmSec))) {
@@ -166,15 +167,21 @@ public class LocationJudgeService {
      * 판정 없이 끝낼지. 이미 반영한 위치나 그보다 먼저 잰 위치(LLD-0218), 또는 같은 자리이고 이탈 확정을 기다리지 않는
      * 위치다. 확정 대기 중에는 같은 자리여도 확정 검사를 해야 한다(LLD-0192).
      */
-    private static boolean isSettled(SeniorStayState state, Double newLat, Double newLng, Long tsMs,
-                                     long receivedAtMs) {
+    private static boolean isSettled(SeniorStayState state, LocationUpdateRequest request, long receivedAtMs) {
         if (state == null) {
             return false;
         }
-        if (state.isChangedAtOrAfter(tsMs, receivedAtMs)) {
+        if (state.isChangedAtOrAfter(request.deviceId(), request.sessionId(), request.seq(), request.tsMs(),
+                receivedAtMs)) {
             return true;
         }
-        return isSameStay(state, newLat, newLng) && state.getPendingExitSince() == null;
+        return isSameStay(state, request.resolvedLatitude(), request.resolvedLongitude())
+                && state.getPendingExitSince() == null;
+    }
+
+    /** 이 위치가 행을 바꿨다고 남긴다. 재전송은 측정 식별자로, 먼저 잰 위치는 순서 시각으로 알아본다(LLD-0218). */
+    private static void markChangedBy(SeniorStayState state, LocationUpdateRequest request, long receivedAtMs) {
+        state.markChangedBy(request.deviceId(), request.sessionId(), request.seq(), request.tsMs(), receivedAtMs);
     }
 
     private static boolean isSameStay(SeniorStayState state, Double newLat, Double newLng) {

@@ -965,7 +965,7 @@ erDiagram
 - 이동 경로 `location:trail:{seniorId}` List(최대 900점), 점마다 측정 시각을 담고 조회 때 최근 15분만 돌려준다
 
 ### 체류, 안전구역 판정 상태 (SeniorStayState)
-- 테이블 `senior_stay_state`, PK `member_id`(회원당 1행). 체류 시작 지점 좌표와 시각, 안전구역 종류와 이름, 안전구역 상태가 바뀐 시각(`zone_changed_at`, 보호자 체류 시간 기준, LLD-0191), 30분 알림 묶음(`alert_state` VARCHAR `EXITED`/`RETURNED`, `alert_until`), 이탈 확정 대기 시작 시각(`pending_exit_since`, LLD-0192), 이 행을 마지막으로 바꾼 위치의 앱 측정 시각과 순서 시각(`changed_by_ts_ms`, `changed_by_order_ms`, LLD-0218)
+- 테이블 `senior_stay_state`, PK `member_id`(회원당 1행). 체류 시작 지점 좌표와 시각, 안전구역 종류와 이름, 안전구역 상태가 바뀐 시각(`zone_changed_at`, 보호자 체류 시간 기준, LLD-0191), 30분 알림 묶음(`alert_state` VARCHAR `EXITED`/`RETURNED`, `alert_until`), 이탈 확정 대기 시작 시각(`pending_exit_since`, LLD-0192), 이 행을 마지막으로 바꾼 위치의 측정 식별자와 순서 시각(`changed_by_device_id`, `changed_by_session_id`, `changed_by_seq`, `changed_by_order_ms`, LLD-0218)
 - 위치 처리 트랜잭션 안에서 알림 Outbox와 함께 커밋, 롤백된다. 같은 자리(30m 안) 위치는 쓰지 않고, 바뀔 때만 행을 잠근다(LLD-0141, ADR-0044)
 - 예전 Redis `location:stay:{id}`, `safezone:alert:{id}`를 대체한다. 탈퇴, 비활성 회원 정리 때 지운다
 
@@ -991,7 +991,7 @@ erDiagram
 | 2026-11-14 | ENUM 18개 테이블(`member`, `payment`, `fcm_outbox` 등), CHECK 17개 테이블(`incident`, `study_participation`, `senior_stay_state` 등) | native ENUM 컬럼 23개를 VARCHAR로 바꾸고, enum 값 CHECK 제약 31개를 지운다 (LLD-0155). 이후 enum 값 추가에 스키마 변경이 필요 없다 | `db/migration/V2__enum_columns_to_varchar.sql` |
 | 2026-11-12 | `activity_window` | 신규 테이블 (LLD-0138). 손목 움직임 5초 구간의 샘플 수·크기 합계·제곱합과 상태(`REST`/`LOW`/`ACTIVE`, VARCHAR). `sensor_batch.original_batch_id` 인덱스 추가. 운영 구축 때 적용 | `scripts/mysql/create_activity_window.sql` |
 | 2026-11-12 | `member`, `member_withdrawal_request` | `member.withdrawn_at` 추가와 기존 탈퇴자 백필, 어르신 탈퇴 요청 신규 테이블(`status` VARCHAR), `admin_audit_log.action` 값 2개 추가 (LLD-0137). 운영 구축 때 적용 | `scripts/mysql/alter_member_withdrawn_at.sql`, `scripts/mysql/create_member_withdrawal_request.sql`, `scripts/mysql/alter_admin_audit_log_action.sql` |
-| 2026-12-02 | `senior_stay_state` | `changed_by_ts_ms`, `changed_by_order_ms` BIGINT NULL 추가 (LLD-0218). 이 행을 마지막으로 바꾼 위치의 `ts_ms` 원본(같은 측정의 재전송 판별)과 순서 시각 `min(ts_ms, 받은 시각)`(먼저 잰 위치 판별). 기존 행 NULL | `db/migration/V20__senior_stay_state_changed_by_ts.sql` |
+| 2026-12-02 | `senior_stay_state` | `changed_by_device_id`, `changed_by_session_id` VARCHAR(64) NULL, `changed_by_seq`, `changed_by_order_ms` BIGINT NULL 추가 (LLD-0218). 이 행을 마지막으로 바꾼 위치의 측정 식별자(위치 원본 멱등 키와 같음, 같은 측정의 재전송 판별)와 순서 시각 `min(ts_ms, 받은 시각)`(먼저 잰 위치 판별). 기존 행 NULL | `db/migration/V20__senior_stay_state_changed_by.sql` |
 | 2026-12-02 | `data_purge_log` | `failed_objects BIGINT NULL` 추가 (LLD-0136 3단계). S3 원문을 지우지 못해 남긴 `sensor_batch` 행 수, 원문이 없는 테이블과 세기만 한 행, 기존 행은 NULL | `db/migration/V19__data_purge_log_failed_objects.sql` |
 | 2026-12-01 | `data_purge_log` | `deleted_rows BIGINT NULL`, `capped BIT(1) NULL` 추가 (LLD-0136 2단계). 실제로 지운 행 수와 하룻밤 상한 도달 여부, 세기만 한 행과 기존 행은 NULL | `db/migration/V18__data_purge_log_deleted_rows.sql` |
 | 2026-11-12 | `data_purge_log` | 신규 테이블 (LLD-0136). 보관 기간 정리 작업의 날짜·테이블별 대상 건수·참가자 제외 건수. 회원 ID 없음. 운영 구축 때 적용 | `scripts/mysql/create_data_purge_log.sql` |

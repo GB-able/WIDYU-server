@@ -321,7 +321,7 @@ class StayStateOutboxAtomicityTest {
             assertThat(late.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.REQUEST);
             SeniorStayState state = stayStateRepository.findById(seniorId).orElseThrow();
             assertThat(state.getPendingExitSince()).isNull();
-            assertThat(state.getChangedByTsMs()).isEqualTo(now - 10_000);
+            assertThat(state.getChangedByOrderMs()).isEqualTo(now - 10_000);
             assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isZero();
             org.mockito.BDDMockito.then(seniorLocationRepository).should(org.mockito.Mockito.times(3))
                     .save(any(SeniorLocation.class));
@@ -426,7 +426,7 @@ class StayStateOutboxAtomicityTest {
     }
 
     @Test
-    @DisplayName("같은 자리(30m) 위치는 반영한 위치 시각도 쓰지 않는다")
+    @DisplayName("같은 자리(30m) 위치는 행을 바꾼 위치로 남지 않는다")
     void 같은_자리_위치는_반영한_위치_시각을_쓰지_않는다() {
         // given
         long now = System.currentTimeMillis();
@@ -437,7 +437,7 @@ class StayStateOutboxAtomicityTest {
         ingestService.applyRealtime(fix(seniorId, NEAR_HOME_LAT, now - 10_000), seniorId);
 
         // then
-        assertThat(stayStateRepository.findById(seniorId).orElseThrow().getChangedByTsMs()).isEqualTo(now - 20_000);
+        assertThat(stayStateRepository.findById(seniorId).orElseThrow().getChangedByOrderMs()).isEqualTo(now - 20_000);
     }
 
     @Test
