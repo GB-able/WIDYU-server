@@ -76,7 +76,8 @@ API, STOMP 형식 변경 없음. ACK 결과의 경우만 하나 는다.
 판별 규칙(`SeniorStayState`):
 
 - 같은 측정: `device_id`, `session_id`, `seq`가 세 칸과 모두 같다. 늘 적용한다. 잰 시각으로 알아보지 않는 이유는 5.1 「기기 시계 오류」
-- 먼저 잰 위치: 같은 측정이 아니고 `min(ts_ms, 이 위치의 받은 시각) <= changed_by_order_ms`. 순서 시각이 같은 다른 측정도 거른다. 서버는 `seq` 순서에 기대지 않으므로(ADR-0041) 같은 순간의 두 측정은 앞뒤를 가릴 수 없다. 판정하면 같은 순간에 잰 밖 위치 두 건이 모두 Redis 쓰기에 실패한 뒤 첫 건의 재전송이 새 측정 없이 이탈을 확정할 수 있고(Codex 검수 5회차), 거르면 그 순간의 측정 하나를 건너뛸 뿐이다
+- 먼저 잰 위치: `min(ts_ms, 이 위치의 받은 시각) < changed_by_order_ms`. 판정도 최신 위치 반영도 하지 않고 `SKIPPED`
+- 같은 순간에 잰 다른 측정: 순서 시각이 `changed_by_order_ms`와 같다. 서버는 `seq` 순서에 기대지 않으므로(ADR-0041) 앞뒤를 가릴 수 없다. 판정하면 같은 순간에 잰 밖 위치 두 건이 모두 Redis 쓰기에 실패한 뒤 첫 건의 재전송이 새 측정 없이 이탈을 확정할 수 있어(Codex 검수 5회차) 판정하지 않는다. 생략(`SKIPPED`)으로 답하면 회원 우편함(`MemberLocationMailbox.covers`, 같거나 늦은 시각의 결과로 대기 위치를 끝냄, LLD-0144)이 같은 시각에 기다리던 처음 위치의 재전송까지 생략으로 끝내 최신 위치가 복구되지 않으므로(Codex 검수 7회차) 같은 측정의 재전송처럼 최신 위치 반영은 하고 `APPLIED`
 - 어느 쪽이든 값이 없으면 비교하지 않는다(지금 동작)
 
 ### 5.1 #1179 시험 구현에서 틈이 생긴 네 가지
@@ -115,7 +116,7 @@ API, STOMP 형식 변경 없음. ACK 결과의 경우만 하나 는다.
 
 새 오류 코드 없음. 위치의 `device_id`, `session_id`가 64자를 넘으면 칸(`VARCHAR(64)`, utf8mb4)에 담을 수 없어 판정 커밋이 실패하고 재전송해도 같으므로, 수신 검증에서 기존 입력 오류(`LOCATION_FIX_INVALID`, ACK `REJECTED`)로 거절한다(`LocationIngestService.validate`, 위치 원본 `location_fix`의 칸 길이와 같다). MySQL 길이는 문자 수라 Java `String` 길이(UTF-16 단위)가 아니라 코드 포인트로 센다(Codex 검수 6회차).
 
-같은 순간에 잰 다른 측정이 `SKIPPED`로 끝나도 Redis에 반영되지 않은 처음 위치는 잃지 않는다. 회원 순서 잠금(우편함)은 순서 시각이 엄격히 이른 위치만 밀어내므로(`MemberLocationSequencer`, 같은 시각 재전송은 차례를 기다림) 처음 위치의 재전송은 같은 측정으로 판정 없이 최신 위치에 반영된다(`StayStateOutboxAtomicityTest`). 칸 쓰기는 판정 트랜잭션 안에서 상태, Outbox와 함께 커밋, 롤백된다. 롤백되면 칸도 이전 값이라, 그 위치의 재전송은 다시 판정한다(지금과 같다).
+같은 순간에 잰 다른 측정은 판정 없이 최신 위치에 반영되므로(5절 판별 규칙), 우편함이 같은 시각에 기다리던 처음 위치의 재전송을 그 결과로 끝내도 최신 위치는 같은 순간의 좌표로 복구된다(`StayStateOutboxAtomicityTest`는 순차 호출로 확인, 우편함 동시 경로는 `MemberLocationMailbox`의 `covers` 규칙에 기댄다). 칸 쓰기는 판정 트랜잭션 안에서 상태, Outbox와 함께 커밋, 롤백된다. 롤백되면 칸도 이전 값이라, 그 위치의 재전송은 다시 판정한다(지금과 같다).
 
 | 상황 | 결과 |
 | --- | --- |
@@ -131,9 +132,9 @@ API, STOMP 형식 변경 없음. ACK 결과의 경우만 하나 는다.
 - [x] 대기 중 밖 위치의 Redis 쓰기가 실패한 뒤 확정 시간이 지나 그보다 먼저 잰 밖 위치가 늦게 와도 확정하지 않는다
 - [x] 기기 시계가 앞서 미래 시각으로 잰 밖 위치도 Redis 쓰기가 실패한 뒤 확정 시간이 지나 재전송되면 확정하지 않는다
 - [x] 같은 자리 위치는 칸을 쓰지 않는다. 같은 자리 위치의 Redis 쓰기가 실패한 뒤 늦게 온 밖 위치가 연 대기는 그 같은 자리 위치의 재전송이 지우고 알림이 없다(5.3 한계의 회복 경로)
-- [x] 순서 시각이 행과 같은 다른 측정은 먼저 잰 위치로 거른다(`SeniorStayStateChangeOrderTest`)
+- [x] 순서 시각이 행과 같은 다른 측정은 판정하지 않고 생략하지도 않는다(`SeniorStayStateChangeOrderTest`)
 - [x] v2 위치의 기기나 세션 식별자가 64자를 넘으면 판정 없이 `REJECTED`, 이모지 33자(UTF-16 66단위)는 거절하지 않음(`RealtimeLocationServiceTest`)
-- [x] 같은 순간에 잰 다른 측정이 생략된 뒤 처음 위치의 재전송이 최신 위치를 복구한다(`StayStateOutboxAtomicityTest`)
+- [x] 같은 순간에 잰 다른 측정과 처음 위치의 재전송은 판정 없이 최신 위치에 반영되고 확정 시간이 지나도 이탈을 확정하지 않는다(`StayStateOutboxAtomicityTest`)
 - [x] 같은 측정, 먼저 잰 위치, 늦게 잰 위치, 미래 시각 행(시계 보정 뒤 더 늦게 잰 위치 포함), 잰 시각은 같지만 seq나 세션이 다른 측정, 식별자와 시각 없음의 판별 규칙(`SeniorStayStateChangeOrderTest`)
 - [x] 빈 MySQL에 V1~V20을 적용하면 엔티티 스키마 검증을 통과한다(`FlywayMigrationMySqlTest`)
 - [x] `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다

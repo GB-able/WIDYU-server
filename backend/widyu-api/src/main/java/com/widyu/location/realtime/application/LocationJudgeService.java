@@ -73,11 +73,10 @@ public class LocationJudgeService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "탈퇴했거나 이용이 정지된 시니어입니다.");
         }
 
-        // 커밋한 판정에 이미 반영한 위치보다 먼저(또는 같은 순간에) 잰 다른 측정이다. 커밋 뒤 Redis 최신 위치 쓰기가
-        // 실패해 Redis 순서 검사를 통과한 옛 위치라, 판정도 최신 위치 반영도 하지 않고 생략으로 답한다(LLD-0218).
+        // 커밋한 판정에 이미 반영한 위치보다 먼저 잰 위치다. 커밋 뒤 Redis 최신 위치 쓰기가 실패해 Redis 순서 검사를
+        // 통과한 옛 위치라, 판정도 최신 위치 반영도 하지 않고 생략으로 답한다(LLD-0218).
         SeniorStayState current = stayStateService.find(memberId).orElse(null);
-        if (current != null && current.isChangedAfter(request.deviceId(), request.sessionId(), request.seq(),
-                request.tsMs(), receivedAtMs)) {
+        if (current != null && current.isChangedAfter(request.tsMs(), receivedAtMs)) {
             log.debug("판정 생략(판정에 반영한 위치보다 먼저 잰 위치) - memberId: {}", memberId);
             return LocationUpdateResponse.received(memberId, request.resolvedLatitude(), request.resolvedLongitude(),
                     LocationFreshness.of(request.tsMs(), receivedAtMs, LocationSource.REQUEST,
@@ -109,7 +108,7 @@ public class LocationJudgeService {
      * - 안전구역 안에서 밖으로 찍히면 바로 옮기지 않고 {@link #exitConfirmSec} 동안 계속 밖일 때 이탈로 확정한다. 그 전에
      *   다시 안으로 찍히면 아무 알림 없이 확정 대기만 지운다(LLD-0192).
      *
-     * - 이 행을 마지막으로 바꾼 위치와 같은 측정은 다시 판정하지 않는다. 커밋 뒤 Redis 최신 위치 쓰기가 실패해 같은 위치가
+     * - 이 행을 마지막으로 바꾼 위치와 같은 측정이나 같은 순간에 잰 측정은 다시 판정하지 않는다. 커밋 뒤 Redis 최신 위치 쓰기가 실패해 같은 위치가
      *   재전송돼도 상태와 확정 대기가 바뀌지 않고, 호출자가 최신 위치 반영만 다시 한다. 그보다 먼저 잰 위치는 {@link #judge}가
      *   이 메서드 전에 거른다(LLD-0218).
      *

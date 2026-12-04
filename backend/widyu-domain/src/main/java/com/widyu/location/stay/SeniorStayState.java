@@ -172,30 +172,35 @@ public class SeniorStayState extends BaseTimeEntity {
     }
 
     /**
-     * 이 행을 바꾼 위치와 같은 측정({@code device_id}, {@code session_id}, {@code seq}가 모두 같다)이거나 그보다 먼저 잰
-     * 위치라 다시 판정하지 않을지(LLD-0218). 같은 측정은 커밋 뒤 Redis 최신 위치 쓰기가 실패해 다시 온 재전송이다.
+     * 이 행을 바꾼 위치와 같은 측정({@code device_id}, {@code session_id}, {@code seq}가 모두 같다)이거나, 그보다 먼저 또는
+     * 같은 순간에 잰 위치라 다시 판정하지 않을지(LLD-0218). 같은 측정은 커밋 뒤 Redis 최신 위치 쓰기가 실패해 다시 온
+     * 재전송이다. 순서 시각이 같은 다른 측정은 앞뒤를 가릴 수 없다(서버는 {@code seq} 순서에 기대지 않는다, ADR-0041).
+     * 판정하면 옛 측정의 재전송으로 이탈을 확정할 수 있으므로 판정하지 않고, 같은 순간의 좌표라 최신 위치 반영은 한다.
      * 식별자나 시각이 없으면 그 비교는 하지 않는다.
      */
     public boolean isChangedAtOrAfter(String deviceId, String sessionId, Long seq, Long tsMs, long receivedAtMs) {
         if (isSameMeasurement(deviceId, sessionId, seq)) {
             return true;
         }
-        return isChangedAfter(deviceId, sessionId, seq, tsMs, receivedAtMs);
-    }
-
-    /**
-     * 이 행을 바꾼 위치와 다른 측정이면서 그보다 먼저, 또는 같은 순간에 잰 위치인지(LLD-0218). Redis 최신 위치와 같은 순서
-     * 시각으로 비교한다. 원본 시각으로 비교하면 시계가 앞서던 기기가 보정된 뒤 실제로 더 늦게 잰 위치를 먼저 잰 것으로 본다.
-     * 순서 시각이 같은 다른 측정도 거른다. 서버는 {@code seq} 순서에 기대지 않으므로(ADR-0041) 같은 순간의 두 측정은 앞뒤를
-     * 가릴 수 없고, 거르면 그 순간의 측정 하나를 건너뛸 뿐이지만 판정하면 옛 측정의 재전송으로 이탈을 확정할 수 있다.
-     * 같은 측정의 재전송은 최신 위치 반영을 다시 해야 하므로 여기서 거르지 않는다. 시각이 없으면 false다.
-     */
-    public boolean isChangedAfter(String deviceId, String sessionId, Long seq, Long tsMs, long receivedAtMs) {
         Long order = orderAt(tsMs, receivedAtMs);
-        if (order == null || changedByOrderMs == null || isSameMeasurement(deviceId, sessionId, seq)) {
+        if (order == null || changedByOrderMs == null) {
             return false;
         }
         return order <= changedByOrderMs;
+    }
+
+    /**
+     * 이 행을 바꾼 위치보다 먼저 잰 위치인지(LLD-0218). 판정도 최신 위치 반영도 하지 않는다. Redis 최신 위치와 같은 순서
+     * 시각으로 비교한다. 원본 시각으로 비교하면 시계가 앞서던 기기가 보정된 뒤 실제로 더 늦게 잰 위치를 먼저 잰 것으로 본다.
+     * 같은 순간에 잰 위치는 여기서 거르지 않는다. 생략으로 답하면 회원 우편함이 같은 시각에 기다리던 다른 위치(Redis에
+     * 반영되지 않은 위치의 재전송일 수 있다)까지 생략으로 끝낸다(LLD-0144). 시각이 없으면 false다.
+     */
+    public boolean isChangedAfter(Long tsMs, long receivedAtMs) {
+        Long order = orderAt(tsMs, receivedAtMs);
+        if (order == null || changedByOrderMs == null) {
+            return false;
+        }
+        return order < changedByOrderMs;
     }
 
     private boolean isSameMeasurement(String deviceId, String sessionId, Long seq) {

@@ -297,8 +297,8 @@ class StayStateOutboxAtomicityTest {
     }
 
     @Test
-    @DisplayName("밖 위치의 최신 위치 쓰기가 실패한 뒤 같은 순간에 잰 다른 밖 위치는 생략되고, 처음 위치가 재전송되면 판정 없이 최신 위치에 반영된다")
-    void 같은_순간의_다른_측정은_생략되고_처음_위치의_재전송이_최신_위치를_복구한다() {
+    @DisplayName("밖 위치의 최신 위치 쓰기가 실패한 뒤 같은 순간에 잰 다른 밖 위치와 처음 위치의 재전송은 판정 없이 최신 위치에 반영되고, 확정 시간이 지나도 이탈을 확정하지 않는다")
+    void 같은_순간의_측정은_판정_없이_최신_위치에_반영된다() {
         // given
         Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
         ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 60L);
@@ -313,16 +313,22 @@ class StayStateOutboxAtomicityTest {
             assertThatThrownBy(() -> ingestService.applyRealtime(first, seniorId))
                     .isInstanceOf(RedisConnectionFailureException.class);
 
-            // when: 같은 순간에 잰 다른 측정(seq만 다름)이 오고, 이어 ACK를 못 받은 처음 위치가 재전송된다
+            // when: 같은 순간에 잰 다른 측정(seq만 다름)이 오고, 확정 시간이 지나 ACK를 못 받은 처음 위치가 재전송된다.
+            // 우편함은 같은 시각에 기다리던 위치를 앞 작업의 결과로 끝내므로(LLD-0144), 다른 측정이 생략으로 끝나면 처음
+            // 위치의 재전송도 생략으로 끝나 최신 위치가 복구되지 않는다. 그래서 다른 측정도 최신 위치에 반영한다.
             LocationUpdateResponse sameMoment =
                     ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 20_000), seniorId);
+            ageExitHold(seniorId);
             LocationUpdateResponse resent = ingestService.applyRealtime(first, seniorId);
 
-            // then: 다른 측정은 최신 위치를 쓰지 않고, 재전송이 최신 위치를 복구한다
-            assertThat(sameMoment.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.REQUEST);
+            // then
+            assertThat(sameMoment.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.LATEST);
             assertThat(resent.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.LATEST);
-            assertThat(stayStateRepository.findById(seniorId).orElseThrow().getChangedBySeq()).isEqualTo(first.seq());
-            org.mockito.BDDMockito.then(seniorLocationRepository).should(org.mockito.Mockito.times(3))
+            SeniorStayState state = stayStateRepository.findById(seniorId).orElseThrow();
+            assertThat(state.getChangedBySeq()).isEqualTo(first.seq());
+            assertThat(state.getPendingExitSince()).isNotNull();
+            assertThat(alerts(seniorId, "SAFE_ZONE_EXITED")).isZero();
+            org.mockito.BDDMockito.then(seniorLocationRepository).should(org.mockito.Mockito.times(4))
                     .save(any(SeniorLocation.class));
         } finally {
             ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 0L);
