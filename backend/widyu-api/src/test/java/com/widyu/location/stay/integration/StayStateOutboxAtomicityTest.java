@@ -297,6 +297,39 @@ class StayStateOutboxAtomicityTest {
     }
 
     @Test
+    @DisplayName("밖 위치의 최신 위치 쓰기가 실패한 뒤 같은 순간에 잰 다른 밖 위치는 생략되고, 처음 위치가 재전송되면 판정 없이 최신 위치에 반영된다")
+    void 같은_순간의_다른_측정은_생략되고_처음_위치의_재전송이_최신_위치를_복구한다() {
+        // given
+        Object judgeTarget = AopTestUtils.getUltimateTargetObject(judgeService);
+        ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 60L);
+        try {
+            long now = System.currentTimeMillis();
+            Long seniorId = seniorWithGuardianAndHome();
+            ingestService.applyRealtime(fix(seniorId, HOME_LAT, now - 30_000), seniorId);
+            willThrow(new RedisConnectionFailureException("down"))
+                    .willReturn(null)
+                    .given(seniorLocationRepository).save(any(SeniorLocation.class));
+            LocationUpdateRequest first = fix(seniorId, AWAY_LAT, now - 20_000);
+            assertThatThrownBy(() -> ingestService.applyRealtime(first, seniorId))
+                    .isInstanceOf(RedisConnectionFailureException.class);
+
+            // when: 같은 순간에 잰 다른 측정(seq만 다름)이 오고, 이어 ACK를 못 받은 처음 위치가 재전송된다
+            LocationUpdateResponse sameMoment =
+                    ingestService.applyRealtime(fix(seniorId, AWAY_LAT, now - 20_000), seniorId);
+            LocationUpdateResponse resent = ingestService.applyRealtime(first, seniorId);
+
+            // then: 다른 측정은 최신 위치를 쓰지 않고, 재전송이 최신 위치를 복구한다
+            assertThat(sameMoment.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.REQUEST);
+            assertThat(resent.locationSource()).isEqualTo(com.widyu.location.realtime.dto.LocationSource.LATEST);
+            assertThat(stayStateRepository.findById(seniorId).orElseThrow().getChangedBySeq()).isEqualTo(first.seq());
+            org.mockito.BDDMockito.then(seniorLocationRepository).should(org.mockito.Mockito.times(3))
+                    .save(any(SeniorLocation.class));
+        } finally {
+            ReflectionTestUtils.setField(judgeTarget, "exitConfirmSec", 0L);
+        }
+    }
+
+    @Test
     @DisplayName("대기를 지운 안 위치의 최신 위치 쓰기가 실패한 뒤 그보다 먼저 잰 밖 위치가 늦게 오면 대기를 다시 열지 않고 최신 위치로도 쓰지 않는다")
     void 대기를_지운_뒤_늦게_온_옛_밖_위치는_대기를_열지_않는다() {
         // given

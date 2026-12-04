@@ -714,6 +714,21 @@ class RealtimeLocationServiceTest {
     }
 
     @Test
+    @DisplayName("v2 위치의 식별자 길이는 문자 수로 센다. 이모지 33자(UTF-16 66단위)는 64자 칸에 들어가므로 거절하지 않고 판정으로 넘긴다")
+    void v2_위치의_식별자_길이는_문자_수로_센다() {
+        // given
+        String emojiId = "\uD83D\uDE00".repeat(33);
+        byte[] payload = rawFixPayload(System.currentTimeMillis())
+                .replace("\"ph-9c1\"", "\"" + emojiId + "\"").getBytes(UTF_8);
+
+        // when
+        ingestService().receive(payload, 1L);
+
+        // then
+        then(seniorProfileRepository).should().findByMemberId(1L);
+    }
+
+    @Test
     @DisplayName("구형 위치가 검증에 실패하면 ACK 대신 LOCATION_FIX_INVALID 예외가 발생한다")
     void 구형_위치가_검증에_실패하면_예외가_발생한다() {
         // given

@@ -113,7 +113,9 @@ API, STOMP 형식 변경 없음. ACK 결과의 경우만 하나 는다.
 
 ## 6. 예외 / 에러 처리
 
-새 오류 코드 없음. v2 위치의 `device_id`, `session_id`가 64자를 넘으면 칸(`VARCHAR(64)`)에 담을 수 없어 판정 커밋이 실패하고 재전송해도 같으므로, 수신 검증에서 기존 입력 오류(`LOCATION_FIX_INVALID`, ACK `REJECTED`)로 거절한다(`LocationUpdateRequest`의 `@Size(max = 64)`, 위치 원본 `location_fix`의 칸 길이와 같다). 칸 쓰기는 판정 트랜잭션 안에서 상태, Outbox와 함께 커밋, 롤백된다. 롤백되면 칸도 이전 값이라, 그 위치의 재전송은 다시 판정한다(지금과 같다).
+새 오류 코드 없음. 위치의 `device_id`, `session_id`가 64자를 넘으면 칸(`VARCHAR(64)`, utf8mb4)에 담을 수 없어 판정 커밋이 실패하고 재전송해도 같으므로, 수신 검증에서 기존 입력 오류(`LOCATION_FIX_INVALID`, ACK `REJECTED`)로 거절한다(`LocationIngestService.validate`, 위치 원본 `location_fix`의 칸 길이와 같다). MySQL 길이는 문자 수라 Java `String` 길이(UTF-16 단위)가 아니라 코드 포인트로 센다(Codex 검수 6회차).
+
+같은 순간에 잰 다른 측정이 `SKIPPED`로 끝나도 Redis에 반영되지 않은 처음 위치는 잃지 않는다. 회원 순서 잠금(우편함)은 순서 시각이 엄격히 이른 위치만 밀어내므로(`MemberLocationSequencer`, 같은 시각 재전송은 차례를 기다림) 처음 위치의 재전송은 같은 측정으로 판정 없이 최신 위치에 반영된다(`StayStateOutboxAtomicityTest`). 칸 쓰기는 판정 트랜잭션 안에서 상태, Outbox와 함께 커밋, 롤백된다. 롤백되면 칸도 이전 값이라, 그 위치의 재전송은 다시 판정한다(지금과 같다).
 
 | 상황 | 결과 |
 | --- | --- |
@@ -130,7 +132,8 @@ API, STOMP 형식 변경 없음. ACK 결과의 경우만 하나 는다.
 - [x] 기기 시계가 앞서 미래 시각으로 잰 밖 위치도 Redis 쓰기가 실패한 뒤 확정 시간이 지나 재전송되면 확정하지 않는다
 - [x] 같은 자리 위치는 칸을 쓰지 않는다. 같은 자리 위치의 Redis 쓰기가 실패한 뒤 늦게 온 밖 위치가 연 대기는 그 같은 자리 위치의 재전송이 지우고 알림이 없다(5.3 한계의 회복 경로)
 - [x] 순서 시각이 행과 같은 다른 측정은 먼저 잰 위치로 거른다(`SeniorStayStateChangeOrderTest`)
-- [x] v2 위치의 기기나 세션 식별자가 64자를 넘으면 판정 없이 `REJECTED`(`RealtimeLocationServiceTest`)
+- [x] v2 위치의 기기나 세션 식별자가 64자를 넘으면 판정 없이 `REJECTED`, 이모지 33자(UTF-16 66단위)는 거절하지 않음(`RealtimeLocationServiceTest`)
+- [x] 같은 순간에 잰 다른 측정이 생략된 뒤 처음 위치의 재전송이 최신 위치를 복구한다(`StayStateOutboxAtomicityTest`)
 - [x] 같은 측정, 먼저 잰 위치, 늦게 잰 위치, 미래 시각 행(시계 보정 뒤 더 늦게 잰 위치 포함), 잰 시각은 같지만 seq나 세션이 다른 측정, 식별자와 시각 없음의 판별 규칙(`SeniorStayStateChangeOrderTest`)
 - [x] 빈 MySQL에 V1~V20을 적용하면 엔티티 스키마 검증을 통과한다(`FlywayMigrationMySqlTest`)
 - [x] `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다
