@@ -18,13 +18,13 @@ import com.widyu.member.FamilyMembership;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.SeniorProfile;
+import com.widyu.member.application.FamilyCodeGenerator;
 import com.widyu.member.repository.FamilyMembershipRepository;
 import com.widyu.member.repository.FamilyRepository;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.member.repository.SeniorProfileRepository;
 import com.widyu.parentlocation.LocationType;
 import com.widyu.parentlocation.ParentLocation;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -38,11 +38,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class SeniorAuthService {
-
-    private static final String FAMILY_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    private static final int FAMILY_CODE_LENGTH = 6;
-    private static final int FAMILY_CODE_MAX_ATTEMPTS = 5;
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final MemberRepository memberRepository;
     private final SeniorProfileRepository seniorProfileRepository;
@@ -142,7 +137,7 @@ public class SeniorAuthService {
     }
 
     private Family createAndSaveFamily() {
-        String familyCode = generateUniqueFamilyCode();
+        String familyCode = FamilyCodeGenerator.generateUnique(familyRepository::existsByFamilyCode);
         Family family = Family.createFamily(familyCode);
         return familyRepository.save(family);
     }
@@ -177,24 +172,6 @@ public class SeniorAuthService {
             profiles.add(profile);
         }
         return profiles;
-    }
-
-    private String generateUniqueFamilyCode() {
-        for (int attempt = 0; attempt < FAMILY_CODE_MAX_ATTEMPTS; attempt++) {
-            String code = generateCode();
-            if (!familyRepository.existsByFamilyCode(code)) {
-                return code;
-            }
-        }
-        throw new BusinessException(ErrorCode.FAMILY_CODE_GENERATION_FAILED);
-    }
-
-    private String generateCode() {
-        StringBuilder sb = new StringBuilder(FAMILY_CODE_LENGTH);
-        for (int i = 0; i < FAMILY_CODE_LENGTH; i++) {
-            sb.append(FAMILY_CODE_CHARS.charAt(SECURE_RANDOM.nextInt(FAMILY_CODE_CHARS.length())));
-        }
-        return sb.toString();
     }
 
     private void saveAllProfiles(List<SeniorProfile> profiles) {

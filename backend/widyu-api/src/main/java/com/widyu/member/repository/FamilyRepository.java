@@ -22,4 +22,8 @@ public interface FamilyRepository extends JpaRepository<Family, Long> {
     @Modifying
     @Query("UPDATE Family f SET f.familyOrderRevision = f.familyOrderRevision + 1 WHERE f.id = :familyId")
     int incrementOrderRevision(@Param("familyId") Long familyId);
+
+    @Modifying
+    @Query("UPDATE Family f SET f.familyCode = :familyCode WHERE f.id = :familyId")
+    int updateFamilyCode(@Param("familyId") Long familyId, @Param("familyCode") String familyCode);
 }
