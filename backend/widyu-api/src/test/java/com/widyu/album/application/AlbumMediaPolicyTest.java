@@ -77,6 +77,18 @@ class AlbumMediaPolicyTest {
     }
 
     @Test
+    @DisplayName("허용 이미지 Content-Type을 붙여도 본문이 허용 이미지가 아니면 멀티파트 업로드에서 INVALID_FILE_TYPE 예외를 던진다")
+    void 본문이_허용_이미지가_아니면_멀티파트_업로드를_거절한다() {
+        // given
+        MultipartFile file = new MockMultipartFile("files", "a.png", "image/png", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".getBytes());
+
+        // when & then
+        assertThatThrownBy(() -> albumMediaPolicy.validate(List.of(file)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_FILE_TYPE);
+    }
+
+    @Test
     @DisplayName("HEIC 사진도 10MB를 넘으면 FILE_TOO_LARGE 예외를 던진다")
     void HEIC_사진도_10MB를_넘으면_예외가_발생한다() {
         // given
@@ -261,6 +273,24 @@ class AlbumMediaPolicyTest {
         MultipartFile file = mock(MultipartFile.class);
         given(file.getContentType()).willReturn(contentType);
         given(file.getSize()).willReturn(size);
+        try {
+            given(file.getInputStream()).willAnswer(invocation -> new ByteArrayInputStream(signatureOf(contentType)));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         return file;
+    }
+
+    private static byte[] signatureOf(String contentType) {
+        if ("image/png".equals(contentType)) {
+            return HexFormat.of().parseHex("89504E470D0A1A0A00000000");
+        }
+        if ("image/heic".equals(contentType)) {
+            return HexFormat.of().parseHex("000000186674797068656963");
+        }
+        if ("image/heif".equals(contentType)) {
+            return HexFormat.of().parseHex("00000018667479706D696631");
+        }
+        return HexFormat.of().parseHex("FFD8FFE000104A4649460001");
     }
 }

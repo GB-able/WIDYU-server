@@ -64,6 +64,11 @@ public class AlbumMediaPolicy {
             String ct = contentTypeOrThrow(f);
 
             validateAllowedType(ct);
+            if (isImage(ct)) {
+                // 선언한 Content-Type만 믿지 않고 파일 앞부분으로 허용 이미지인지 확인한다(#1252)
+                validateImageFile(f);
+                continue;
+            }
             validateSize(ct, f.getSize());
         }
     }
