@@ -23,3 +23,8 @@ logging:
 observability:
   error-response:
     include-debug-details: true
+
+# 로컬은 OAUTH_KAKAO_APP_ID가 없어도 기동한다. 0은 실제 앱 ID가 아니라 카카오 로그인은 거부된다
+oauth:
+  kakao:
+    app-id: ${OAUTH_KAKAO_APP_ID:0}
