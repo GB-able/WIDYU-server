@@ -30,30 +30,22 @@ import java.time.LocalTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 /**
  * dev/local 프로파일 전용 시드 데이터 초기화.
  *
+ * 시드 계정 비밀번호는 코드에 두지 않고 widyu.dev-seed.password(환경변수 DEV_SEED_PASSWORD)로 받는다.
+ * 값이 비어 있으면 시드 전체를 건너뛴다.
+ *
  * 보호자 로그인: POST /api/v1/auth/guardians/sign-in/local  { email, password }
  * 시니어 로그인:  POST /api/v1/auth/seniors/sign-in          { inviteCode, phoneNumber }
- *
- * ┌──────────────────────────────────────────────────────────────────────────┐
- * │  가족 A (familyCode: AAAA01)                                             │
- * │  보호자A1  test_guardian_a1@widyu.dev  Test1234!  leader / representative │
- * │  보호자A2  test_guardian_a2@widyu.dev  Test1234!                          │
- * │  시니어A1  inviteCode: 1110001  phone: 01011110003                        │
- * │  시니어A2  inviteCode: 1110002  phone: 01011110004                        │
- * ├──────────────────────────────────────────────────────────────────────────┤
- * │  가족 B (familyCode: BBBB01)                                             │
- * │  보호자B1  test_guardian_b1@widyu.dev  Test1234!  leader / representative │
- * │  보호자B2  test_guardian_b2@widyu.dev  Test1234!                          │
- * │  시니어B1  inviteCode: 2220001  phone: 01022220003                        │
- * └──────────────────────────────────────────────────────────────────────────┘
  */
 @Slf4j
 @Component
@@ -62,7 +54,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class DevDataInitializer implements CommandLineRunner {
 
     private static final String SEED_MARKER_EMAIL = "test_guardian_a1@widyu.dev";
-    private static final String DEFAULT_PASSWORD = "Test1234!";
 
     private final MemberRepository memberRepository;
     private final LocalAccountRepository localAccountRepository;
@@ -77,9 +68,16 @@ public class DevDataInitializer implements CommandLineRunner {
     private final WalkRepository walkRepository;
     private final HealthScheduleRepository healthScheduleRepository;
 
+    @Value("${widyu.dev-seed.password:}")
+    private String seedPassword;
+
     @Override
     public void run(String... args) {
-        String encodedPassword = passwordEncoder.encode(DEFAULT_PASSWORD);
+        if (!StringUtils.hasText(seedPassword)) {
+            log.warn("[DevDataInitializer] 시드 비밀번호(DEV_SEED_PASSWORD)가 비어 있어 시드 데이터를 건너뜁니다.");
+            return;
+        }
+        String encodedPassword = passwordEncoder.encode(seedPassword);
 
         if (localAccountRepository.existsByEmail(SEED_MARKER_EMAIL)) {
             if (albumRepository.count() == 0) {
