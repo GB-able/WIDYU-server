@@ -30,6 +30,8 @@ public class AlbumMediaPolicy {
     private static final int FTYP_HEADER_BYTES = 12;
     private static final Set<String> HEIC_BRANDS = Set.of("heic", "heix", "hevc", "hevx", "heim", "heis");
     private static final Set<String> HEIF_BRANDS = Set.of("mif1", "msf1", "heif");
+    // AVIF도 호환 브랜드로 mif1을 달지만 허용 형식이 아니다
+    private static final Set<String> AVIF_BRANDS = Set.of("avif", "avis");
     private static final Set<String> ALLOWED_VIDEOS = Set.of(
             "video/mp4", "video/quicktime", "video/x-msvideo", "video/x-matroska",
             "video/webm", "video/x-flv", "video/x-ms-wmv"
@@ -201,6 +203,9 @@ public class AlbumMediaPolicy {
             return null;
         }
         List<String> brands = ftypBrands(head);
+        if (brands.stream().anyMatch(AVIF_BRANDS::contains)) {
+            return null;
+        }
         if (brands.stream().anyMatch(HEIC_BRANDS::contains)) {
             return new ImageFormat("image/heic", "heic");
         }
