@@ -109,3 +109,15 @@
 ## 9. 참고
 - 이슈 #1192
 - `FamilyAccessService.verifyLeaderAccess`, `verifyGuardianLeader`, `verifyFamilyAccess`
+
+## 10. 추가: 시니어 초대 코드 노출과 가족 코드 재발급 (#1253, 2026-12-05)
+
+시니어는 전화번호와 초대 코드로 로그인한다. 방장이 아닌 보호자가 시니어 상세 조회에서 두 값을 모두 받으면 시니어로 로그인해 1절 표의 방장 전용 변경을 우회할 수 있었다. 가족 코드는 생성 뒤 바뀌지 않아 내보낸 보호자가 같은 코드로 다시 들어올 수 있었다.
+
+- `GET /api/v1/mypage/guardian/seniors/{memberId}`의 `inviteCode`는 그 시니어 가족의 방장에게만 채운다. 방장 판정은 부모님 수정과 같은 `existsByGuardianIdAndSeniorProfileIdAndIsLeaderTrue`다. 방장이 아니면 빈 문자열이다. null이 아닌 이유: 보호자 앱(`WIDYU-care` `main` `8cae570`)의 `Senior` 모델이 `inviteCode`를 null 불가 `String`으로 읽어, null이면 부모님 프로필 화면이 로딩에서 멈춘다. 전화번호는 화면에 필요해 그대로 준다.
+- 초대 코드를 담는 다른 보호자용 응답은 없다(시니어 목록 `ConnectedSeniorResponse`는 ID, 이름, 사진만). 관리자 응답과 시니어 본인 응답은 범위 밖이다.
+- 방장이 보호자를 가족에서 내보내면(`DELETE /api/v1/mypage/guardian/family/members/{memberId}`) 같은 트랜잭션에서 가족 코드를 새로 발급한다. 생성 규칙은 가족 생성과 같은 `FamilyCodeGenerator`(6자리 영문 대문자, 숫자, 중복 확인 5회)다. 시니어를 내보낼 때는 바꾸지 않는다.
+
+인수조건
+- [x] 방장이 아닌 가족 보호자의 시니어 상세 응답에 초대 코드가 없고, 방장은 받는다(`FamilyInviteCodeIntegrationTest`, `GuardianMyPageServiceTest`)
+- [x] 보호자를 내보낸 뒤 이전 가족 코드로는 가족 참여가 `INVITE_CODE_NOT_FOUND`이고, 새 코드로는 참여된다(`FamilyInviteCodeIntegrationTest`)

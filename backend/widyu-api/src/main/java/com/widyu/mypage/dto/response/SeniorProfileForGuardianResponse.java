@@ -18,8 +18,14 @@ public record SeniorProfileForGuardianResponse(
         Double longitude
 ) {
     // 좌표는 집(HOME) 안심구역에서 가져온다. 집 위치가 없으면 null이다.
+    // 초대 코드는 방장에게만 채운다. 방장이 아니면 빈 문자열이다. 보호자 앱이 이 필드를 null 불가 문자열로 읽어
+    // null이면 화면이 열리지 않는다(#1253).
     public static SeniorProfileForGuardianResponse of(Member seniorMember, SeniorProfile seniorProfile,
-                                                      Optional<ParentLocation> homeLocation) {
+                                                      Optional<ParentLocation> homeLocation, boolean leader) {
+        String inviteCode = "";
+        if (leader) {
+            inviteCode = seniorProfile.getInviteCode();
+        }
         return new SeniorProfileForGuardianResponse(
                 seniorMember.getId(),
                 seniorMember.getProfileImage(),
@@ -27,7 +33,7 @@ public record SeniorProfileForGuardianResponse(
                 seniorProfile.getBirthDate(),
                 seniorMember.getPhoneNumber(),
                 seniorProfile.getAddress(),
-                seniorProfile.getInviteCode(),
+                inviteCode,
                 homeLocation.map(ParentLocation::getLatitude).orElse(null),
                 homeLocation.map(ParentLocation::getLongitude).orElse(null)
         );

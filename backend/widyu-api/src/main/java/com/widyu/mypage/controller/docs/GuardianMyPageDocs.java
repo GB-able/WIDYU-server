@@ -89,7 +89,7 @@ public interface GuardianMyPageDocs {
     @ApiResponses({@ApiResponse(responseCode = "200", description = "조회 성공")})
     ApiResponseTemplate<ConnectedSeniorResponse> getConnectedSeniors();
 
-    @Operation(summary = "시니어 프로필 조회", description = "특정 시니어의 상세 프로필을 조회합니다. 위도(`latitude`)와 경도(`longitude`)는 집(HOME) 안심구역의 좌표이며, 집 위치가 없으면 null입니다.")
+    @Operation(summary = "시니어 프로필 조회", description = "특정 시니어의 상세 프로필을 조회합니다. 위도(`latitude`)와 경도(`longitude`)는 집(HOME) 안심구역의 좌표이며, 집 위치가 없으면 null입니다. 초대 코드(`inviteCode`)는 그 시니어 가족의 방장에게만 주고, 방장이 아니면 빈 문자열입니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "조회 성공",
                     content = @Content(
@@ -193,7 +193,7 @@ public interface GuardianMyPageDocs {
     })
     ApiResponseTemplate<GuardianOrderUpdateResponse> updateGuardianOrder(GuardianOrderUpdateRequest request);
 
-    @Operation(summary = "가족 멤버 삭제", description = "방장만 호출 가능. 특정 보호자를 가족에서 삭제합니다.")
+    @Operation(summary = "가족 멤버 삭제", description = "방장만 호출 가능. 특정 보호자를 가족에서 삭제합니다. 보호자를 삭제하면 가족코드를 새로 발급하므로 이전 가족코드로는 가족에 참여할 수 없습니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "삭제 성공"),
             @ApiResponse(responseCode = "403", description = "방장만 삭제 가능")

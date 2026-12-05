@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.matches;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.inOrder;
@@ -335,7 +336,7 @@ class GuardianMyPageServiceTest {
     // ======================== 시니어 프로필 조회 ========================
 
     @Test
-    @DisplayName("연결된 시니어의 프로필을 조회하면 이름과 초대코드를 반환한다")
+    @DisplayName("방장이 연결된 시니어의 프로필을 조회하면 이름과 초대코드를 반환한다")
     void 시니어_프로필_조회() {
         // given
         Member guardian = mock(Member.class);
@@ -352,6 +353,7 @@ class GuardianMyPageServiceTest {
         given(seniorMember.getName()).willReturn("오일남");
         given(seniorProfile.getBirthDate()).willReturn(LocalDate.of(1950, 1, 1));
         given(seniorProfile.getInviteCode()).willReturn("1234567");
+        given(familyMembershipRepository.existsByGuardianIdAndSeniorProfileIdAndIsLeaderTrue(1L, 100L)).willReturn(true);
 
         // when
         SeniorProfileForGuardianResponse response = guardianMyPageService.getSeniorProfile(10L);
@@ -360,6 +362,34 @@ class GuardianMyPageServiceTest {
         assertThat(response.name()).isEqualTo("오일남");
         assertThat(response.birthDate()).isEqualTo(LocalDate.of(1950, 1, 1));
         assertThat(response.inviteCode()).isEqualTo("1234567");
+    }
+
+    @Test
+    @DisplayName("방장이 아닌 가족 보호자가 시니어 프로필을 조회하면 초대코드를 비우고 나머지는 반환한다")
+    void 방장이_아닌_보호자의_시니어_프로필_조회는_초대코드가_없다() {
+        // given
+        Member guardian = mock(Member.class);
+        SeniorProfile seniorProfile = mock(SeniorProfile.class);
+        Member seniorMember = mock(Member.class);
+
+        given(memberUtil.getCurrentMember()).willReturn(guardian);
+        given(guardian.getId()).willReturn(1L);
+        given(seniorProfileRepository.findByMemberId(10L)).willReturn(Optional.of(seniorProfile));
+        given(seniorProfile.getId()).willReturn(100L);
+        given(familyMembershipRepository.existsByGuardianIdAndSeniorProfileId(1L, 100L)).willReturn(true);
+        given(familyMembershipRepository.existsByGuardianIdAndSeniorProfileIdAndIsLeaderTrue(1L, 100L)).willReturn(false);
+        given(seniorProfile.getMember()).willReturn(seniorMember);
+        given(seniorMember.getName()).willReturn("오일남");
+        given(seniorMember.getPhoneNumber()).willReturn("01012345678");
+
+        // when
+        SeniorProfileForGuardianResponse response = guardianMyPageService.getSeniorProfile(10L);
+
+        // then
+        assertThat(response.name()).isEqualTo("오일남");
+        assertThat(response.phoneNumber()).isEqualTo("01012345678");
+        assertThat(response.inviteCode()).isEmpty();
+        verify(seniorProfile, never()).getInviteCode();
     }
 
     @Test
@@ -1221,6 +1251,7 @@ class GuardianMyPageServiceTest {
         // then
         verify(familyMembershipRepository).delete(targetMembership);
         verify(familyRepository).incrementOrderRevision(10L);
+        verify(familyRepository).updateFamilyCode(eq(10L), matches("[A-Z0-9]{6}"));
     }
 
     @Test

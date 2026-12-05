@@ -19,6 +19,7 @@ import com.widyu.member.FamilyMembership;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.SeniorProfile;
+import com.widyu.member.application.FamilyCodeGenerator;
 import com.widyu.global.entity.Status;
 import com.widyu.member.repository.FamilyMembershipRepository;
 import com.widyu.member.repository.FamilyRepository;
@@ -180,8 +181,11 @@ public class GuardianMyPageService {
         Member guardian = MyPageProfileService.getCurrentMember(memberUtil);
         SeniorProfile seniorProfile = getSeniorProfileWithAccessCheck(memberId, guardian.getId());
         Member seniorMember = seniorProfile.getMember();
+        // 초대 코드는 시니어 로그인 수단이라 시니어 정보를 바꿀 수 있는 방장에게만 준다(#1253, LLD-0197).
+        boolean leader = familyMembershipRepository.existsByGuardianIdAndSeniorProfileIdAndIsLeaderTrue(
+                guardian.getId(), seniorProfile.getId());
         return SeniorProfileForGuardianResponse.of(seniorMember, seniorProfile,
-                parentLocationRepository.findByMemberAndLocationType(seniorMember, LocationType.HOME));
+                parentLocationRepository.findByMemberAndLocationType(seniorMember, LocationType.HOME), leader);
     }
 
     public FamilyCodeResponse getFamilyCode() {
@@ -371,6 +375,9 @@ public class GuardianMyPageService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND, "가족 구성원을 찾을 수 없습니다."));
         familyMembershipRepository.delete(membership);
         familyRepository.incrementOrderRevision(familyId);
+        // 내보낸 보호자가 알던 가족 코드로 바로 다시 들어오지 못하게 코드를 새로 발급한다(#1253).
+        familyRepository.updateFamilyCode(familyId,
+                FamilyCodeGenerator.generateUnique(familyRepository::existsByFamilyCode));
         // 빠진 보호자가 DB 장애 중 저하 경로 알림을 계속 받지 않게 커밋 뒤 스냅샷을 다시 만든다(LLD-0087 5.2).
         emergencyRecipientSnapshots.refreshFamilyAfterCommit(familyId);
     }
