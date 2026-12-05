@@ -25,8 +25,8 @@ public class AlbumMediaPolicy {
             "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
             "image/heic", "image/heif" // 아이폰 기본 카메라 형식(#1041)
     );
-    // ftyp 박스의 호환 브랜드까지 읽도록 넉넉히 읽는다
-    private static final int SIGNATURE_BYTES = 64;
+    // ftyp 박스의 호환 브랜드까지 읽도록 넉넉히 읽는다. 실제 사진의 ftyp는 수십 바이트다
+    private static final int SIGNATURE_BYTES = 256;
     private static final int FTYP_HEADER_BYTES = 12;
     private static final Set<String> HEIC_BRANDS = Set.of("heic", "heix", "hevc", "hevx", "heim", "heis");
     private static final Set<String> HEIF_BRANDS = Set.of("mif1", "msf1", "heif");
@@ -202,6 +202,10 @@ public class AlbumMediaPolicy {
         if (!hasAscii(head, 4, "ftyp") || head.length < FTYP_HEADER_BYTES) {
             return null;
         }
+        // 읽은 범위 밖까지 이어지는 ftyp는 브랜드를 끝까지 확인할 수 없어 받지 않는다
+        if (ftypBoxSize(head) > SIGNATURE_BYTES) {
+            return null;
+        }
         List<String> brands = ftypBrands(head);
         if (brands.stream().anyMatch(AVIF_BRANDS::contains)) {
             return null;
@@ -219,12 +223,15 @@ public class AlbumMediaPolicy {
     private static List<String> ftypBrands(byte[] head) {
         List<String> brands = new ArrayList<>();
         brands.add(new String(head, 8, 4, StandardCharsets.US_ASCII));
-        long boxSize = ((head[0] & 0xFFL) << 24) | ((head[1] & 0xFF) << 16) | ((head[2] & 0xFF) << 8) | (head[3] & 0xFF);
-        long boxEnd = Math.min(boxSize, head.length);
+        long boxEnd = Math.min(ftypBoxSize(head), head.length);
         for (int offset = 16; offset + 4 <= boxEnd; offset += 4) {
             brands.add(new String(head, offset, 4, StandardCharsets.US_ASCII));
         }
         return brands;
+    }
+
+    private static long ftypBoxSize(byte[] head) {
+        return ((head[0] & 0xFFL) << 24) | ((head[1] & 0xFF) << 16) | ((head[2] & 0xFF) << 8) | (head[3] & 0xFF);
     }
 
     private static boolean hasAscii(byte[] head, int offset, String expected) {

@@ -231,7 +231,8 @@ class AlbumMediaPolicyTest {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>",
             "<html><script>alert(1)</script></html>",
             "plain text",
-            "\u0000\u0000\u0000\u0018ftypavif\u0000\u0000\u0000\u0000mif1miaf"
+            "\u0000\u0000\u0000\u0018ftypavif\u0000\u0000\u0000\u0000mif1miaf",
+            "\u0000\u0000\u0002\u0000ftypmif2\u0000\u0000\u0000\u0000mif1"
     })
     @DisplayName("이미지 Content-Type을 붙여도 시그니처가 허용 이미지가 아니면 INVALID_FILE_TYPE 예외를 던진다")
     void 시그니처가_허용_이미지가_아니면_예외가_발생한다(String body) {
