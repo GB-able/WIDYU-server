@@ -5,6 +5,8 @@ services:
       APP_COMMIT_SHA: ${IMAGE_TAG:-unknown}
       # 개발 서버는 회차를 열지 않아도 실험 모드로 수집한다(#989). 운영은 기본값 product.
       SENSOR_DEFAULT_COLLECTION_MODE: research
+      # 개발 시드 계정 비밀번호. 서버 .env에만 둔다. 비어 있으면 시드를 건너뛴다(#1255).
+      DEV_SEED_PASSWORD: ${DEV_SEED_PASSWORD:-}
 
   grafana:
     environment:
