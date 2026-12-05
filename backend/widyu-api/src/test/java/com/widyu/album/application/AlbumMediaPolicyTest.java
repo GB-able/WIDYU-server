@@ -61,6 +61,34 @@ class AlbumMediaPolicyTest {
     }
 
     @Test
+    @DisplayName("SVG는 멀티파트와 업로드 세션 검증 모두 INVALID_FILE_TYPE 예외를 던진다")
+    void SVG는_멀티파트와_업로드_세션_모두_거절한다() {
+        // given
+        MultipartFile file = mockFile("image/svg+xml", 1024L);
+        List<AlbumMediaPolicy.MediaMetadata> metadata = List.of(new AlbumMediaPolicy.MediaMetadata("image/svg+xml", 1024L));
+
+        // when & then
+        assertThatThrownBy(() -> albumMediaPolicy.validate(List.of(file)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_FILE_TYPE);
+        assertThatThrownBy(() -> albumMediaPolicy.validateMetadata(metadata))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_FILE_TYPE);
+    }
+
+    @Test
+    @DisplayName("허용 이미지 Content-Type을 붙여도 본문이 허용 이미지가 아니면 멀티파트 업로드에서 INVALID_FILE_TYPE 예외를 던진다")
+    void 본문이_허용_이미지가_아니면_멀티파트_업로드를_거절한다() {
+        // given
+        MultipartFile file = new MockMultipartFile("files", "a.png", "image/png", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".getBytes());
+
+        // when & then
+        assertThatThrownBy(() -> albumMediaPolicy.validate(List.of(file)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_FILE_TYPE);
+    }
+
+    @Test
     @DisplayName("HEIC 사진도 10MB를 넘으면 FILE_TOO_LARGE 예외를 던진다")
     void HEIC_사진도_10MB를_넘으면_예외가_발생한다() {
         // given
@@ -183,7 +211,8 @@ class AlbumMediaPolicyTest {
             "524946460000000057454250, image/webp, webp",
             "424D, image/bmp, bmp",
             "0000001866747970686569630000, image/heic, heic",
-            "00000018667479706D69663100, image/heif, heif"
+            "00000018667479706D69663100, image/heif, heif",
+            "00000018667479706D696632000000006D6966316D696166, image/heif, heif"
     })
     @DisplayName("파일 앞부분 시그니처로 형식을 정하면 클라이언트 Content-Type과 무관하게 저장 형식과 확장자를 반환한다")
     void 파일_시그니처로_저장_형식과_확장자를_정한다(String hex, String contentType, String extension) {
@@ -201,7 +230,9 @@ class AlbumMediaPolicyTest {
     @ValueSource(strings = {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>",
             "<html><script>alert(1)</script></html>",
-            "plain text"
+            "plain text",
+            "\u0000\u0000\u0000\u0018ftypavif\u0000\u0000\u0000\u0000mif1miaf",
+            "\u0000\u0000\u0002\u0000ftypmif2\u0000\u0000\u0000\u0000mif1"
     })
     @DisplayName("이미지 Content-Type을 붙여도 시그니처가 허용 이미지가 아니면 INVALID_FILE_TYPE 예외를 던진다")
     void 시그니처가_허용_이미지가_아니면_예외가_발생한다(String body) {
@@ -245,6 +276,24 @@ class AlbumMediaPolicyTest {
         MultipartFile file = mock(MultipartFile.class);
         given(file.getContentType()).willReturn(contentType);
         given(file.getSize()).willReturn(size);
+        try {
+            given(file.getInputStream()).willAnswer(invocation -> new ByteArrayInputStream(signatureOf(contentType)));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
         return file;
+    }
+
+    private static byte[] signatureOf(String contentType) {
+        if ("image/png".equals(contentType)) {
+            return HexFormat.of().parseHex("89504E470D0A1A0A00000000");
+        }
+        if ("image/heic".equals(contentType)) {
+            return HexFormat.of().parseHex("000000186674797068656963");
+        }
+        if ("image/heif".equals(contentType)) {
+            return HexFormat.of().parseHex("00000018667479706D696631");
+        }
+        return HexFormat.of().parseHex("FFD8FFE000104A4649460001");
     }
 }

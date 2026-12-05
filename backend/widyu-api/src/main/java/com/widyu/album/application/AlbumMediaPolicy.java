@@ -5,6 +5,7 @@ import com.widyu.global.error.ErrorCode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -19,14 +20,18 @@ public class AlbumMediaPolicy {
     public static final long MAX_PHOTO_BYTES = 10L * 1024 * 1024;       // 10MB
     public static final long MAX_VIDEO_BYTES = 2L * 1024 * 1024 * 1024; // 2GB
 
+    // SVG는 스크립트를 담을 수 있어 받지 않는다(#1252)
     private static final Set<String> ALLOWED_IMAGES = Set.of(
-            "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/svg+xml",
+            "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
             "image/heic", "image/heif" // 아이폰 기본 카메라 형식(#1041)
     );
-    private static final String SVG = "image/svg+xml";
-    private static final int SIGNATURE_BYTES = 12;
+    // ftyp 박스의 호환 브랜드까지 읽도록 넉넉히 읽는다. 실제 사진의 ftyp는 수십 바이트다
+    private static final int SIGNATURE_BYTES = 256;
+    private static final int FTYP_HEADER_BYTES = 12;
     private static final Set<String> HEIC_BRANDS = Set.of("heic", "heix", "hevc", "hevx", "heim", "heis");
     private static final Set<String> HEIF_BRANDS = Set.of("mif1", "msf1", "heif");
+    // AVIF도 호환 브랜드로 mif1을 달지만 허용 형식이 아니다
+    private static final Set<String> AVIF_BRANDS = Set.of("avif", "avis");
     private static final Set<String> ALLOWED_VIDEOS = Set.of(
             "video/mp4", "video/quicktime", "video/x-msvideo", "video/x-matroska",
             "video/webm", "video/x-flv", "video/x-ms-wmv"
@@ -64,6 +69,11 @@ public class AlbumMediaPolicy {
             String ct = contentTypeOrThrow(f);
 
             validateAllowedType(ct);
+            if (isImage(ct)) {
+                // 선언한 Content-Type만 믿지 않고 파일 앞부분으로 허용 이미지인지 확인한다(#1252)
+                validateImageFile(f);
+                continue;
+            }
             validateSize(ct, f.getSize());
         }
     }
@@ -151,7 +161,6 @@ public class AlbumMediaPolicy {
     /**
      * 서버가 받아 바로 올리는 사진 한 장(복약 인증, 프로필)을 앨범 사진과 같은 허용 목록, 크기 상한으로 검사한다(LLD-0150).
      * 형식은 클라이언트 Content-Type이 아닌 파일 앞부분 시그니처로 정하고, 저장할 Content-Type과 확장자로 돌려준다.
-     * SVG는 스크립트를 담을 수 있어 받지 않는다.
      */
     public static ImageFormat validateImageFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -159,7 +168,7 @@ public class AlbumMediaPolicy {
         }
 
         ImageFormat format = detectImageFormat(readSignature(file));
-        if (format == null || SVG.equals(format.contentType()) || !ALLOWED_IMAGES.contains(format.contentType())) {
+        if (format == null || !ALLOWED_IMAGES.contains(format.contentType())) {
             throw new BusinessException(ErrorCode.INVALID_FILE_TYPE);
         }
         validateSize(format.contentType(), file.getSize());
@@ -190,17 +199,39 @@ public class AlbumMediaPolicy {
         if (hasAscii(head, 0, "BM")) {
             return new ImageFormat("image/bmp", "bmp");
         }
-        if (!hasAscii(head, 4, "ftyp") || head.length < SIGNATURE_BYTES) {
+        if (!hasAscii(head, 4, "ftyp") || head.length < FTYP_HEADER_BYTES) {
             return null;
         }
-        String brand = new String(head, 8, 4, StandardCharsets.US_ASCII);
-        if (HEIC_BRANDS.contains(brand)) {
+        // 읽은 범위 밖까지 이어지는 ftyp는 브랜드를 끝까지 확인할 수 없어 받지 않는다
+        if (ftypBoxSize(head) > SIGNATURE_BYTES) {
+            return null;
+        }
+        List<String> brands = ftypBrands(head);
+        if (brands.stream().anyMatch(AVIF_BRANDS::contains)) {
+            return null;
+        }
+        if (brands.stream().anyMatch(HEIC_BRANDS::contains)) {
             return new ImageFormat("image/heic", "heic");
         }
-        if (HEIF_BRANDS.contains(brand)) {
+        if (brands.stream().anyMatch(HEIF_BRANDS::contains)) {
             return new ImageFormat("image/heif", "heif");
         }
         return null;
+    }
+
+    // 주 브랜드(8~11)와 박스 안의 호환 브랜드(16부터 4바이트씩). 주 브랜드가 mif2여도 호환 브랜드 mif1로 HEIF를 알아본다.
+    private static List<String> ftypBrands(byte[] head) {
+        List<String> brands = new ArrayList<>();
+        brands.add(new String(head, 8, 4, StandardCharsets.US_ASCII));
+        long boxEnd = Math.min(ftypBoxSize(head), head.length);
+        for (int offset = 16; offset + 4 <= boxEnd; offset += 4) {
+            brands.add(new String(head, offset, 4, StandardCharsets.US_ASCII));
+        }
+        return brands;
+    }
+
+    private static long ftypBoxSize(byte[] head) {
+        return ((head[0] & 0xFFL) << 24) | ((head[1] & 0xFF) << 16) | ((head[2] & 0xFF) << 8) | (head[3] & 0xFF);
     }
 
     private static boolean hasAscii(byte[] head, int offset, String expected) {
