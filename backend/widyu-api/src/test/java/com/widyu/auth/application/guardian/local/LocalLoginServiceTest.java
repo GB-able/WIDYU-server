@@ -3,6 +3,7 @@ package com.widyu.auth.application.guardian.local;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
@@ -312,5 +313,62 @@ class LocalLoginServiceTest {
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PHONE_NUMBER_SHARED_BY_MEMBERS);
         assertThat(firstAccount.getPassword()).isEqualTo("encoded-first");
         assertThat(secondAccount.getPassword()).isEqualTo("encoded-second");
+    }
+
+    @Test
+    @DisplayName("관리자 계정으로 보호자 로그인을 하면 비밀번호가 맞아도 로그인 실패와 같은 예외가 발생한다")
+    void 관리자_계정으로_보호자_로그인을_하면_로그인_실패로_처리한다() {
+        // given
+        String email = "manager@test.com";
+        Member admin = Member.createAdminMember("관리자", "01099990000");
+        LocalAccount localAccount = LocalAccount.createLocalAccount(admin, email, "encoded-password");
+        given(localAccountRepository.findByEmail(email)).willReturn(Optional.of(localAccount));
+        given(passwordEncoder.matches("password123!", "encoded-password")).willReturn(true);
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.signIn(new LocalGuardianSignInRequest(email, "password123!")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_PASSWORD);
+        verify(authLimitStore).completeLogin(any(), eq(false));
+        verifyNoInteractions(jwtTokenProvider);
+    }
+
+    @Test
+    @DisplayName("관리자 계정으로 보호자 비밀번호 재설정을 요청하면 없는 회원과 같은 예외가 발생하고 비밀번호를 바꾸지 않는다")
+    void 관리자_계정은_보호자_비밀번호_재설정을_거부한다() {
+        // given
+        HttpServletRequest httpRequest = mock(HttpServletRequest.class);
+        TemporaryMember temporaryMember = TemporaryMember.createTemporaryMember("관리자", "01099990000");
+        given(temporaryMemberUtil.getTemporaryMemberFromRequest(httpRequest)).willReturn(temporaryMember);
+        Member admin = Member.createAdminMember("관리자", "01099990000");
+        LocalAccount adminAccount = LocalAccount.createLocalAccount(admin, "manager@test.com", "encoded-admin");
+        ReflectionTestUtils.setField(admin, "localAccount", adminAccount);
+        given(memberRepository.findTop2ByPhoneNumberAndName("01099990000", "관리자")).willReturn(List.of(admin));
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.changePassword(new ChangePasswordRequest("newPass1!"), httpRequest))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.MEMBER_NOT_FOUND);
+        assertThat(adminAccount.getPassword()).isEqualTo("encoded-admin");
+    }
+
+    @Test
+    @DisplayName("일반 보호자가 비밀번호 재설정을 요청하면 새 비밀번호로 바꾼다")
+    void 일반_보호자는_비밀번호를_재설정한다() {
+        // given
+        HttpServletRequest httpRequest = mock(HttpServletRequest.class);
+        TemporaryMember temporaryMember = TemporaryMember.createTemporaryMember("홍길동", "01000000002");
+        given(temporaryMemberUtil.getTemporaryMemberFromRequest(httpRequest)).willReturn(temporaryMember);
+        Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01000000002");
+        LocalAccount account = LocalAccount.createLocalAccount(member, "guardian@test.com", "encoded-old");
+        ReflectionTestUtils.setField(member, "localAccount", account);
+        given(memberRepository.findTop2ByPhoneNumberAndName("01000000002", "홍길동")).willReturn(List.of(member));
+        given(passwordEncoder.encode("newPass1!")).willReturn("encoded-new");
+
+        // when
+        localLoginService.changePassword(new ChangePasswordRequest("newPass1!"), httpRequest);
+
+        // then
+        assertThat(account.getPassword()).isEqualTo("encoded-new");
     }
 }

@@ -3,10 +3,12 @@ package com.widyu.admin.integration;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.never;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,6 +17,8 @@ import com.widyu.admin.application.AdminAuthService;
 import com.widyu.admin.controller.AdminAuthController;
 import com.widyu.admin.repository.AdminAuditLogRepository;
 import com.widyu.admin.validator.AdminAccessValidator;
+import com.widyu.auth.application.LogoutService;
+import com.widyu.auth.repository.RefreshTokenRepository;
 import com.widyu.auth.dto.AccessTokenDto;
 import com.widyu.auth.dto.RefreshTokenDto;
 import com.widyu.auth.dto.response.TokenPairResponse;
@@ -24,6 +28,8 @@ import com.widyu.global.config.SecurityConfig;
 import com.widyu.global.entity.Status;
 import com.widyu.global.security.ActiveMemberValidator;
 import com.widyu.global.security.JwtTokenProvider;
+import com.widyu.global.util.MemberUtil;
+import com.widyu.global.util.SecurityUtil;
 import com.widyu.member.Member;
 import com.widyu.member.MemberRole;
 import com.widyu.member.MemberType;
@@ -47,6 +53,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(AdminAuthController.class)
 @Import({SecurityConfig.class, AdminAccessValidator.class, AdminAuthService.class,
+        LogoutService.class, MemberUtil.class, SecurityUtil.class,
         AdminCurrentAuthoritySecurityTest.AdminProbeController.class})
 @DisplayName("관리자 현재 권한 HTTP 보안")
 class AdminCurrentAuthoritySecurityTest {
@@ -60,6 +67,7 @@ class AdminCurrentAuthoritySecurityTest {
     @MockBean private AdminAuditLogRepository adminAuditLogRepository;
     @MockBean private AuthLimitStore authLimitStore;
     @MockBean private ClientIpResolver clientIpResolver;
+    @MockBean private RefreshTokenRepository refreshTokenRepository;
     // WebMvcConfig가 등록하는 접속기록 인터셉터의 의존성. 슬라이스 테스트에는 서비스 빈이 없다.
     @MockBean private AdminAccessLogService adminAccessLogService;
 
@@ -159,6 +167,22 @@ class AdminCurrentAuthoritySecurityTest {
         mockMvc.perform(get("/api/v1/admin/probe").header(HttpHeaders.AUTHORIZATION, "Bearer admin-access"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("allowed"));
+    }
+
+    @Test
+    @DisplayName("관리자가 로그아웃하면 서버에 저장된 리프레시 토큰을 지우고 쿠키도 비운다")
+    void 관리자_로그아웃은_저장된_리프레시_토큰을_지운다() throws Exception {
+        // given
+        given(jwtTokenProvider.retrieveAccessToken("admin-access"))
+                .willReturn(AccessTokenDto.of(1L, MemberRole.ADMIN, "local", "admin-access"));
+        given(memberRepository.findById(1L)).willReturn(Optional.of(member(MemberRole.ADMIN, Status.ACTIVE)));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/admin/logout").header(HttpHeaders.AUTHORIZATION, "Bearer admin-access"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+        // 저장 토큰이 없으면 재발급은 INVALID_REFRESH_TOKEN으로 거부된다(JwtTokenProviderTest)
+        then(refreshTokenRepository).should().deleteById(1L);
     }
 
     private Member member(MemberRole role, Status memberStatus) {

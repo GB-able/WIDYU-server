@@ -16,6 +16,7 @@ import com.widyu.auth.dto.response.LocalSignupResponse;
 import com.widyu.auth.dto.response.MemberInfoResponse;
 import com.widyu.auth.dto.response.SignUpUserInfo;
 import com.widyu.auth.dto.response.TokenPairResponse;
+import com.widyu.auth.infrastructure.ClientIpResolver;
 import com.widyu.global.config.SecurityConfig;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
@@ -57,6 +58,9 @@ class GuardianAuthTemporaryTokenSecurityTest {
     // WebMvcConfig가 등록하는 접속기록 인터셉터의 의존성. 슬라이스 테스트에는 서비스 빈이 없다.
     @MockBean
     private AdminAccessLogService adminAccessLogService;
+
+    @MockBean
+    private ClientIpResolver clientIpResolver;
 
     @Test
     @DisplayName("임시 토큰으로 이메일 회원가입하면 서비스까지 요청을 전달한다")
