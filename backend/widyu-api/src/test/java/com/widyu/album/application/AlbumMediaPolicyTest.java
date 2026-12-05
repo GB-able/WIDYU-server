@@ -61,6 +61,22 @@ class AlbumMediaPolicyTest {
     }
 
     @Test
+    @DisplayName("SVG는 멀티파트와 업로드 세션 검증 모두 INVALID_FILE_TYPE 예외를 던진다")
+    void SVG는_멀티파트와_업로드_세션_모두_거절한다() {
+        // given
+        MultipartFile file = mockFile("image/svg+xml", 1024L);
+        List<AlbumMediaPolicy.MediaMetadata> metadata = List.of(new AlbumMediaPolicy.MediaMetadata("image/svg+xml", 1024L));
+
+        // when & then
+        assertThatThrownBy(() -> albumMediaPolicy.validate(List.of(file)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_FILE_TYPE);
+        assertThatThrownBy(() -> albumMediaPolicy.validateMetadata(metadata))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_FILE_TYPE);
+    }
+
+    @Test
     @DisplayName("HEIC 사진도 10MB를 넘으면 FILE_TOO_LARGE 예외를 던진다")
     void HEIC_사진도_10MB를_넘으면_예외가_발생한다() {
         // given

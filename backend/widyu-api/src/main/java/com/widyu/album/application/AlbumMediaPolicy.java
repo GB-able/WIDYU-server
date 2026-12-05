@@ -19,11 +19,11 @@ public class AlbumMediaPolicy {
     public static final long MAX_PHOTO_BYTES = 10L * 1024 * 1024;       // 10MB
     public static final long MAX_VIDEO_BYTES = 2L * 1024 * 1024 * 1024; // 2GB
 
+    // SVG는 스크립트를 담을 수 있어 받지 않는다(#1252)
     private static final Set<String> ALLOWED_IMAGES = Set.of(
-            "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/svg+xml",
+            "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
             "image/heic", "image/heif" // 아이폰 기본 카메라 형식(#1041)
     );
-    private static final String SVG = "image/svg+xml";
     private static final int SIGNATURE_BYTES = 12;
     private static final Set<String> HEIC_BRANDS = Set.of("heic", "heix", "hevc", "hevx", "heim", "heis");
     private static final Set<String> HEIF_BRANDS = Set.of("mif1", "msf1", "heif");
@@ -151,7 +151,6 @@ public class AlbumMediaPolicy {
     /**
      * 서버가 받아 바로 올리는 사진 한 장(복약 인증, 프로필)을 앨범 사진과 같은 허용 목록, 크기 상한으로 검사한다(LLD-0150).
      * 형식은 클라이언트 Content-Type이 아닌 파일 앞부분 시그니처로 정하고, 저장할 Content-Type과 확장자로 돌려준다.
-     * SVG는 스크립트를 담을 수 있어 받지 않는다.
      */
     public static ImageFormat validateImageFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -159,7 +158,7 @@ public class AlbumMediaPolicy {
         }
 
         ImageFormat format = detectImageFormat(readSignature(file));
-        if (format == null || SVG.equals(format.contentType()) || !ALLOWED_IMAGES.contains(format.contentType())) {
+        if (format == null || !ALLOWED_IMAGES.contains(format.contentType())) {
             throw new BusinessException(ErrorCode.INVALID_FILE_TYPE);
         }
         validateSize(format.contentType(), file.getSize());
