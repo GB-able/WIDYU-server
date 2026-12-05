@@ -1,6 +1,7 @@
 package com.widyu.global.interceptor;
 
 import com.widyu.admin.application.AdminAccessLogService;
+import com.widyu.auth.infrastructure.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDateTime;
@@ -27,6 +28,7 @@ public class AdminAccessLogInterceptor implements HandlerInterceptor {
     private static final String[] TARGET_REF_VARIABLES = {"runId", "participationId", "exportId"};
 
     private final AdminAccessLogService adminAccessLogService;
+    private final ClientIpResolver clientIpResolver;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -46,7 +48,7 @@ public class AdminAccessLogInterceptor implements HandlerInterceptor {
                     targetMemberId(pathVariables),
                     targetRef(pathVariables),
                     response.getStatus(),
-                    clientIp(request),
+                    clientIp(),
                     request.getHeader("User-Agent"),
                     startedAt(request));
         } catch (Exception failure) {
@@ -87,12 +89,16 @@ public class AdminAccessLogInterceptor implements HandlerInterceptor {
         return null;
     }
 
-    private String clientIp(HttpServletRequest request) {
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor == null || forwardedFor.isBlank()) {
-            return request.getRemoteAddr();
+    /**
+     * 신뢰 프록시를 거친 전달 헤더만 인정하는 판별기를 쓴다. 판별 결과는 숫자 IP 표기라 최대 39자로 칸(45자)을 넘지 않는다.
+     * 원래 peer 정보가 없어 판별할 수 없으면 접속기록 자체는 남기고 IP만 비운다.
+     */
+    private String clientIp() {
+        try {
+            return clientIpResolver.resolve();
+        } catch (RuntimeException exception) {
+            return null;
         }
-        return forwardedFor.split(",")[0].trim();
     }
 
     /**
