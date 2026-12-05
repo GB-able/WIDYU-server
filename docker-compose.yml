@@ -47,8 +47,8 @@ services:
       OAUTH_KAKAO_CLIENT_ID: ${OAUTH_KAKAO_CLIENT_ID}
       OAUTH_KAKAO_REDIRECT_URI: ${OAUTH_KAKAO_REDIRECT_URI}
       OAUTH_KAKAO_ADMIN_KEY: ${OAUTH_KAKAO_ADMIN_KEY}
-      # 카카오 토큰 발급 앱 확인용 앱 ID. 비어 있으면 서버가 기동하지 않는다
-      OAUTH_KAKAO_APP_ID: ${OAUTH_KAKAO_APP_ID}
+      # 카카오 토큰 발급 앱 확인용 앱 ID. 값을 비워 두면 셸이나 .env 값을 넘기고, 없으면 변수를 넘기지 않는다(로컬 기본값 사용). dev, prod는 없으면 기동하지 않는다
+      OAUTH_KAKAO_APP_ID:
       OAUTH_APPLE_IOS_CLIENT_ID: ${OAUTH_APPLE_IOS_CLIENT_ID}
       OAUTH_APPLE_ANDROID_CLIENT_ID: ${OAUTH_APPLE_ANDROID_CLIENT_ID}
       OAUTH_APPLE_TEAM_ID: ${OAUTH_APPLE_TEAM_ID}
