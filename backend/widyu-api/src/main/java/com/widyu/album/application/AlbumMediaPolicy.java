@@ -5,6 +5,7 @@ import com.widyu.global.error.ErrorCode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -24,7 +25,9 @@ public class AlbumMediaPolicy {
             "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
             "image/heic", "image/heif" // 아이폰 기본 카메라 형식(#1041)
     );
-    private static final int SIGNATURE_BYTES = 12;
+    // ftyp 박스의 호환 브랜드까지 읽도록 넉넉히 읽는다
+    private static final int SIGNATURE_BYTES = 64;
+    private static final int FTYP_HEADER_BYTES = 12;
     private static final Set<String> HEIC_BRANDS = Set.of("heic", "heix", "hevc", "hevx", "heim", "heis");
     private static final Set<String> HEIF_BRANDS = Set.of("mif1", "msf1", "heif");
     private static final Set<String> ALLOWED_VIDEOS = Set.of(
@@ -194,17 +197,29 @@ public class AlbumMediaPolicy {
         if (hasAscii(head, 0, "BM")) {
             return new ImageFormat("image/bmp", "bmp");
         }
-        if (!hasAscii(head, 4, "ftyp") || head.length < SIGNATURE_BYTES) {
+        if (!hasAscii(head, 4, "ftyp") || head.length < FTYP_HEADER_BYTES) {
             return null;
         }
-        String brand = new String(head, 8, 4, StandardCharsets.US_ASCII);
-        if (HEIC_BRANDS.contains(brand)) {
+        List<String> brands = ftypBrands(head);
+        if (brands.stream().anyMatch(HEIC_BRANDS::contains)) {
             return new ImageFormat("image/heic", "heic");
         }
-        if (HEIF_BRANDS.contains(brand)) {
+        if (brands.stream().anyMatch(HEIF_BRANDS::contains)) {
             return new ImageFormat("image/heif", "heif");
         }
         return null;
+    }
+
+    // 주 브랜드(8~11)와 박스 안의 호환 브랜드(16부터 4바이트씩). 주 브랜드가 mif2여도 호환 브랜드 mif1로 HEIF를 알아본다.
+    private static List<String> ftypBrands(byte[] head) {
+        List<String> brands = new ArrayList<>();
+        brands.add(new String(head, 8, 4, StandardCharsets.US_ASCII));
+        long boxSize = ((head[0] & 0xFFL) << 24) | ((head[1] & 0xFF) << 16) | ((head[2] & 0xFF) << 8) | (head[3] & 0xFF);
+        long boxEnd = Math.min(boxSize, head.length);
+        for (int offset = 16; offset + 4 <= boxEnd; offset += 4) {
+            brands.add(new String(head, offset, 4, StandardCharsets.US_ASCII));
+        }
+        return brands;
     }
 
     private static boolean hasAscii(byte[] head, int offset, String expected) {

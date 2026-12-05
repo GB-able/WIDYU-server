@@ -211,7 +211,8 @@ class AlbumMediaPolicyTest {
             "524946460000000057454250, image/webp, webp",
             "424D, image/bmp, bmp",
             "0000001866747970686569630000, image/heic, heic",
-            "00000018667479706D69663100, image/heif, heif"
+            "00000018667479706D69663100, image/heif, heif",
+            "00000018667479706D696632000000006D6966316D696166, image/heif, heif"
     })
     @DisplayName("파일 앞부분 시그니처로 형식을 정하면 클라이언트 Content-Type과 무관하게 저장 형식과 확장자를 반환한다")
     void 파일_시그니처로_저장_형식과_확장자를_정한다(String hex, String contentType, String extension) {
