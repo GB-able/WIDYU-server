@@ -76,6 +76,7 @@ kakao:
 oauth:
   kakao:
     client-id: test-kakao-client-id
+    app-id: 1
 
 widyu:
   scheduling:
