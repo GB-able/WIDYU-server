@@ -1,7 +1,10 @@
 package com.widyu.global.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.returnsFirstArg;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -14,6 +17,10 @@ import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
 import com.widyu.goal.medicineschedule.repository.MedicineRepository;
 import com.widyu.goal.medicineschedule.repository.MedicineScheduleRepository;
 import com.widyu.goal.walk.repository.WalkRepository;
+import com.widyu.member.Family;
+import com.widyu.member.LocalAccount;
+import com.widyu.member.Member;
+import com.widyu.medicine.Medicine;
 import com.widyu.member.repository.FamilyMembershipRepository;
 import com.widyu.member.repository.FamilyRepository;
 import com.widyu.member.repository.LocalAccountRepository;
@@ -24,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -91,6 +99,29 @@ class DevDataInitializerTest {
 
         // then
         verify(passwordEncoder).encode(configured);
+        assertThat(appender.list).noneSatisfy(
+                event -> assertThat(event.getFormattedMessage()).contains(configured));
+    }
+
+    @Test
+    @DisplayName("시드 계정을 새로 만들면 설정한 비밀번호의 암호화 값을 계정에 저장한다")
+    void 시드_계정을_새로_만들면_설정한_비밀번호의_암호화_값을_계정에_저장한다() {
+        // given
+        String configured = "configured-seed-value";
+        ReflectionTestUtils.setField(initializer, "seedPassword", configured);
+        given(passwordEncoder.encode(configured)).willReturn("encoded-seed-value");
+        given(familyRepository.save(any(Family.class))).willAnswer(returnsFirstArg());
+        given(memberRepository.save(any(Member.class))).willAnswer(returnsFirstArg());
+        given(medicineRepository.save(any(Medicine.class))).willAnswer(returnsFirstArg());
+
+        // when
+        initializer.run();
+
+        // then
+        ArgumentCaptor<LocalAccount> accounts = ArgumentCaptor.forClass(LocalAccount.class);
+        verify(localAccountRepository, atLeastOnce()).save(accounts.capture());
+        assertThat(accounts.getAllValues()).hasSize(4)
+                .allSatisfy(account -> assertThat(account.getPassword()).isEqualTo("encoded-seed-value"));
         assertThat(appender.list).noneSatisfy(
                 event -> assertThat(event.getFormattedMessage()).contains(configured));
     }
