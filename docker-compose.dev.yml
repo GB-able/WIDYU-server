@@ -37,6 +37,7 @@ services:
     container_name: widyu-api-dev
     environment:
       SPRING_PROFILES_ACTIVE: dev
+      DEV_SEED_PASSWORD: ${DEV_SEED_PASSWORD:-}
       # JVM Options (개발 환경) - Dockerfile ENV JAVA_OPTS 기본값을 완전히 대체
       JAVA_OPTS: >
         -XX:+UseContainerSupport
