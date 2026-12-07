@@ -1,6 +1,7 @@
 package com.widyu.auth.application.guardian.oauth.strategy.kakao;
 
 import static com.widyu.global.constant.SecurityConstant.KAKAO_ADMIN_WITHDRAW_URL;
+import static com.widyu.global.constant.SecurityConstant.KAKAO_TOKEN_INFO_URL;
 import static com.widyu.global.constant.SecurityConstant.KAKAO_USER_ME_URL;
 import static com.widyu.global.constant.SecurityConstant.TOKEN_PREFIX;
 
@@ -9,6 +10,7 @@ import com.widyu.auth.application.guardian.oauth.strategy.UserInfo;
 import com.widyu.auth.OAuthProvider;
 import com.widyu.auth.dto.request.SocialLoginRequest;
 import com.widyu.auth.dto.response.KakaoAuthResponse;
+import com.widyu.auth.dto.response.KakaoTokenInfoResponse;
 import com.widyu.auth.dto.response.SocialClientResponse;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
@@ -46,6 +48,8 @@ public class KakaoLoginStrategy implements SocialLoginStrategy {
     @Override
     public SocialClientResponse getUserInfo(SocialLoginRequest request) {
         try {
+            verifyIssuedToOurApp(request.accessToken());
+
             KakaoAuthResponse kakao = restClient.get()
                     .uri(KAKAO_USER_ME_URL)
                     .header(HttpHeaders.AUTHORIZATION, TOKEN_PREFIX + request.accessToken())
@@ -70,6 +74,25 @@ public class KakaoLoginStrategy implements SocialLoginStrategy {
             );
         } catch (Exception e) {
             log.error("카카오 사용자 정보 조회 실패");
+            throw new BusinessException(ErrorCode.KAKAO_COMMUNICATION_ERROR);
+        }
+    }
+
+    // 다른 카카오 앱에서 발급된 토큰은 그 앱 사용자 정보로 우리 계정에 로그인하게 되므로 거부한다
+    private void verifyIssuedToOurApp(String accessToken) {
+        KakaoTokenInfoResponse tokenInfo = restClient.get()
+                .uri(KAKAO_TOKEN_INFO_URL)
+                .header(HttpHeaders.AUTHORIZATION, TOKEN_PREFIX + accessToken)
+                .exchange((req, res) -> {
+                    if (!res.getStatusCode().is2xxSuccessful()) {
+                        log.error("카카오 토큰 정보 조회 실패, 상태 코드: {}", res.getStatusCode());
+                        throw new BusinessException(ErrorCode.KAKAO_COMMUNICATION_ERROR);
+                    }
+                    return Objects.requireNonNull(res.bodyTo(KakaoTokenInfoResponse.class));
+                });
+
+        if (!kakaoProperties.appId().equals(tokenInfo.appId())) {
+            log.warn("다른 앱에서 발급된 카카오 토큰을 거부했습니다");
             throw new BusinessException(ErrorCode.KAKAO_COMMUNICATION_ERROR);
         }
     }

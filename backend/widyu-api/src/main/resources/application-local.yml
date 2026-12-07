@@ -24,6 +24,11 @@ observability:
   error-response:
     include-debug-details: true
 
+# 로컬은 OAUTH_KAKAO_APP_ID가 없어도 기동한다. 0은 실제 앱 ID가 아니라 카카오 로그인은 거부된다
+oauth:
+  kakao:
+    app-id: ${OAUTH_KAKAO_APP_ID:0}
+
 # 시드 계정 비밀번호. 저장소에 두지 않고 환경변수로만 준다. 비어 있으면 시드를 건너뛴다(#1255).
 widyu:
   dev-seed:
