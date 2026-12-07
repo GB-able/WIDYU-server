@@ -4,13 +4,11 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/
-src/**/application-prod.yml   # 기존
 
 ### 🔒 Secrets & Env files (추가) ###
 .env
 # macOS
 .DS_Store
-src/**/firebase
 websocket-test.html
 ### STS ###
 .apt_generated
@@ -44,7 +42,7 @@ out/
 .vscode/
 
 # Firebase secrets
-src/main/resources/firebase/
+**/src/main/resources/firebase/
 *.json
 !admin/*.json
 !.well-known/assetlinks.json
