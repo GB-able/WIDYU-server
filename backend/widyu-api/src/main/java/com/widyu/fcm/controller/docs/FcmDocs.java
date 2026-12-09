@@ -95,6 +95,31 @@ public interface FcmDocs {
     ApiResponseTemplate<String> markAsRead(Long notificationId);
 
     @Operation(
+            summary = "알림 전체 읽음 처리",
+            description = """
+                    로그인한 회원이 받은 안 읽은 알림을 탭 구분 없이 모두 읽음으로 바꿉니다. 요청 본문은 없습니다.
+
+                    안 읽은 알림이 없어도 200입니다. 이미 읽은 알림의 읽은 시각은 바뀌지 않습니다. 응답에 `data`가 없으니 목록과 탭별 안 읽은 수는 앱이 직접 0으로 바꾸거나 다시 조회합니다.
+                    """
+    )
+    @ApiResponse(
+            responseCode = "200",
+            description = "전체 읽음 처리 완료",
+            content = @Content(
+                    schema = @Schema(implementation = ApiResponseTemplate.class),
+                    examples = @ExampleObject(
+                            value = """
+                                    {
+                                      "code": "200",
+                                      "message": "OK"
+                                    }
+                                    """
+                    )
+            )
+    )
+    ApiResponseTemplate<Void> markAllAsRead();
+
+    @Operation(
             summary = "긴급 알림 폰 도착 신호",
             description = """
                     긴급 알림(심박 위급 1·2차, 본인확인, 워치 도움 요청)을 받은 즉시 앱이 부릅니다. 경로의 `deliveryId`는 FCM data의 `deliveryId`(문자열) 값입니다. 긴급 알림에만 실립니다.
