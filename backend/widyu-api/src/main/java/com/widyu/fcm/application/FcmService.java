@@ -103,6 +103,13 @@ public class FcmService {
         }
     }
 
+    // 알림 전체 읽기. 이미 읽은 알림의 읽은 시각은 바꾸지 않는다
+    @Transactional
+    public void markAllAsRead() {
+        Member member = memberUtil.getCurrentMember();
+        fcmNotificationRepository.markAllAsReadByMemberId(member.getId(), LocalDateTime.now());
+    }
+
     @Transactional
     public void sendMessageToUser(Long memberId, FcmSendDto fcmSendDto) {
         outboxService.enqueue(memberId, fcmSendDto);

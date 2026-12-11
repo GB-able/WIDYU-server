@@ -82,9 +82,9 @@ public interface FcmNotificationRepository extends JpaRepository<FcmNotification
                                      @Param("types") List<NotificationType> types,
                                      @Param("legacyCategories") List<FcmCategory> legacyCategories);
 
-    @Modifying(clearAutomatically = true)
-    @Query("update FcmNotification n set n.isRead = true, n.readAt = CURRENT_TIMESTAMP where n.recipientMember.id = :memberId and n.isRead = false")
-    void markAllAsReadByMemberId(@Param("memberId") Long memberId);
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update FcmNotification n set n.isRead = true, n.readAt = :now where n.recipientMember.id = :memberId and n.isRead = false")
+    int markAllAsReadByMemberId(@Param("memberId") Long memberId, @Param("now") LocalDateTime now);
 
     @Query("select n from FcmNotification n where n.id = :id and n.recipientMember.id = :memberId")
     Optional<FcmNotification> findByIdAndMemberFcmToken_MemberId(Long id, Long memberId);

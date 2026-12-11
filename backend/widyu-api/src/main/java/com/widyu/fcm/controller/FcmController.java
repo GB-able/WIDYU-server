@@ -44,6 +44,15 @@ public class FcmController implements FcmDocs {
                 .body(fcmService.markAsRead(notificationId));
     }
 
+    @PatchMapping("/read-all")
+    public ApiResponseTemplate<Void> markAllAsRead() {
+        fcmService.markAllAsRead();
+        return ApiResponseTemplate.ok()
+                .code("200")
+                .message("OK")
+                .build();
+    }
+
     @PostMapping("/deliveries/{deliveryId}/received")
     public ApiResponseTemplate<Void> markDeliveryReceived(
             @PathVariable Long deliveryId,

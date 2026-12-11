@@ -26,6 +26,7 @@ import com.widyu.member.SeniorProfile;
 import com.widyu.member.application.FamilyAccessService;
 import com.widyu.member.repository.FamilyMembershipRepository;
 import com.widyu.member.repository.SeniorProfileRepository;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,6 +52,17 @@ class FcmServiceTest {
     @InjectMocks private FcmService service;
 
     private static final String NOT_FAMILY_MESSAGE = "접근 권한이 없습니다. - 같은 가족에게만 응원 메시지를 보낼 수 있습니다.";
+
+    @Test
+    @DisplayName("전체 읽음 처리하면 로그인한 회원의 알림만 읽음으로 바꾼다")
+    void 전체_읽음은_로그인한_회원의_알림만_바꾼다() {
+        // given
+        given(memberUtil.getCurrentMember()).willReturn(member(7L, MemberType.SENIOR, "김어르신"));
+        // when
+        service.markAllAsRead();
+        // then
+        then(fcmNotificationRepository).should().markAllAsReadByMemberId(eq(7L), any(LocalDateTime.class));
+    }
 
     @Test
     @DisplayName("응원 메시지를 보내면 잠금화면 문구에는 원문을 넣지 않고 앱 안 문구에 미리보기를 싣는다")

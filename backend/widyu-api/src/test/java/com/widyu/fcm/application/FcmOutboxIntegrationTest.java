@@ -1000,11 +1000,43 @@ class FcmOutboxIntegrationTest {
         assertThat(notifications.countByMemberFcmToken_MemberIdAndIsReadFalse(original)).isEqualTo(1);
         assertThat(notifications.countByMemberFcmToken_MemberIdAndIsReadFalse(other)).isZero();
         new TransactionTemplate(transactionManager).executeWithoutResult(status ->
-                notifications.markAllAsReadByMemberId(other));
+                notifications.markAllAsReadByMemberId(other, LocalDateTime.now()));
         assertThat(notifications.findById(notification).orElseThrow().isRead()).isFalse();
         new TransactionTemplate(transactionManager).executeWithoutResult(status ->
-                notifications.markAllAsReadByMemberId(original));
+                notifications.markAllAsReadByMemberId(original, LocalDateTime.now()));
         assertThat(notifications.findById(notification).orElseThrow().isRead()).isTrue();
+    }
+
+    @Test
+    @DisplayName("전체 읽음 처리하면 내 안 읽은 알림만 읽음이 되고 이미 읽은 알림의 읽은 시각은 유지한다")
+    void 전체_읽음은_안_읽은_알림만_바꾸고_읽은_시각을_유지한다() {
+        // given
+        Long me = memberWithToken();
+        Long other = guardianWithToken();
+        LocalDateTime firstReadAt = LocalDateTime.of(2026, 12, 1, 9, 0);
+        LocalDateTime now = LocalDateTime.of(2026, 12, 9, 10, 0);
+        Long alreadyRead = centerRow(me, true, firstReadAt);
+        Long unread = centerRow(me, false, null);
+        Long othersUnread = centerRow(other, false, null);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        // when
+        Integer first = tx.execute(status -> notifications.markAllAsReadByMemberId(me, now));
+        Integer again = tx.execute(status -> notifications.markAllAsReadByMemberId(me, now.plusHours(1)));
+        // then
+        assertThat(first).isEqualTo(1);
+        assertThat(again).isZero();
+        assertThat(notifications.findById(alreadyRead).orElseThrow().getReadAt()).isEqualTo(firstReadAt);
+        assertThat(notifications.findById(unread).orElseThrow().isRead()).isTrue();
+        assertThat(notifications.findById(unread).orElseThrow().getReadAt()).isEqualTo(now);
+        assertThat(notifications.findById(othersUnread).orElseThrow().isRead()).isFalse();
+        assertThat(notifications.countCenterUnread(me, now)).isZero();
+    }
+
+    private Long centerRow(Long member, boolean read, LocalDateTime readAt) {
+        return new TransactionTemplate(transactionManager).execute(status -> notifications.save(
+                FcmNotification.builder().recipientMember(members.findById(member).orElseThrow())
+                        .title("제목").body("본문").fcmCategory(FcmCategory.ALBUM)
+                        .isRead(read).readAt(readAt).build()).getId());
     }
 
     @Test
@@ -1100,7 +1132,7 @@ class FcmOutboxIntegrationTest {
             assertThat(notifications.countByMemberFcmToken_MemberIdAndFcmCategoryAndIsReadFalse(
                     viewer, FcmCategory.ALBUM)).isZero();
             new TransactionTemplate(transactionManager).executeWithoutResult(status ->
-                    notifications.markAllAsReadByMemberId(viewer));
+                    notifications.markAllAsReadByMemberId(viewer, LocalDateTime.now()));
         }
         // then
         List<FcmNotification> history = notifications.findAll();
