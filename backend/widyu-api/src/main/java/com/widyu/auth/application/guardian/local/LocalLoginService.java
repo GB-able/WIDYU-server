@@ -18,6 +18,7 @@ import com.widyu.global.security.JwtTokenProvider;
 import com.widyu.global.util.TemporaryMemberUtil;
 import com.widyu.member.LocalAccount;
 import com.widyu.member.Member;
+import com.widyu.member.MemberRole;
 import com.widyu.member.MemberType;
 import com.widyu.member.SocialAccount;
 import com.widyu.member.repository.LocalAccountRepository;
@@ -103,7 +104,9 @@ public class LocalLoginService {
             encodedPassword = localAccount.getPassword();
         }
         boolean matches = passwordEncoder.matches(request.password(), encodedPassword);
-        boolean authenticated = localAccount != null && matches;
+        // 보호자 로그인은 일반 회원만 받는다. 관리자 계정은 관리자 로그인 경로로만 들어온다
+        boolean authenticated = localAccount != null && matches
+                && localAccount.getMember().getRole() == MemberRole.USER;
         authLimitStore.completeLogin(attempt, authenticated);
         if (!authenticated) {
             throw new BusinessException(ErrorCode.INVALID_PASSWORD);
@@ -175,6 +178,11 @@ public class LocalLoginService {
         if (members.size() > 1) {
             throw new BusinessException(ErrorCode.PHONE_NUMBER_SHARED_BY_MEMBERS);
         }
-        return members.get(0);
+        Member member = members.get(0);
+        // 보호자 계정 찾기·재설정은 일반 회원만 다룬다. 관리자 계정은 없는 회원과 같게 응답한다
+        if (member.getRole() != MemberRole.USER) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+        return member;
     }
 }

@@ -7,11 +7,17 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 
 import com.widyu.admin.application.AdminAccessLogService;
+import com.widyu.auth.infrastructure.ClientIpResolver;
+import com.widyu.global.error.BusinessException;
+import com.widyu.global.error.ErrorCode;
+import com.widyu.global.properties.AuthProxyProperties;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,6 +37,9 @@ class AdminAccessLogInterceptorTest {
     @Mock
     private AdminAccessLogService adminAccessLogService;
 
+    @Mock
+    private ClientIpResolver clientIpResolver;
+
     @InjectMocks
     private AdminAccessLogInterceptor interceptor;
 
@@ -41,7 +50,7 @@ class AdminAccessLogInterceptorTest {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/members/42");
         request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("memberId", "42"));
         request.setQueryString("detail=true&name=%EA%B9%80%EB%8F%99%EA%B7%A0");
-        request.setRemoteAddr("10.0.0.7");
+        given(clientIpResolver.resolve()).willReturn("10.0.0.7");
         request.addHeader("User-Agent", "widyu-admin/1.0");
         MockHttpServletResponse response = new MockHttpServletResponse();
         response.setStatus(200);
@@ -71,7 +80,7 @@ class AdminAccessLogInterceptorTest {
         // given
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/search");
         request.setQueryString("q=010-1234-5678&page=0&q=senior-name");
-        request.setRemoteAddr("10.0.0.8");
+        given(clientIpResolver.resolve()).willReturn("10.0.0.8");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         // when
@@ -91,7 +100,7 @@ class AdminAccessLogInterceptorTest {
     void 인증_전_관리자_로그인_요청도_기록한다() {
         // given
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/auth/admin/login");
-        request.setRemoteAddr("10.0.0.9");
+        given(clientIpResolver.resolve()).willReturn("10.0.0.9");
         MockHttpServletResponse response = new MockHttpServletResponse();
         response.setStatus(200);
 
@@ -133,7 +142,7 @@ class AdminAccessLogInterceptorTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/auth/admin/login");
         request.setContent("{\"email\":\"admin@widyu.com\",\"password\":\"secret\"}".getBytes());
         request.addHeader("Authorization", "Bearer super-secret-token");
-        request.setRemoteAddr("10.0.0.3");
+        given(clientIpResolver.resolve()).willReturn("10.0.0.3");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         // when
@@ -153,8 +162,7 @@ class AdminAccessLogInterceptorTest {
         // given
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/collection-runs/run-1");
         request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("runId", "run-1"));
-        request.setRemoteAddr("10.0.0.4");
-        request.addHeader("X-Forwarded-For", "203.0.113.5, 10.0.0.1");
+        given(clientIpResolver.resolve()).willReturn("10.0.0.4");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         // when
@@ -166,7 +174,69 @@ class AdminAccessLogInterceptorTest {
                 isNull(),
                 eq("run-1"),
                 anyInt(),
-                eq("203.0.113.5"),
+                eq("10.0.0.4"),
                 any(), any(LocalDateTime.class));
+    }
+
+    @Test
+    @DisplayName("신뢰하지 않는 출처가 전달 헤더를 보내면 헤더 값이 아니라 접속한 주소를 기록한다")
+    void 신뢰하지_않는_출처의_전달_헤더는_IP로_쓰지_않는다() {
+        // given
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/members");
+        request.addHeader("X-Forwarded-For", "198.51.100.1");
+        request.setAttribute(ClientIpResolver.ORIGINAL_REQUEST,
+                new ClientIpResolver.OriginalRequest("192.0.2.1", List.of("198.51.100.1")));
+        ClientIpResolver resolver = new ClientIpResolver(request, new AuthProxyProperties(List.of("10.0.0.0/8")));
+        AdminAccessLogInterceptor realIpInterceptor = new AdminAccessLogInterceptor(adminAccessLogService, resolver);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        // when
+        realIpInterceptor.afterCompletion(request, response, new Object(), null);
+
+        // then
+        ArgumentCaptor<String> clientIp = ArgumentCaptor.forClass(String.class);
+        then(adminAccessLogService).should().record(
+                anyString(), anyString(), any(), any(), any(), anyInt(),
+                clientIp.capture(), any(), any(LocalDateTime.class));
+        assertThat(clientIp.getValue()).isEqualTo("192.0.2.1");
+    }
+
+    @Test
+    @DisplayName("신뢰 프록시가 IPv6 주소를 전달하면 접속기록 IP 칸 길이 안의 값으로 기록한다")
+    void IPv6_주소도_IP_칸_길이를_넘지_않는다() {
+        // given
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/members");
+        request.setAttribute(ClientIpResolver.ORIGINAL_REQUEST, new ClientIpResolver.OriginalRequest(
+                "10.0.0.2", List.of("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")));
+        ClientIpResolver resolver = new ClientIpResolver(request, new AuthProxyProperties(List.of("10.0.0.0/8")));
+        AdminAccessLogInterceptor realIpInterceptor = new AdminAccessLogInterceptor(adminAccessLogService, resolver);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        // when
+        realIpInterceptor.afterCompletion(request, response, new Object(), null);
+
+        // then
+        ArgumentCaptor<String> clientIp = ArgumentCaptor.forClass(String.class);
+        then(adminAccessLogService).should().record(
+                anyString(), anyString(), any(), any(), any(), anyInt(),
+                clientIp.capture(), any(), any(LocalDateTime.class));
+        assertThat(clientIp.getValue()).hasSizeLessThanOrEqualTo(45);
+    }
+
+    @Test
+    @DisplayName("IP를 판별할 수 없으면 IP를 비운 채 접속기록을 남긴다")
+    void IP를_판별할_수_없어도_접속기록은_남긴다() {
+        // given
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/members");
+        given(clientIpResolver.resolve()).willThrow(new BusinessException(ErrorCode.AUTH_LIMIT_UNAVAILABLE));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        // when
+        interceptor.afterCompletion(request, response, new Object(), null);
+
+        // then
+        then(adminAccessLogService).should().record(
+                eq("GET"), eq("/api/v1/admin/members"), isNull(), isNull(), isNull(), anyInt(),
+                isNull(), isNull(), any(LocalDateTime.class));
     }
 }

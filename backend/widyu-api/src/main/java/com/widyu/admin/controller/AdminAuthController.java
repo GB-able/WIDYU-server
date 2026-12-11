@@ -3,6 +3,7 @@ package com.widyu.admin.controller;
 import com.widyu.admin.application.AdminAuthService;
 import com.widyu.admin.controller.docs.AdminAuthDocs;
 import com.widyu.admin.dto.response.AdminLoginResponse;
+import com.widyu.auth.application.LogoutService;
 import com.widyu.auth.dto.response.TokenPairResponse;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,6 +28,7 @@ public class AdminAuthController implements AdminAuthDocs {
     private static final int COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7일
 
     private final AdminAuthService adminAuthService;
+    private final LogoutService logoutService;
 
     @PostMapping("/login")
     public AdminLoginResponse login(@RequestBody Map<String, String> request,
@@ -46,7 +48,12 @@ public class AdminAuthController implements AdminAuthDocs {
 
     @PostMapping("/logout")
     public void logout(HttpServletResponse response) {
-        clearRefreshTokenCookie(response);
+        // 쿠키만 지우면 서버에 남은 리프레시 토큰으로 계속 재발급할 수 있다. 저장된 토큰도 지운다
+        try {
+            logoutService.logout();
+        } finally {
+            clearRefreshTokenCookie(response);
+        }
     }
 
     private void setRefreshTokenCookie(HttpServletResponse response, String refreshToken) {
