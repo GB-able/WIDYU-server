@@ -365,7 +365,6 @@ public class AlbumFileService {
             case "image/gif" -> "gif";
             case "image/webp" -> "webp";
             case "image/bmp" -> "bmp";
-            case "image/svg+xml" -> "svg";
             case "image/heic" -> "heic";
             case "image/heif" -> "heif";
             case "video/mp4" -> "mp4";
@@ -443,7 +442,6 @@ public class AlbumFileService {
             case "gif" -> "image/gif";
             case "webp" -> "image/webp";
             case "bmp" -> "image/bmp";
-            case "svg" -> "image/svg+xml";
             case "mp4" -> "video/mp4";
             case "mov" -> "video/quicktime";
             case "avi" -> "video/x-msvideo";
