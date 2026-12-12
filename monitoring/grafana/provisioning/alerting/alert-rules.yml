@@ -529,7 +529,7 @@ groups:
         for: 5m
         annotations:
           summary: "심박 판정 서버 호출이 계속 실패합니다"
-          description: "5분 넘게 심박 판정 서버(/api/hr) 호출이 실패하거나 시간 초과로 끝나고 있습니다. 이 동안 심박 묶음은 판정 없이 저장되어 위급 알림이 나가지 않습니다. `docker ps --filter name=widyu-ai`로 판정 서버 컨테이너 상태를, 대시보드에서 「AI 서버 호출 실패」 로그의 예외 이름을 확인하세요."
+          description: "5분 넘게 심박 판정 서버(/api/hr) 호출의 실패나 시간 초과가 되풀이되고 있습니다. 호출이 실패한 묶음은 남은 심박의 위급 판정을 건너뜁니다. `docker ps --filter name=widyu-ai`로 판정 서버 컨테이너 상태를, 대시보드에서 「AI 서버 호출 실패」(통신 실패, 시간 초과)와 「AI 서버 응답 처리 실패」(응답 계약 위반) 로그를 확인하세요."
           unit: "건 / 2분"
           grafana_url: "{{ externalURL }}d/widyu-development-errors"
         labels:

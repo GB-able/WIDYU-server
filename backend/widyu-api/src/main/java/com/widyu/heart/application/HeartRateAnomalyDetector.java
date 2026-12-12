@@ -212,12 +212,15 @@ public class HeartRateAnomalyDetector {
     private AiHeartRateResponse parseResponse(String jsonResponse) {
         try {
             AiHeartRateResponse response = objectMapper.readValue(jsonResponse, AiHeartRateResponse.class);
-            if (response.alert() == null || response.level() == null) {
+            // 본문이 JSON null이면 readValue가 null을 돌려준다. 필드가 빠진 응답과 같은 계약 위반이다.
+            boolean alertPresent = response != null && response.alert() != null;
+            boolean levelPresent = response != null && response.level() != null;
+            if (!alertPresent || !levelPresent) {
                 // 값과 본문은 남기지 않는다. 판정 단계도 건강정보다(#639, LLD-0222 3.2).
                 log.error(
                         "AI 서버 응답 처리 실패: problem=MISSING_FIELD, alertPresent={}, levelPresent={}",
-                        response.alert() != null,
-                        response.level() != null);
+                        alertPresent,
+                        levelPresent);
                 throw invalidResponse();
             }
             return response;

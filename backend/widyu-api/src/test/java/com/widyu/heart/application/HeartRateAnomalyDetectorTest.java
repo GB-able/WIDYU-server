@@ -377,6 +377,40 @@ class HeartRateAnomalyDetectorTest {
     }
 
     @Test
+    @DisplayName("판정 서버 응답 본문이 null이면 ERROR 로그를 한 줄 남기고 실패로 센다")
+    void 판정_서버_응답_본문이_null이면_ERROR_로그를_남기고_실패로_센다() {
+        // given
+        HeartRateAnomalyDetector detector = detector();
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("null");
+        ListAppender<ILoggingEvent> appender = attachAppender();
+
+        try {
+            // when
+            assertThatThrownBy(() -> detector.detect(1L, measurement(), "UNKNOWN"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("올바르지 않은 응답");
+
+            // then
+            assertThat(errorMessages(appender))
+                    .singleElement()
+                    .satisfies(message -> {
+                        assertThat(message).contains("problem=MISSING_FIELD");
+                        assertThat(message).contains("alertPresent=false");
+                        assertThat(message).contains("levelPresent=false");
+                    });
+            assertThat(meterRegistry.find("heart.ai.request")
+                    .tag("outcome", "error")
+                    .timer())
+                    .isNotNull()
+                    .extracting(timer -> timer.count())
+                    .isEqualTo(1L);
+        } finally {
+            detachAppender(appender);
+        }
+    }
+
+    @Test
     @DisplayName("CAUTION 응답은 alert가 true여도 긴급으로 판단하지 않는다")
     void CAUTION_응답은_alert가_true여도_긴급으로_판단하지않는다() {
         // given

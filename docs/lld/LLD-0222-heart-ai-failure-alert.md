@@ -24,6 +24,7 @@
 | 응답 JSON을 못 읽음 | `outcome=error` | ERROR `AI 서버 응답 처리 실패` | 위와 같음 |
 | `level`이 `NORMAL`, `CAUTION`, `EMERGENCY` 밖 | `outcome=error` | 없음 | 묶음 경로는 없음. 단건 경로는 예외가 올라가 「API 실패」나 「WebSocket 실패」 |
 | `alert`나 `level`이 빠짐 | `outcome=error` | 없음 | 위와 같음 |
+| 본문이 JSON `null` | `outcome=error` | 없음 | `readValue`가 null을 돌려줘 `response.alert()`에서 NullPointerException. 묶음 경로의 `catch`(`RestClientException`, `BusinessException`)에도 걸리지 않는다 |
 
 `outcome`의 기본값이 `"error"`이고 `finally`에서 기록하므로, 응답 계약 위반도 `outcome=error`로 남는다(기존 테스트 `AI_서버가_지원하지않는_level을_반환하면_예외가_발생한다`가 확인한다). 지표는 모든 실패를 이미 세고 있고, 빠진 것은 그 지표를 보는 규칙과 계약 위반의 로그다.
 
@@ -32,7 +33,7 @@
 ### In scope
 - 변경 모듈: monitoring(Grafana 알림 규칙), widyu-api(`HeartRateAnomalyDetector` 로그)
 - `widyu-development-anomalies` 그룹에 규칙 1개(`heart-ai-failing`)를 더한다
-- 판정 서버 응답이 계약에 맞지 않는 두 경우(모르는 `level`, `alert`나 `level` 없음)에 ERROR 로그 한 줄을 남긴다
+- 판정 서버 응답이 계약에 맞지 않는 경우(모르는 `level`, `alert`나 `level` 없음, 본문이 JSON `null`)에 ERROR 로그 한 줄을 남긴다
 - 운영 문서 표(`docs/operations/development-observability.md`, `docs/architecture/alerting.md`)에 규칙 한 줄을 더한다
 
 ### Out of scope
@@ -65,7 +66,7 @@ LLD-0213 3절 형식을 그대로 쓴다.
 
 description 문안:
 
-> 5분 넘게 심박 판정 서버(/api/hr) 호출이 실패하거나 시간 초과로 끝나고 있습니다. 이 동안 심박 묶음은 판정 없이 저장되어 위급 알림이 나가지 않습니다. `docker ps --filter name=widyu-ai`로 판정 서버 컨테이너 상태를, 대시보드에서 「AI 서버 호출 실패」 로그의 예외 이름을 확인하세요.
+> 5분 넘게 심박 판정 서버(/api/hr) 호출의 실패나 시간 초과가 되풀이되고 있습니다. 호출이 실패한 묶음은 남은 심박의 위급 판정을 건너뜁니다. `docker ps --filter name=widyu-ai`로 판정 서버 컨테이너 상태를, 대시보드에서 「AI 서버 호출 실패」(통신 실패, 시간 초과)와 「AI 서버 응답 처리 실패」(응답 계약 위반) 로그를 확인하세요.
 
 provisioning 파일은 `$`를 환경변수로 치환하고, annotation은 Go 템플릿으로 해석된다. 그래서 문안에 `$`와 중괄호 두 개를 쓰지 않는다. `docker inspect --format '{{.State.Health.Status}}'` 같은 안내는 넣을 수 없어 `docker ps`(상태 칸에 health가 나온다)로 대신한다.
 
@@ -143,10 +144,10 @@ YAML에서 `|`는 작은따옴표 문자열 안이라 그대로 쓴다(위 표�
 
 ### 5.4 응답 계약 위반 로그
 
-1. `parseResponse`의 `alert == null || level == null` 분기에서 `problem=MISSING_FIELD` 로그를 남기고 지금처럼 `invalidResponse()`를 던진다.
+1. `parseResponse`에서 응답이 null(본문이 JSON `null`)이거나 `alert`, `level`이 null이면 `problem=MISSING_FIELD` 로그를 남기고 `invalidResponse()`를 던진다. 응답이 null이면 `alertPresent`, `levelPresent` 둘 다 false다. null 응답도 `BusinessException`이 되어 묶음 경로가 다른 계약 위반과 같이 남은 표본을 판정 없이 저장한다.
 2. `parseStatus`의 `default` 분기에서 `problem=UNKNOWN_LEVEL` 로그를 남기고 던진다.
 3. 두 분기 모두 `requestAnalysis`의 `try` 안에서 처음 걸리므로 호출 한 번에 로그 한 줄이다. `detect`의 두 번째 `parseStatus` 호출은 검사를 통과한 응답만 받아 `default`에 오지 않는다.
-4. 기존 `JsonProcessingException`, `IllegalArgumentException` 로그는 그대로 둔다. `alert == null` 분기에서 던진 `BusinessException`은 그 `catch`에 걸리지 않으므로 로그가 두 번 남지 않는다.
+4. 기존 `JsonProcessingException`, `IllegalArgumentException` 로그는 그대로 둔다. `MISSING_FIELD` 분기에서 던진 `BusinessException`은 그 `catch`에 걸리지 않으므로 로그가 두 번 남지 않는다.
 
 전용 지표는 만들지 않는다. 계약 위반은 이미 `outcome=error`로 세어지므로 이어지면 5.2 규칙이 잡고, 첫 발생은 새 ERROR 로그가 「DEV 기타 ERROR」(`for: 0s`)로 1~2분 안에 알린다. `outcome=invalid` 같은 값을 따로 두면 지표에서 원인을 가를 수 있지만 기존 시계열의 뜻과 테스트가 바뀌고, 원인은 로그 문구로 이미 갈린다.
 
@@ -167,7 +168,7 @@ YAML에서 `|`는 작은따옴표 문자열 안이라 그대로 쓴다(위 표�
 - [ ] 3. 판정 서버 호출 실패나 시간 초과가 이어지면 10분 안에 Discord에 빨간 「심박 판정 서버 호출이 계속 실패합니다」가 온다(개발 서버, 배포 뒤 사용자 승인으로 7.2 절차)
 - [ ] 4. 호출이 없는 시간에 거짓 알림이 나지 않는다. 식에 비율이 없고 `noDataState: OK`다. 배포 뒤 판정 서버가 정상인 24시간 동안 규칙이 Normal을 유지하고, 그 기간에 호출이 없는 분이 있었음을 Q6로 확인한다
 - [x] 5. 판정 서버가 모르는 `level`을 주면 ERROR 로그가 한 줄 남고, 그 로그에 `level` 값과 심박 값이 없다(단위 테스트)
-- [x] 6. 응답에 `alert`나 `level`이 없으면 ERROR 로그가 한 줄 남는다(단위 테스트)
+- [x] 6. 응답에 `alert`나 `level`이 없거나 본문이 JSON `null`이면 ERROR 로그가 한 줄 남고 `BusinessException`이 난다(단위 테스트)
 - [x] 7. 계약 위반 응답은 계속 `heart.ai.request{outcome=error}`로 세어진다(기존 테스트 유지)
 - [x] 8. 기존 규칙 9개와 relay 테스트(`python3 -m unittest discover -s monitoring/alert-relay -p 'test_*.py'`)는 바뀌지 않는다
 
@@ -179,6 +180,7 @@ YAML에서 `|`는 작은따옴표 문자열 안이라 그대로 쓴다(위 표�
 | --- | --- | --- |
 | `판정_서버가_모르는_level을_주면_ERROR_로그를_남기고_level과_심박_값은_남기지_않는다` | 판정 서버가 모르는 level을 주면 ERROR 로그를 한 줄 남기고 level 값과 심박 값은 남기지 않는다 | 응답 `level="synthetic-level"`, bpm 173. `BusinessException`, ERROR 이벤트 1건, `problem=UNKNOWN_LEVEL` 포함, `synthetic-`과 `173` 미포함 |
 | `판정_서버_응답에_alert나_level이_없으면_ERROR_로그를_남긴다` | 판정 서버 응답에 alert나 level이 없으면 ERROR 로그를 한 줄 남긴다 | 응답 `{"alert":true}`. `BusinessException`, ERROR 이벤트 1건, `problem=MISSING_FIELD`, `levelPresent=false` |
+| `판정_서버_응답_본문이_null이면_ERROR_로그를_남기고_실패로_센다` | 판정 서버 응답 본문이 null이면 ERROR 로그를 한 줄 남기고 실패로 센다 | 응답 `null`. `BusinessException`, ERROR 이벤트 1건, `alertPresent=false`, `levelPresent=false`, `outcome=error` 1건 |
 
 ### 7.1 로컬 확인 (구현 때 실행, 저장소 루트)
 
