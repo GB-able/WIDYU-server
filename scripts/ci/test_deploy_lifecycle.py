@@ -40,6 +40,9 @@ if name == "docker":
             code = 1
         elif not os.environ.get("FAKE_STOP_UNCONFIRMED"):
             state["running"] = False
+    elif "up" in args and args[-1] == "widyu-stage0":
+        if os.environ.get("FAKE_STAGE0_FAIL"):
+            code = 1
     elif "up" in args and args[-1] == "widyu-api":
         state["attempts"] += 1
         fail = os.environ.get("FAKE_START_FAIL")
@@ -67,7 +70,7 @@ def remote_body():
 
 
 class DeployLifecycleTest(unittest.TestCase):
-    def run_deployment(self, exists=True, running=True, **options):
+    def run_deployment(self, exists=True, running=True, server_env="SYNTHETIC=true\n", **options):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / "bin"
@@ -79,7 +82,7 @@ class DeployLifecycleTest(unittest.TestCase):
             state = root / "state.json"
             state.write_text(json.dumps({"exists": exists, "running": running, "attempts": 0, "commands": []}))
             source_env = root / "source.env"
-            source_env.write_text("SYNTHETIC=true\n")
+            source_env.write_text(server_env)
             script = remote_body().replace("${{ env.ORACLE_DEPLOY_PATH }}", str(root))
             script = script.replace("${{ env.ORACLE_ENV_FILE_PATH }}", str(source_env))
             script = script.replace("${{ env.DOCKER_IMAGE_NAME }}", "synthetic/app")
@@ -170,6 +173,29 @@ class DeployLifecycleTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.removed_images(commands), [])
         self.assertNotIn(["docker", "image", "prune", "-f"], commands)
+
+    def stage0_starts(self, commands):
+        return [cmd for cmd in commands if "up" in cmd and cmd[-1] == "widyu-stage0"]
+
+    def test_stage0_starts_only_when_server_env_names_an_image(self):
+        _, _, without_image = self.run_deployment()
+        self.assertEqual(self.stage0_starts(without_image), [])
+        result, events, with_image = self.run_deployment(server_env="STAGE0_IMAGE=synthetic/stage0:v1\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.stage0_starts(with_image)), 1)
+        self.assertEqual(events, ["WIDYU_DEPLOY_EVENT=app_stopped", "WIDYU_DEPLOY_EVENT=app_restarted"])
+        self.assertIn("--wait-timeout", self.stage0_starts(with_image)[0])
+        _, _, spaced = self.run_deployment(server_env="STAGE0_IMAGE = synthetic/stage0:v1\n")
+        self.assertEqual(len(self.stage0_starts(spaced)), 1)
+        _, _, empty = self.run_deployment(server_env="STAGE0_IMAGE=\n")
+        self.assertEqual(self.stage0_starts(empty), [])
+
+    def test_stage0_failure_does_not_stop_the_api_deploy(self):
+        result, events, _ = self.run_deployment(server_env="STAGE0_IMAGE=synthetic/stage0:v1\n",
+                                                FAKE_STAGE0_FAIL="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(events, ["WIDYU_DEPLOY_EVENT=app_stopped", "WIDYU_DEPLOY_EVENT=app_restarted"])
+        self.assertIn("widyu-stage0 did not become healthy", result.stderr)
 
 
 class ForwardEventsTest(unittest.TestCase):

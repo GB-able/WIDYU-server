@@ -113,6 +113,41 @@ services:
       # 어르신 설문 닫기 허용 (LLD-0209). 실증 기간은 false, 정식 배포 때 true.
       SENSOR_FOLLOWUP_CLOSE_ALLOWED: ${SENSOR_FOLLOWUP_CLOSE_ALLOWED:-false}
 
+      # 서버마다 정하는 정리, 판정 설정(#1265). 값 없는 키는 셸이나 .env에 값이 있을 때만 넘기고, 없으면 넘기지 않아
+      # application*.yml 기본값이 그대로 쓰인다. 기본값은 yml 한 곳에만 둔다. .env에 `KEY=`처럼 빈 값을 두면 빈 문자열이 넘어가 기본값을 덮는다.
+      # 보관 기간 정리(LLD-0136), 탈퇴 자료 삭제(LLD-0187)
+      RETENTION_PURGE_ENABLED:
+      RETENTION_PURGE_DRY_RUN:
+      RETENTION_PURGE_MAX_ROWS_PER_TABLE:
+      RETENTION_PURGE_CRON:
+      RETENTION_WITHDRAWAL_PURGE_ENABLED:
+      RETENTION_WITHDRAWAL_PURGE_CRON:
+      # 심박 판정(ADR-0035, LLD-0126, LLD-0138, LLD-0208)
+      SENSOR_HEART_AI_DECIDER_ID:
+      SENSOR_HEART_AI_DECIDER_VERSION:
+      SENSOR_HEART_AI_WEAR_GATE_ENABLED:
+      SENSOR_HEART_AI_ACTIVITY_CONTEXT_ENABLED:
+      AI_BASELINE_SYNC_ENABLED:
+      SENSOR_ACTIVITY_RECOVERY_SEC:
+      # 본인확인 선행(LLD-0070, LLD-0085)
+      SENSOR_INCIDENT_SELF_CHECK_FIRST:
+      SENSOR_INCIDENT_SELF_CHECK_SEC:
+      SENSOR_INCIDENT_PROMPT_WAIT_SEC:
+      SENSOR_INCIDENT_TIMEOUT_POLL_MS:
+      SENSOR_INCIDENT_SITUATION_WINDOW_MIN:
+      # 넘어짐 판정(LLD-0051)
+      SENSOR_FALL_AI_ENABLED:
+      SENSOR_FALL_AI_PATH:
+      SENSOR_FALL_AI_WINDOW_BEFORE_SEC:
+      SENSOR_FALL_AI_SERVER_DECIDER_ID:
+      SENSOR_FALL_AI_SERVER_DECIDER_VERSION:
+      # 새 심박 판정 서버 ver3로 원값 묶음 보내기(#1263). 주소가 비어 있으면 보내지 않는다. 컨테이너가 없는 서버에서
+      # 실패가 반복되지 않도록 주소에 기본값을 두지 않는다. ver3를 켜려면 서버 .env에 STAGE0_IMAGE와
+      # AI_STAGE0_URL=http://widyu-stage0:5000을 함께 넣는다.
+      AI_STAGE0_URL:
+      AI_STAGE0_WAIT:
+      AI_STAGE0_INTERVAL:
+
     volumes:
       - app_logs:/app/logs
     secrets:
@@ -153,6 +188,28 @@ services:
       - widyu-network
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 5000), 2).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # 새 심박 판정 서버 ver3(WIDYU-ai HearRate_ver3, #1265). 서버 .env에 STAGE0_IMAGE(판 태그까지)가 있어야 뜬다.
+  # profile이 켜지지 않으면 기존 up 명령은 이 서비스를 만들지 않는다. 판정 상태(본인 기준 7일 치)와 기록은 stage0_data에 남는다.
+  # 이미지 변수 없이 profile만 켜면(COMPOSE_PROFILES=stage0) 프로젝트 전체가 invalid가 되므로 profile을 .env에 넣지 않는다.
+  widyu-stage0:
+    image: ${STAGE0_IMAGE:-}
+    container_name: widyu-stage0
+    profiles:
+      - stage0
+    restart: unless-stopped
+    # docker stop의 SIGTERM에 모든 회원 상태를 저장하고 끝난다(ver3 README 「배포와 운영」의 stop -t 30).
+    stop_grace_period: 30s
+    volumes:
+      - stage0_data:/data
+    networks:
+      - widyu-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -291,6 +348,7 @@ networks:
 
 volumes:
   redis_data:
+  stage0_data:
   app_logs:
   nginx_logs:
   certbot_webroot:
