@@ -33,8 +33,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 /**
- * 위치 수신에서 ver3로 보낼 시각, 속도, 정확도를 버퍼에 넘기는 자리(LLD-0220 4.5, 5.1). 시니어 확인을 통과해 APPLIED나
- * SKIPPED로 끝난 v2 위치만 넘긴다. 우편함이 실행 없이 SKIPPED로 끝내는 밀린 위치도 넘긴다.
+ * 위치 수신에서 ver3로 보낼 시각, 속도, 정확도를 버퍼에 넘기는 자리(LLD-0220 4.5, 5.1). 처리 경로에서 시니어 확인을 통과해
+ * APPLIED나 SKIPPED로 끝난 v2 위치만 넘긴다. 우편함이 실행 없이 정리한 밀린 위치는 넘기지 않는다.
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("위치 수신의 ver3 버퍼 훅 단위 테스트")
@@ -122,8 +122,8 @@ class LocationIngestStage0Test {
     }
 
     @Test
-    @DisplayName("우편함이 실행 없이 생략으로 끝낸 밀린 위치는 넘기고 거절로 끝낸 위치는 넘기지 않는다")
-    void 우편함이_생략으로_끝낸_밀린_위치는_넘기고_거절은_넘기지_않는다() {
+    @DisplayName("우편함이 실행 없이 정리한 밀린 위치는 생략이든 거절이든 ver3 버퍼에 넘기지 않는다")
+    void 우편함이_실행_없이_정리한_밀린_위치는_넘기지_않는다() {
         // given
         LocationIngestService service = service();
         given(user.getName()).willReturn("7");
@@ -132,13 +132,13 @@ class LocationIngestStage0Test {
         ArgumentCaptor<Job> jobs = ArgumentCaptor.forClass(Job.class);
         then(mailbox).should(org.mockito.Mockito.times(2)).submit(eq(MEMBER_ID), jobs.capture());
 
-        // when: 같은 회원의 더 늦은 위치가 끝난 결과로 밀린 위치를 정리한다
+        // when: 같은 회원의 더 늦은 위치가 끝난 결과로 밀린 위치를 정리한다. 그 결과(SKIPPED)는 시니어 확인 없이
+        // 끝난 구형 위치일 수 있어 시니어임을 보장하지 못한다
         jobs.getAllValues().get(0).settledBy(Outcome.SKIPPED);
         jobs.getAllValues().get(1).settledBy(Outcome.REJECTED);
 
         // then
-        then(stage0SampleBuffer).should().addLocation(MEMBER_ID, OLD_TS_MS, 1.2, 8.0);
-        then(stage0SampleBuffer).should(never()).addLocation(MEMBER_ID, OLD_TS_MS + 1_000L, 1.2, 8.0);
+        then(stage0SampleBuffer).should(never()).addLocation(any(), anyLong(), any(), any());
     }
 
     private LocationIngestService service() {

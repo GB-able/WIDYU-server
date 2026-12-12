@@ -220,6 +220,32 @@ class Stage0SenderTest {
     }
 
     @Test
+    @DisplayName("400 뒤 다음 요청에는 거절된 표본이 다시 실리지 않아 같은 400이 되풀이되지 않는다")
+    void 거절된_표본은_다음_요청에_다시_실리지_않는다() throws Exception {
+        // given
+        MutableClock clock = new MutableClock(NOW_MS);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = buffer(clock, registry);
+        buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+                .willThrow(HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "BAD REQUEST", new HttpHeaders(),
+                        new byte[0], StandardCharsets.UTF_8))
+                .willReturn(ResponseEntity.ok("{}"));
+        Stage0Sender sender = sender(buffer, clock, registry);
+
+        // when
+        sender.sendCycle();
+        clock.set(NOW_MS + 5_000L);
+        sender.sendCycle();
+
+        // then
+        JsonNode second = objectMapper.readTree(objectMapper.writeValueAsString(sentBodies(2).get(1)));
+        assertThat(second.get("gps")).isEmpty();
+        assertThat(requests(registry, "rejected")).isEqualTo(1L);
+        assertThat(requests(registry, "success")).isEqualTo(1L);
+    }
+
+    @Test
     @DisplayName("응답의 dropped_now와 경고 코드를 지표로 남기고 모르는 코드는 other로 센다")
     void 응답의_dropped_now와_경고_코드를_지표로_남긴다() {
         // given

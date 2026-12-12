@@ -168,12 +168,26 @@ public class Stage0SampleBuffer {
 
     /** ver3가 200으로 받았다. 보낸 표본을 지우고 until을 올린다. */
     void acknowledge(Long memberId, Snapshot snapshot) {
-        settle(memberId, snapshot, "sent");
+        settle(memberId, snapshot);
     }
 
-    /** ver3가 400으로 거절했다. 다시 보내도 같으므로 보낸 표본을 버리고 until을 올린다. */
+    /**
+     * ver3가 400으로 거절했다. 다시 보내도 같으므로 거절된 스냅숏의 행만 지운다. 응답을 기다리는 동안 들어온 cutoff 앞 표본은
+     * 요청에 실린 적이 없어 남겨 다음 주기에 보낸다. ver3는 400이면 until도 스트림별 마지막 시각도 옮기지 않으므로 until을
+     * 올리지 않는다. 올리면 남긴 표본이 늦은 표본이 되어 보낼 수 없다.
+     */
     void reject(Long memberId, Snapshot snapshot) {
-        settle(memberId, snapshot, "rejected");
+        members.computeIfPresent(memberId, (id, buffer) -> {
+            for (Stream stream : Stream.values()) {
+                TreeMap<Long, List<Object>> rows = buffer.rows.get(stream);
+                // 같은 키에 그 사이 다른 값이 들어왔으면 새 값이라 남긴다.
+                snapshot.sentKeys(stream).forEach(rows::remove);
+            }
+            return buffer;
+        });
+        for (Stream stream : Stream.values()) {
+            count(stream, "rejected", snapshot.rows(stream).size());
+        }
     }
 
     /** 버퍼가 비었고 오래 조용한 회원 항목을 지운다. 그 사이 표본이 들어왔으면 남긴다. */
@@ -191,7 +205,7 @@ public class Stage0SampleBuffer {
      * 보낸 구간(cutoff 앞)을 지운다. 스냅숏에 없던 키는 보내는 동안 들어온 cutoff 앞 표본이라 늦은 표본으로 센다.
      * 상한으로 밀려난 표본은 넣을 때 따로 셌으므로 여기 섞이지 않는다.
      */
-    private void settle(Long memberId, Snapshot snapshot, String result) {
+    private void settle(Long memberId, Snapshot snapshot) {
         Map<Stream, Integer> late = new EnumMap<>(Stream.class);
         members.computeIfPresent(memberId, (id, buffer) -> {
             for (Stream stream : Stream.values()) {
@@ -211,7 +225,7 @@ public class Stage0SampleBuffer {
             return buffer;
         });
         for (Stream stream : Stream.values()) {
-            count(stream, result, snapshot.rows(stream).size());
+            count(stream, "sent", snapshot.rows(stream).size());
             count(stream, "late", late.getOrDefault(stream, 0));
         }
     }

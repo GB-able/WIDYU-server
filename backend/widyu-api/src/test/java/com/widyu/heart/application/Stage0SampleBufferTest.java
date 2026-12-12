@@ -235,6 +235,30 @@ class Stage0SampleBufferTest {
     }
 
     @Test
+    @DisplayName("거절되면 응답을 기다리는 동안 들어온 표본은 남기고 until을 올리지 않는다")
+    void 거절되면_전송_중_들어온_표본은_남기고_until을_올리지_않는다() {
+        // given
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = new Stage0SampleBuffer(properties(URL), registry, new MutableClock(NOW_MS));
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS - 20_000L, "HIGH")), true);
+        Snapshot rejected = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L));
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(71, NOW_MS - 18_000L, "HIGH")), true);
+
+        // when
+        buffer.reject(MEMBER_ID, rejected);
+        // ver3는 400이면 until을 옮기지 않으므로 거절된 구간 안의 표본도 아직 보낼 수 있다
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS - 17_000L, "HIGH")), true);
+
+        // then
+        Snapshot next = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 10_000L));
+        assertThat(next.rows(Stream.HR)).containsExactly(
+                Arrays.asList((NOW_MS - 18_000L) / 1_000.0, 71, 1, "HIGH"),
+                Arrays.asList((NOW_MS - 17_000L) / 1_000.0, 72, 1, "HIGH"));
+        assertThat(count(registry, "hr", "rejected")).isEqualTo(1.0);
+        assertThat(count(registry, "hr", "late")).isZero();
+    }
+
+    @Test
     @DisplayName("스트림 표본이 상한을 넘으면 가장 오래된 표본부터 overflow로 지운다")
     void 스트림_표본이_상한을_넘으면_오래된_표본부터_overflow로_지운다() {
         // given

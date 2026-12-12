@@ -85,7 +85,7 @@ AI 저장소 `HearRate_ver3/app.py`, `stage0_engine.py`, `README.md`(2026-12-12 
 
 | 필드 | 쓰는 곳 |
 | --- | --- |
-| HTTP 상태 | 200이면 보낸 표본을 지운다. 400이면 보낸 표본을 버리고 센다. 그 밖(202 같은 다른 2xx, 따라가지 않은 3xx, 5xx, 연결 실패, 시간 초과)은 남겨 다음 주기에 다시 보낸다(5.4절) |
+| HTTP 상태 | 200이면 보낸 표본을 지운다. 400이면 거절된 표본만 버리고 센다. 그 밖(202 같은 다른 2xx, 따라가지 않은 3xx, 5xx, 연결 실패, 시간 초과)은 남겨 다음 주기에 다시 보낸다(5.4절) |
 | `dropped_now` | `heart.stage0.ai.dropped` 카운터에 더한다. 서버 재시작과 조용한 회원 항목 정리 직후를 빼면 0이어야 정상이다(5.3절) |
 | `warnings[].code` | `heart.stage0.ai.warnings{code}` 카운터 |
 
@@ -192,11 +192,11 @@ x, y, z   = mg[i][0..2] / 1000.0
 | --- | --- | --- | --- |
 | `SensorBatchService.ingestImu` | `sensorBatchRepository.save` 성공 뒤, `activityStateService.record` 옆 | `imu_watch`이고 `acc`가 있을 때 가속, 착용 한 행 | WS 센서 실행기 또는 REST 요청 스레드 |
 | `HeartRateBatchIngest.ingest` | 인덱스 행 `sensorBatchRepository.save` 성공 뒤, `STORED` 응답 앞 | 모든 표본(`NO_CONTACT` 포함), 착용 한 행 | 같음 |
-| `LocationIngestService.process`, 우편함 정리(`LocationJob.settle`) | 시니어 확인을 통과해 `APPLIED`, `SKIPPED` ACK를 정한 직후. 우편함이 실행 없이 `SKIPPED`로 끝내는 밀린 위치는 정리 경로에서 | 4.5절 행 | 위치 실행기(동기 경로는 호출 스레드) |
+| `LocationIngestService.process` | v2 위치가 시니어 확인을 통과해 `APPLIED`, `SKIPPED` ACK를 정한 직후 | 4.5절 행 | 위치 실행기(동기 경로는 호출 스레드) |
 
 - `HeartRateBatchIngest`는 Spring 빈이 아니고 `SensorBatchService` 생성자가 `new`로 만든다. 버퍼를 `SensorBatchService` 생성자로 받아 넘긴다.
-- 위치를 시니어 확인 뒤에 넣는 이유: `prepare`는 본인 확인만 하고 시니어 확인은 그 뒤에 한다. 반영한 위치는 판정 트랜잭션(`LocationJudgeService.judge`의 시니어 프로필 조회)이, 반영하지 않은 위치는 `requireSenior`가 확인한다. 이 결과를 그대로 쓰고 조회를 새로 더하지 않는다. 두 자리는 한 도우미(`recordForStage0`)를 부른다.
-- `SKIPPED`(15분 지남, 최신보다 먼저 잰 위치, 더 늦은 위치에 밀림)도 실제로 잰 위치라 넣는다. 우편함이 실행 없이 끝내는 밀린 위치는 같은 회원의 더 늦은 위치가 시니어 확인을 통과해 끝난 결과로 정리되므로 정리 경로에서 넣고, 그 결과가 `REJECTED`면 넣지 않는다. 15분 넘게 지난 위치는 4번 단계에서 `late`로 빠진다. 기술 오류로 ACK 없이 끝난 위치는 넣지 않고, 앱이 다시 보내면 그때 넣는다. 같은 위치가 두 번 들어와도 같은 키라 덮어쓰거나 `late`로 빠진다.
+- 위치를 시니어 확인 뒤에 넣는 이유: `prepare`는 본인 확인만 하고 시니어 확인은 그 뒤에 한다. 반영한 위치는 판정 트랜잭션(`LocationJudgeService.judge`의 시니어 프로필 조회)이, 반영하지 않은 위치는 `requireSenior`가 확인한다. 이 결과를 그대로 쓰고 조회를 새로 더하지 않는다. 넣는 자리는 `process`의 도우미(`recordForStage0`) 한 곳이다. `process`에서 이 도우미에 닿는 것은 v2 위치뿐이고, 모두 판정(`judge`)이나 `requireSenior`를 거친다. 구형 위치는 시니어 확인 없이 `SKIPPED`로 끝날 수 있지만 그 전에 돌아가 도우미에 닿지 않는다.
+- `SKIPPED`(15분 지남, 최신보다 먼저 잰 위치, 더 늦은 위치에 밀림)도 실제로 잰 위치라 넣는다. 우편함이 실행 없이 정리하는 밀린 위치는 넣지 않는다. 정리에 쓰는 결과(`SKIPPED`)가 시니어 확인 없이 끝난 구형 위치의 것일 수 있어 시니어임을 보장하지 못하기 때문이다(8.5절). 15분 넘게 지난 위치는 4번 단계에서 `late`로 빠진다. 기술 오류로 ACK 없이 끝난 위치는 넣지 않고, 앱이 다시 보내면 그때 넣는다. 같은 위치가 두 번 들어와도 같은 키라 덮어쓰거나 `late`로 빠진다.
 
 **중복 묶음.** 같은 `batch_id` 재전송(`DUPLICATE`)은 저장 직후 자리에 오지 않는다. 새 `batch_id`로 다시 보낸 계보(`resend`)는 원 묶음과 표본이 겹친다. 이 경로는 `findEarlierInLineageForShare` 같은 DB 조회를 하지 않는다. 같은 시계 기준의 재전송은 시각 키가 같아 버퍼에서 하나가 되고, 원 묶음을 이미 보냈으면 4번 단계에서 `late`로 빠진다. 재전송이 다른 시계 기준(`clock_mapping_id`)으로 와서 같은 표본의 환산 시각이 몇 마이크로초 달라지면 가속이 두 번 들어간다. 이 경우는 감수한다(9절 6번).
 
@@ -230,7 +230,7 @@ x, y, z   = mg[i][0..2] / 1000.0
 | --- | --- | --- | --- |
 | 200 | 잠금 안에서 `headMap(cutoff)`를 지운다. 지운 키 가운데 스냅숏에 없던 키는 보내는 동안 들어온 cutoff 앞 표본이라 `late`로 센다(스냅숏이 보낸 키를 들고 있다). 「지운 수 − 보낸 수」로 세면 상한으로 밀려난 표본과 상쇄돼 늦은 표본을 놓친다 | `cutoff` | `outcome=success`, `samples{result=sent}`, `ai.dropped += dropped_now`, `ai.warnings{code}` |
 | 200인데 본문을 못 읽음 | 200과 같이 지운다(ver3가 반영했다) | `cutoff` | `outcome=success`, WARN(`memberId`, 본문 길이) |
-| 400 | 보낸 표본을 지우고 `rejected`로 센다. 다시 보내도 같은 400이라 그 회원 송신이 영영 멈추지 않게 한다 | `cutoff` | `outcome=rejected`, WARN(`memberId`, 상태 코드) |
+| 400 | 거절된 스냅숏의 행만 지우고 `rejected`로 센다. 다시 보내도 같은 400이라 그 회원 송신이 영영 멈추지 않게 한다. 응답을 기다리는 동안 들어온 cutoff 앞 표본은 요청에 실린 적이 없으므로 남겨 다음 주기에 보낸다 | 그대로. ver3는 400이면 `until`도 스트림별 마지막 시각도 옮기지 않는다. 올리면 남긴 표본이 `late`가 되어 보낼 수 없다 | `outcome=rejected`, WARN(`memberId`, 상태 코드) |
 | 200이 아닌 2xx, 3xx(예외 없이 돌아온다) | 그대로 둔다. 주소를 잘못 넣어 리다이렉트가 오거나 202가 와도 ver3가 반영했다는 뜻이 아니다 | 그대로 | `outcome=error`, WARN(`memberId`, 상태 코드) |
 | 그 밖의 HTTP 오류, 연결 실패 | 그대로 둔다 | 그대로 | `outcome=error`, WARN(`memberId`, 예외 클래스명, 원인 클래스명) |
 | 시간 초과 | 그대로 둔다 | 그대로 | `outcome=timeout`, WARN |
@@ -281,7 +281,7 @@ x, y, z   = mg[i][0..2] / 1000.0
 - [x] ver3 주소가 비어 있으면 세 자리 모두 버퍼에 회원 항목을 만들지 않고, 송신 스레드가 없어 ver3를 부르지 않는다.
 - [x] `imu_watch` 묶음이 저장되면 가속과 착용 한 행이 버퍼에 들어간다. `imu_phone` 묶음, `DUPLICATE` 묶음은 들어가지 않는다.
 - [x] 심박 묶음이 저장되면 `NO_CONTACT` 표본을 포함한 모든 표본과 착용 한 행이 들어간다. `DUPLICATE`는 들어가지 않는다.
-- [x] 시니어로 확인된 v2 위치는 시각, 속도, 정확도만 들어가고(실시간 결과가 `APPLIED`든 `SKIPPED`든, 우편함이 실행 없이 `SKIPPED`로 끝낸 밀린 위치 포함), 입력 오류 위치, 시니어가 아닌 회원(보호자)의 위치, 구형 위치, 모의 위치, 우편함이 `REJECTED`로 끝낸 위치는 들어가지 않는다.
+- [x] 시니어로 확인된 v2 위치는 시각, 속도, 정확도만 들어가고(실시간 결과가 `APPLIED`든 `SKIPPED`든), 입력 오류 위치, 시니어가 아닌 회원(보호자)의 위치, 구형 위치, 모의 위치, 우편함이 실행 없이 정리한 밀린 위치(`SKIPPED`, `REJECTED` 모두)는 들어가지 않는다.
 - [x] 한 묶음의 측정 행과 착용 행은 한 번에 들어가, 그 사이에 뜬 스냅숏 때문에 착용 행이 `late`로 버려지지 않는다.
 - [x] 버퍼 메서드에 형식이 어긋난 값(예: `dt_ns` 길이가 표본 수와 맞지 않음)을 넣어도 예외가 나지 않는다.
 - [x] ver3 호출이 실패하거나 읽기 제한까지 지연돼도 센서 묶음 저장과 ACK, ver2 심박 판정, 위치 ACK가 그대로다(송신이 별도 스레드라 저장 경로에 호출이 없음을 확인한다).
@@ -301,7 +301,7 @@ x, y, z   = mg[i][0..2] / 1000.0
 
 실패와 상한
 - [x] 5xx, 연결 실패, 시간 초과, 200이 아닌 2xx와 3xx 응답이면 버퍼와 `sentUntil`이 그대로이고 다음 주기 요청이 같은 표본을 다시 싣는다. 시간 초과는 `outcome=timeout`으로 센다.
-- [x] 400이면 보낸 표본을 지우고 `rejected`로 센다.
+- [x] 400이면 거절된 표본만 지우고 `rejected`로 센다. 응답을 기다리는 동안 들어온 표본은 남고 `until`은 그대로라 다음 주기에 나가며, 거절된 표본은 다시 실리지 않는다.
 - [x] 시각이 2020-01-01 이전이거나 지금 + 600초 이후인 표본은 `out_of_range`로 버리고 요청에 싣지 않는다. 마이크로초 환산에서 `long`이 넘쳐 범위 안으로 돌아오는 시각(밀리초, 가속 나노초 모두)도 `out_of_range`다.
 - [x] 스트림당 9,000개를 넘으면 가장 오래된 표본부터 지우고 `overflow`로 센다.
 - [x] 버퍼가 비고 10분 동안 표본이 없는 회원 항목은 지워진다.
@@ -329,7 +329,7 @@ x, y, z   = mg[i][0..2] / 1000.0
 | `resources/application-ai.yml` | `ai.stage0.*` 세 키 |
 | `sensor/application/SensorBatchService.java` | 생성자에 버퍼, `ingestImu` 한 줄, `HeartRateBatchIngest` 생성에 버퍼 전달. **#1264(LLD-0221)도 `ingestImu`의 같은 구간(`assessImpact` 근처)과 가속 환산을 고친다** |
 | `sensor/application/HeartRateBatchIngest.java` | 생성자에 버퍼, `ingest` 한 줄 |
-| `location/realtime/application/LocationIngestService.java` | 필드에 버퍼(`@RequiredArgsConstructor`), 시니어 확인 뒤 두 자리(`process`, 우편함 정리)에서 도우미 한 개 호출. **#1239도 같은 자리에 시각, 속도, 정확도를 짧게 보관하는 훅을 넣는다** |
+| `location/realtime/application/LocationIngestService.java` | 필드에 버퍼(`@RequiredArgsConstructor`), `process`의 시니어 확인 뒤 한 자리에서 도우미 호출. **#1239도 같은 자리에 시각, 속도, 정확도를 짧게 보관하는 훅을 넣는다** |
 | 테스트 | `SensorBatchServiceTest`, `SensorBatchBaroTest`, `LocationServiceFixture`(생성자 인자), 신규 `Stage0SampleBufferTest`, `Stage0SenderTest`, `Stage0Fixture`, `LocationIngestStage0Test`, `Stage0SenderContainerTest`(태그, 환경변수 있을 때만) |
 | `backend/CLAUDE.md`, `backend/AGENTS.md` | `heart` 절에 한 줄(주소 조건, 버퍼, 기록만) |
 
@@ -362,6 +362,7 @@ ver3 컨테이너 쪽 설정은 AI 저장소 `Dockerfile`이 정한다: `STAGE0_
 
 ### 8.5 감수하는 한계와 올릴 조건
 
+- **우편함이 정리한 밀린 위치의 속도 점 누락.** 밀려서 실행 없이 끝난 위치는 시니어임을 보장하지 못해 넣지 않는다. 위치가 몰릴 때의 중간 점만 빠진다. ver3 이동 판정(120초 창, 2점 이상)에서 표본이 모자라는 것이 확인되면 정리 경로에 시니어 확인을 더해 넣는다.
 - **단일 인스턴스 전제.** 버퍼와 `sentUntil`이 프로세스 메모리에 있다. 인스턴스가 둘이면 같은 회원의 표본이 나뉘고 `until`이 서로 앞서 ver3가 상대 표본을 버린다. `MemberLocationSequencer`, `MemberLocationMailbox`와 같은 전제다. 수평 확장 때 회원별 송신 담당을 한 인스턴스로 모으거나 Redis로 옮긴다.
 - **재시작 때 버퍼 유실.** 약 `wait + interval`(20초) 치를 잃는다. 기록만 하는 단계라 감수한다. ver3 응답을 알림에 잇는 단계에서 다시 본다.
 - **송신 스레드 하나.** ver3가 응답하지 않으면 한 주기가 회원 수 × 10초까지 걸린다. 그동안 버퍼는 상한까지 쌓인다. 회원 수 × 평균 응답 시간이 `interval`을 넘으면(`heart.stage0.request` 합으로 확인) 시간 초과 뒤 남은 회원 건너뛰기와 시작 회원 돌리기를 넣는다. ver3가 전역 잠금이라 스레드를 늘려도 빨라지지 않는다.
