@@ -85,7 +85,7 @@ AI 저장소 `HearRate_ver3/app.py`, `stage0_engine.py`, `README.md`(2026-12-12 
 
 | 필드 | 쓰는 곳 |
 | --- | --- |
-| HTTP 상태 | 200이면 보낸 표본을 지운다. 400이면 거절된 표본만 버리고 센다. 그 밖(202 같은 다른 2xx, 따라가지 않은 3xx, 5xx, 연결 실패, 시간 초과)은 남겨 다음 주기에 다시 보낸다(5.4절) |
+| HTTP 상태와 본문 | 200이고 본문이 ver3 수집 응답(`processed_until` 키가 있는 JSON 객체)이면 보낸 표본을 지운다. 400이면 거절된 표본만 버리고 센다. 그 밖(수집 응답이 아닌 200 본문, 202 같은 다른 2xx, 5xx, 연결 실패, 시간 초과)은 남겨 다음 주기에 다시 보낸다(5.4절) |
 | `dropped_now` | `heart.stage0.ai.dropped` 카운터에 더한다. 서버 재시작과 조용한 회원 항목 정리 직후를 빼면 0이어야 정상이다(5.3절) |
 | `warnings[].code` | `heart.stage0.ai.warnings{code}` 카운터 |
 
@@ -228,10 +228,10 @@ x, y, z   = mg[i][0..2] / 1000.0
 
 | 결과 | 버퍼 | `sentUntilMicros` | 지표 |
 | --- | --- | --- | --- |
-| 200 | 잠금 안에서 `headMap(cutoff)`를 지운다. 지운 키 가운데 스냅숏에 없던 키는 보내는 동안 들어온 cutoff 앞 표본이라 `late`로 센다(스냅숏이 보낸 키를 들고 있다). 「지운 수 − 보낸 수」로 세면 상한으로 밀려난 표본과 상쇄돼 늦은 표본을 놓친다 | `cutoff` | `outcome=success`, `samples{result=sent}`, `ai.dropped += dropped_now`, `ai.warnings{code}` |
-| 200인데 본문을 못 읽음 | 200과 같이 지운다(ver3가 반영했다) | `cutoff` | `outcome=success`, WARN(`memberId`, 본문 길이) |
+| 200, 본문이 ver3 수집 응답 | 잠금 안에서 `headMap(cutoff)`를 지운다. 지운 키 가운데 스냅숏에 없던 키는 보내는 동안 들어온 cutoff 앞 표본이라 `late`로 센다(스냅숏이 보낸 키를 들고 있다). 「지운 수 − 보낸 수」로 세면 상한으로 밀려난 표본과 상쇄돼 늦은 표본을 놓친다 | `cutoff` | `outcome=success`, `samples{result=sent}`, `ai.dropped += dropped_now`, `ai.warnings{code}` |
+| 200인데 본문이 ver3 수집 응답이 아님(본문 없음, JSON 아님, 객체 아님, `processed_until` 키 없음) | 그대로 둔다. ver3의 200 본문은 늘 `processed_until` 키를 가진 JSON 객체다(값은 null일 수 있다, `app.py _response`). 리다이렉트를 따라가 옮겨 간 페이지의 200이나 주소를 다른 서버로 잘못 준 경우의 200을 이렇게 가린다. 진짜 ver3 응답의 본문이 깨져 왔다면 같은 표본을 다시 보내고 ver3가 `dropped`로 버린다(두 번 판정되지 않는다) | 그대로 | `outcome=error`, WARN(`memberId`, 상태 코드, 본문 길이. 본문은 남기지 않는다) |
 | 400 | 거절된 스냅숏의 행만 지우고 `rejected`로 센다. 다시 보내도 같은 400이라 그 회원 송신이 영영 멈추지 않게 한다. 응답을 기다리는 동안 들어온 cutoff 앞 표본은 요청에 실린 적이 없으므로 남겨 다음 주기에 보낸다 | 그대로. ver3는 400이면 `until`도 스트림별 마지막 시각도 옮기지 않는다. 올리면 남긴 표본이 `late`가 되어 보낼 수 없다 | `outcome=rejected`, WARN(`memberId`, 상태 코드) |
-| 200이 아닌 2xx, 3xx(예외 없이 돌아온다) | 그대로 둔다. 주소를 잘못 넣어 리다이렉트가 오거나 202가 와도 ver3가 반영했다는 뜻이 아니다 | 그대로 | `outcome=error`, WARN(`memberId`, 상태 코드) |
+| 200이 아닌 2xx, 3xx(예외 없이 돌아온다) | 그대로 둔다. 202가 와도 ver3가 반영했다는 뜻이 아니다. `aiRestTemplate`은 실행 클래스패스의 OkHttp를 써서 리다이렉트를 따라가므로 3xx는 실제로 올라오지 않고, 옮겨 간 페이지의 200은 위 본문 확인이 막는다 | 그대로 | `outcome=error`, WARN(`memberId`, 상태 코드, 본문 길이) |
 | 그 밖의 HTTP 오류, 연결 실패 | 그대로 둔다 | 그대로 | `outcome=error`, WARN(`memberId`, 예외 클래스명, 원인 클래스명) |
 | 시간 초과 | 그대로 둔다 | 그대로 | `outcome=timeout`, WARN |
 
@@ -267,7 +267,8 @@ x, y, z   = mg[i][0..2] / 1000.0
 | 상황 | 결과 |
 | --- | --- |
 | 버퍼 메서드 안의 예외(형식 이상, 환산 오버플로 등) | WARN(`memberId`, 예외 클래스명). 묶음 저장, ACK, ver2 판정, 위치 처리는 그대로 |
-| ver3 400 | 5.4절. 보낸 표본 버림 |
+| ver3 400 | 5.4절. 거절된 표본만 버림 |
+| 200이지만 ver3 수집 응답이 아닌 본문(리다이렉트를 따라간 페이지, 다른 서버) | 5.4절. 표본과 `until`을 남겨 다음 주기에 다시 보냄 |
 | ver3 5xx, 연결 실패, 시간 초과 | 5.4절. 다음 주기에 다시 보냄 |
 | ver3가 오래 멈춤 | 스트림당 9,000개를 넘는 오래된 표본부터 버리고 `overflow`로 셈. 송신 스레드는 회원마다 최대 읽기 제한(10초)씩 기다린다 |
 | 서버 재시작 | 버퍼(약 20초 치)와 `sentUntilMicros`를 잃는다. 재시작 뒤 첫 요청의 `until`은 `지금 − wait`이고, ver3의 `until`보다 이른 표본은 ver3가 버려 `dropped_now`가 0보다 클 수 있다(5.3절) |
@@ -300,12 +301,13 @@ x, y, z   = mg[i][0..2] / 1000.0
 - [x] 두 스레드가 동시에 `sendCycle`을 불러도 한 회원의 요청은 한 번에 하나다.
 
 실패와 상한
-- [x] 5xx, 연결 실패, 시간 초과, 200이 아닌 2xx와 3xx 응답이면 버퍼와 `sentUntil`이 그대로이고 다음 주기 요청이 같은 표본을 다시 싣는다. 시간 초과는 `outcome=timeout`으로 센다.
+- [x] 5xx, 연결 실패, 시간 초과, 200이 아닌 2xx와 3xx 응답, 200이지만 본문이 ver3 수집 응답(`processed_until` 키가 있는 JSON 객체)이 아닌 응답(HTML, 빈 본문, 키 없는 JSON, 배열)이면 버퍼와 `sentUntil`이 그대로이고 다음 주기 요청이 같은 표본을 다시 싣는다. 시간 초과는 `outcome=timeout`으로 센다.
 - [x] 400이면 거절된 표본만 지우고 `rejected`로 센다. 응답을 기다리는 동안 들어온 표본은 남고 `until`은 그대로라 다음 주기에 나가며, 거절된 표본은 다시 실리지 않는다.
 - [x] 시각이 2020-01-01 이전이거나 지금 + 600초 이후인 표본은 `out_of_range`로 버리고 요청에 싣지 않는다. 마이크로초 환산에서 `long`이 넘쳐 범위 안으로 돌아오는 시각(밀리초, 가속 나노초 모두)도 `out_of_range`다.
 - [x] 스트림당 9,000개를 넘으면 가장 오래된 표본부터 지우고 `overflow`로 센다.
 - [x] 버퍼가 비고 10분 동안 표본이 없는 회원 항목은 지워진다.
 - [x] 응답의 `dropped_now`와 `warnings[].code`가 지표로 남는다(모르는 코드는 `other`).
+- [x] ver3 응답의 `processed_until` 값이 null이어도 키가 있으면 반영한다.
 
 로그
 - [x] 요청의 문자열 표현(RestTemplate DEBUG 로그)에 심박, 가속, 속도 값이 없다.

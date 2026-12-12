@@ -55,6 +55,9 @@ import org.springframework.web.client.RestTemplate;
 class Stage0SenderTest {
 
     private static final String INGEST_URL = "http://ver3:5000/api/stage0/ingest";
+    /** ver3 수집 응답의 최소 형태. processed_until 키가 있는 JSON 객체다. */
+    private static final String OK_BODY = "{\"processed_until\":1796000000.0,\"judged_until\":null,\"dropped_now\":0,"
+            + "\"warnings\":[]}";
 
     @Mock private RestTemplate restTemplate;
 
@@ -72,7 +75,7 @@ class Stage0SenderTest {
         buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS - 19_000L, "HIGH"), hr(73, NOW_MS - 1_000L, "HIGH")),
                 true);
         buffer.addLocation(MEMBER_ID, NOW_MS - 18_000L, 1.2, 8.0);
-        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(OK_BODY));
 
         // when
         sender(buffer, clock, new SimpleMeterRegistry()).sendCycle();
@@ -97,7 +100,7 @@ class Stage0SenderTest {
         MutableClock clock = new MutableClock(NOW_MS);
         Stage0SampleBuffer buffer = buffer(clock, new SimpleMeterRegistry());
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
-        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(OK_BODY));
         Stage0Sender sender = sender(buffer, clock, new SimpleMeterRegistry());
 
         // when
@@ -121,7 +124,7 @@ class Stage0SenderTest {
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
         given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
                 .willThrow(new HttpServerErrorException(HttpStatus.INTERNAL_SERVER_ERROR))
-                .willReturn(ResponseEntity.ok("{}"));
+                .willReturn(ResponseEntity.ok(OK_BODY));
         Stage0Sender sender = sender(buffer, clock, registry);
 
         // when
@@ -147,7 +150,7 @@ class Stage0SenderTest {
         given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
                 .willReturn(ResponseEntity.status(HttpStatus.FOUND).body(""))
                 .willReturn(ResponseEntity.status(HttpStatus.ACCEPTED).body("{}"))
-                .willReturn(ResponseEntity.ok("{}"));
+                .willReturn(ResponseEntity.ok(OK_BODY));
         Stage0Sender sender = sender(buffer, clock, registry);
 
         // when
@@ -164,6 +167,60 @@ class Stage0SenderTest {
         assertThat(requests(registry, "success")).isEqualTo(1L);
         assertThat(registry.counter(Stage0SampleBuffer.SAMPLES_METRIC, "stream", "gps", "result", "sent").count())
                 .isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("200이어도 본문이 ver3 수집 응답이 아니면 error로 세고 표본과 until을 남겨 다음 주기에 다시 싣는다")
+    void 응답_본문이_ver3_수집_응답이_아니면_표본을_남긴다() throws Exception {
+        // given: OkHttp가 리다이렉트를 따라가 옮겨 간 페이지가 200을 주거나, 주소를 다른 서버로 잘못 준 경우
+        MutableClock clock = new MutableClock(NOW_MS);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = buffer(clock, registry);
+        buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+                .willReturn(ResponseEntity.ok("<html><body>login</body></html>"))
+                .willReturn(ResponseEntity.ok(""))
+                .willReturn(ResponseEntity.ok((String) null))
+                .willReturn(ResponseEntity.ok("{\"status\":\"ok\"}"))
+                .willReturn(ResponseEntity.ok("[1,2]"))
+                .willReturn(ResponseEntity.ok(OK_BODY));
+        Stage0Sender sender = sender(buffer, clock, registry);
+
+        // when
+        for (int i = 0; i < 5; i++) {
+            sender.sendCycle();
+        }
+        clock.set(NOW_MS + 5_000L);
+        sender.sendCycle();
+
+        // then
+        List<Object> bodies = sentBodies(6);
+        JsonNode last = objectMapper.readTree(objectMapper.writeValueAsString(bodies.get(5)));
+        assertThat(last.get("gps").toString()).isEqualTo("[[1.79599998E9,1.0,5.0]]");
+        assertThat(requests(registry, "error")).isEqualTo(5L);
+        assertThat(requests(registry, "success")).isEqualTo(1L);
+        assertThat(registry.counter(Stage0SampleBuffer.SAMPLES_METRIC, "stream", "gps", "result", "sent").count())
+                .isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("ver3 응답의 processed_until이 null이어도 수집 응답으로 보고 반영한다")
+    void processed_until이_null이어도_반영한다() {
+        // given
+        MutableClock clock = new MutableClock(NOW_MS);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = buffer(clock, registry);
+        buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+                .willReturn(ResponseEntity.ok("{\"processed_until\":null,\"judged_until\":null,\"dropped_now\":0}"));
+
+        // when
+        sender(buffer, clock, registry).sendCycle();
+
+        // then
+        assertThat(requests(registry, "success")).isEqualTo(1L);
+        assertThat(buffer.snapshot(MEMBER_ID, Stage0Fixture.micros(NOW_MS)).rows(Stage0SampleBuffer.Stream.GPS))
+                .isEmpty();
     }
 
     @Test
@@ -230,7 +287,7 @@ class Stage0SenderTest {
         given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
                 .willThrow(HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "BAD REQUEST", new HttpHeaders(),
                         new byte[0], StandardCharsets.UTF_8))
-                .willReturn(ResponseEntity.ok("{}"));
+                .willReturn(ResponseEntity.ok(OK_BODY));
         Stage0Sender sender = sender(buffer, clock, registry);
 
         // when
@@ -254,7 +311,7 @@ class Stage0SenderTest {
         Stage0SampleBuffer buffer = buffer(clock, registry);
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
         given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(
-                "{\"alert\":true,\"dropped_now\":3,\"warnings\":[{\"code\":\"acc_unit_suspect\",\"detail\":\"x\"},"
+                "{\"alert\":true,\"processed_until\":1796000000.0,\"dropped_now\":3,\"warnings\":[{\"code\":\"acc_unit_suspect\",\"detail\":\"x\"},"
                         + "{\"code\":\"brand_new\",\"detail\":\"y\"}]}"));
 
         // when
@@ -278,7 +335,7 @@ class Stage0SenderTest {
                 acc("1000000000", List.of(), List.of(List.of(1234, 0, 0))), anchorEpochMs, true);
         buffer.addHeartRate(MEMBER_ID, List.of(hr(187, NOW_MS - 19_000L, "HIGH")), true);
         buffer.addLocation(MEMBER_ID, NOW_MS - 18_000L, 9.87, 6.54);
-        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(OK_BODY));
 
         // when
         sender(buffer, clock, new SimpleMeterRegistry()).sendCycle();
@@ -302,7 +359,7 @@ class Stage0SenderTest {
             maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
             Thread.sleep(200);
             inFlight.decrementAndGet();
-            return ResponseEntity.ok("{}");
+            return ResponseEntity.ok(OK_BODY);
         }).given(restTemplate).postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class));
         Stage0Sender sender = sender(buffer, clock, new SimpleMeterRegistry());
         CountDownLatch done = new CountDownLatch(2);
@@ -346,7 +403,7 @@ class Stage0SenderTest {
         Stage0Properties configured = new Stage0Properties(URL, Duration.ofMillis(10), Duration.ofMillis(20));
         Stage0SampleBuffer buffer = new Stage0SampleBuffer(configured, new SimpleMeterRegistry());
         buffer.addLocation(MEMBER_ID, System.currentTimeMillis() - 20_000L, 1.0, 5.0);
-        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(OK_BODY));
         Stage0Sender sender = new Stage0Sender(configured, buffer, restTemplate, objectMapper,
                 new SimpleMeterRegistry(), sensorProperties());
 

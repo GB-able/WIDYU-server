@@ -59,6 +59,8 @@ public class Stage0Sender {
     private static final String OTHER_WARNING = "other";
     private static final long MICROS_PER_MILLI = 1_000L;
     private static final int HTTP_OK = 200;
+    /** ver3 수집 응답에 늘 있는 키. 이 키가 있는 JSON 객체만 ver3가 반영한 응답으로 본다. */
+    private static final String PROCESSED_UNTIL = "processed_until";
 
     private final Stage0Properties properties;
     private final Stage0SampleBuffer buffer;
@@ -143,15 +145,19 @@ public class Stage0Sender {
         try {
             ResponseEntity<String> response =
                     restTemplate.postForEntity(ingestUrl(), new HttpEntity<>(body, headers), String.class);
-            // 2xx, 3xx는 예외 없이 돌아온다. 200만 반영으로 본다. 주소를 잘못 넣어 받은 리다이렉트나 202는
-            // ver3가 반영했다는 뜻이 아니므로 표본을 남겨 다시 보낸다.
-            if (response.getStatusCode().value() != HTTP_OK) {
-                log.warn("ver3 예상 밖 응답: memberId={}, status={}", memberId, response.getStatusCode().value());
+            // 200이고 본문이 ver3 수집 응답일 때만 반영으로 본다. 202 같은 다른 2xx는 ver3가 반영했다는 뜻이 아니다.
+            // aiRestTemplate(OkHttp)은 리다이렉트를 따라가므로, 주소가 다른 곳으로 옮겨져 그 페이지가 준 200이나
+            // 주소를 다른 서버로 잘못 준 경우의 200은 본문으로만 가린다. 아니면 표본과 until을 남겨 다시 보낸다.
+            int status = response.getStatusCode().value();
+            JsonNode ingestResponse = ingestResponseOf(response.getBody());
+            if (status != HTTP_OK || ingestResponse == null) {
+                log.warn("ver3 예상 밖 응답: memberId={}, status={}, responseLength={}",
+                        memberId, status, lengthOf(response.getBody()));
                 return;
             }
             outcome = "success";
             buffer.acknowledge(memberId, snapshot);
-            recordResponse(memberId, response.getBody());
+            recordResponse(ingestResponse);
         } catch (HttpClientErrorException.BadRequest e) {
             // 400 본문의 reason에는 어긋난 값이 그대로 들어 있어 남기지 않는다.
             outcome = "rejected";
@@ -174,19 +180,29 @@ public class Stage0Sender {
         return base + INGEST_PATH;
     }
 
-    /** 응답에서 늦게 와 버린 수와 경고 코드만 읽는다. 판정 결과는 쓰지 않고 본문을 로그에 남기지 않는다. */
-    private void recordResponse(Long memberId, String response) {
+    /**
+     * ver3 수집 응답이면 그 JSON을, 아니면 null을 돌려준다. ver3의 200 본문은 늘 {@code processed_until} 키를 가진 JSON
+     * 객체다(값은 null일 수 있다, ver3 {@code app.py _response}). 본문 없음, JSON 아님, 객체 아님, 키 없음은 모두 null이다.
+     * 본문이 깨져 온 진짜 ver3 응답이면 같은 표본을 다시 보내고 ver3가 {@code dropped}로 버린다(두 번 판정되지 않는다).
+     */
+    private JsonNode ingestResponseOf(String body) {
+        if (body == null) {
+            return null;
+        }
         JsonNode root;
         try {
-            root = objectMapper.readTree(response);
-        } catch (JsonProcessingException | IllegalArgumentException e) {
-            log.warn("ver3 응답 처리 실패: memberId={}, exception={}, responseLength={}",
-                    memberId, e.getClass().getSimpleName(), lengthOf(response));
-            return;
+            root = objectMapper.readTree(body);
+        } catch (JsonProcessingException e) {
+            return null;
         }
-        if (root == null) {
-            return;
+        if (root == null || !root.isObject() || !root.has(PROCESSED_UNTIL)) {
+            return null;
         }
+        return root;
+    }
+
+    /** 응답에서 늦게 와 버린 수와 경고 코드만 읽는다. 판정 결과는 쓰지 않고 본문을 로그에 남기지 않는다. */
+    private void recordResponse(JsonNode root) {
         JsonNode droppedNow = root.path("dropped_now");
         if (droppedNow.isNumber() && droppedNow.asLong() > 0) {
             meterRegistry.counter(AI_DROPPED_METRIC).increment(droppedNow.asLong());
