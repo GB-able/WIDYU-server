@@ -15,10 +15,12 @@ import com.widyu.heart.application.Stage0Fixture.MutableClock;
 import com.widyu.heart.application.Stage0SampleBuffer.Snapshot;
 import com.widyu.heart.application.Stage0SampleBuffer.Stream;
 import com.widyu.sensor.dto.request.HeartRateBatchRequest;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -290,6 +292,94 @@ class Stage0SampleBufferTest {
         assertThat(beforeIdle).contains(MEMBER_ID);
         // 회원 8은 아직 보내지 않은 표본이 있어 남는다.
         assertThat(buffer.memberIds()).containsExactly(8L);
+    }
+
+    @Test
+    @DisplayName("한 묶음의 심박과 착용 행은 한 번에 들어가 그 사이에 뜬 스냅숏이 심박만 보내지 않는다")
+    void 한_묶음의_심박과_착용_행은_한_번에_들어간다() {
+        // given: 늦은 표본 지표가 올라가는 순간 송신 주기가 스냅숏을 떠 보낸다고 둔다.
+        // 심박과 착용을 따로 넣으면 이 순간이 두 넣기 사이라 착용 행이 다음 cutoff 앞에 남아 late로 버려진다.
+        AtomicReference<Stage0SampleBuffer> holder = new AtomicReference<>();
+        long sentUntilMs = NOW_MS - 15_000L;
+        SimpleMeterRegistry registry = new SimpleMeterRegistry() {
+            private boolean fired;
+
+            @Override
+            public Counter counter(String name, String... tags) {
+                if (!fired && Arrays.asList(tags).containsAll(List.of("hr", "late"))) {
+                    fired = true;
+                    Stage0SampleBuffer buffer = holder.get();
+                    buffer.acknowledge(MEMBER_ID, buffer.snapshot(MEMBER_ID, micros(NOW_MS - 10_000L)));
+                }
+                return super.counter(name, tags);
+            }
+        };
+        Stage0SampleBuffer buffer = new Stage0SampleBuffer(properties(URL), registry, new MutableClock(NOW_MS));
+        holder.set(buffer);
+        buffer.addLocation(MEMBER_ID, sentUntilMs - 1_000L, 1.0, 5.0);
+        buffer.acknowledge(MEMBER_ID, buffer.snapshot(MEMBER_ID, micros(sentUntilMs)));
+
+        // when: 첫 표본(착용 행 시각)은 보낸 until 뒤, 둘째 표본은 앞이라 late다
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, sentUntilMs + 1_000L, "HIGH"),
+                hr(71, sentUntilMs - 1_000L, "HIGH")), true);
+
+        // then
+        assertThat(count(registry, "hr", "sent")).isEqualTo(1.0);
+        assertThat(count(registry, "worn", "sent")).isEqualTo(1.0);
+        assertThat(count(registry, "worn", "late")).isZero();
+    }
+
+    @Test
+    @DisplayName("밀리초 시각을 마이크로초로 바꾸면 넘쳐 범위 안으로 돌아오는 값은 out_of_range로 버린다")
+    void 넘쳐_범위_안으로_돌아오는_시각은_out_of_range로_버린다() {
+        // given: (NOW_MS + 2^61) × 1000은 long을 넘쳐 정확히 NOW_MS × 1000이 된다
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = new Stage0SampleBuffer(properties(URL), registry, new MutableClock(NOW_MS));
+        long overflowing = NOW_MS + (1L << 61);
+
+        // when
+        buffer.addLocation(MEMBER_ID, overflowing, 1.0, 5.0);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, overflowing, "HIGH")), true);
+        buffer.addWatchImu(MEMBER_ID, deviceClock(overflowing),
+                acc("1000000000", List.of(20_000_000L), List.of(List.of(0, 0, 1000), List.of(0, 0, 1000))),
+                NOW_MS, true);
+        buffer.addWatchImu(MEMBER_ID, deviceClock(NOW_MS),
+                acc(String.valueOf(Long.MAX_VALUE), List.of(20_000_000L), List.of(List.of(0, 0, 1000),
+                        List.of(0, 0, 1000))), NOW_MS, true);
+
+        // then
+        Snapshot snapshot = buffer.snapshot(MEMBER_ID, CUTOFF_ALL);
+        assertThat(snapshot.rows(Stream.GPS)).isEmpty();
+        assertThat(snapshot.rows(Stream.HR)).isEmpty();
+        assertThat(snapshot.rows(Stream.ACC)).isEmpty();
+        assertThat(count(registry, "gps", "out_of_range")).isEqualTo(1.0);
+        assertThat(count(registry, "hr", "out_of_range")).isEqualTo(1.0);
+        assertThat(count(registry, "worn", "out_of_range")).isEqualTo(1.0);
+        assertThat(count(registry, "acc", "out_of_range")).isEqualTo(4.0);
+    }
+
+    @Test
+    @DisplayName("상한이 찬 스트림에 보내는 동안 늦은 표본이 들어와 오래된 표본을 밀어내도 late와 overflow를 따로 센다")
+    void 상한이_찬_스트림에서도_보내는_동안_들어온_표본을_late로_센다() {
+        // given
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = new Stage0SampleBuffer(properties(URL), registry, new MutableClock(NOW_MS));
+        List<HeartRateBatchRequest.Sample> full = new ArrayList<>();
+        long start = NOW_MS - 200_000L;
+        for (int i = 0; i < Stage0SampleBuffer.MAX_PER_STREAM; i++) {
+            full.add(hr(70, start + i, "HIGH"));
+        }
+        buffer.addHeartRate(MEMBER_ID, full, true);
+        Snapshot inFlight = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L));
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(71, NOW_MS - 16_000L, "HIGH")), true);
+
+        // when
+        buffer.acknowledge(MEMBER_ID, inFlight);
+
+        // then
+        assertThat(count(registry, "hr", "sent")).isEqualTo(Stage0SampleBuffer.MAX_PER_STREAM);
+        assertThat(count(registry, "hr", "overflow")).isEqualTo(1.0);
+        assertThat(count(registry, "hr", "late")).isEqualTo(1.0);
     }
 
     private static Stage0SampleBuffer buffer(MutableClock clock) {

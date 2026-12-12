@@ -25,6 +25,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
@@ -57,6 +58,7 @@ public class Stage0Sender {
             "acc_unit_suspect", "fs_nominal_differs", "state_reset", "log_write_failed", "state_save_failed");
     private static final String OTHER_WARNING = "other";
     private static final long MICROS_PER_MILLI = 1_000L;
+    private static final int HTTP_OK = 200;
 
     private final Stage0Properties properties;
     private final Stage0SampleBuffer buffer;
@@ -139,10 +141,17 @@ public class Stage0Sender {
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "error";
         try {
-            String response = restTemplate.postForObject(ingestUrl(), new HttpEntity<>(body, headers), String.class);
+            ResponseEntity<String> response =
+                    restTemplate.postForEntity(ingestUrl(), new HttpEntity<>(body, headers), String.class);
+            // 2xx, 3xx는 예외 없이 돌아온다. 200만 반영으로 본다. 주소를 잘못 넣어 받은 리다이렉트나 202는
+            // ver3가 반영했다는 뜻이 아니므로 표본을 남겨 다시 보낸다.
+            if (response.getStatusCode().value() != HTTP_OK) {
+                log.warn("ver3 예상 밖 응답: memberId={}, status={}", memberId, response.getStatusCode().value());
+                return;
+            }
             outcome = "success";
             buffer.acknowledge(memberId, snapshot);
-            recordResponse(memberId, response);
+            recordResponse(memberId, response.getBody());
         } catch (HttpClientErrorException.BadRequest e) {
             // 400 본문의 reason에는 어긋난 값이 그대로 들어 있어 남기지 않는다.
             outcome = "rejected";

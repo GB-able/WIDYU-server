@@ -44,6 +44,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
@@ -71,7 +72,7 @@ class Stage0SenderTest {
         buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS - 19_000L, "HIGH"), hr(73, NOW_MS - 1_000L, "HIGH")),
                 true);
         buffer.addLocation(MEMBER_ID, NOW_MS - 18_000L, 1.2, 8.0);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn("{}");
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
 
         // when
         sender(buffer, clock, new SimpleMeterRegistry()).sendCycle();
@@ -96,7 +97,7 @@ class Stage0SenderTest {
         MutableClock clock = new MutableClock(NOW_MS);
         Stage0SampleBuffer buffer = buffer(clock, new SimpleMeterRegistry());
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn("{}");
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
         Stage0Sender sender = sender(buffer, clock, new SimpleMeterRegistry());
 
         // when
@@ -118,9 +119,9 @@ class Stage0SenderTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         Stage0SampleBuffer buffer = buffer(clock, registry);
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
                 .willThrow(new HttpServerErrorException(HttpStatus.INTERNAL_SERVER_ERROR))
-                .willReturn("{}");
+                .willReturn(ResponseEntity.ok("{}"));
         Stage0Sender sender = sender(buffer, clock, registry);
 
         // when
@@ -136,6 +137,36 @@ class Stage0SenderTest {
     }
 
     @Test
+    @DisplayName("ver3가 200이 아닌 성공 계열이나 리다이렉트를 주면 error로 세고 표본과 until을 남긴다")
+    void 응답이_200이_아니면_error로_세고_표본을_남긴다() throws Exception {
+        // given: 주소를 잘못 넣어 리다이렉트가 오거나 202가 온 경우. RestTemplate은 예외 없이 돌려준다
+        MutableClock clock = new MutableClock(NOW_MS);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = buffer(clock, registry);
+        buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+                .willReturn(ResponseEntity.status(HttpStatus.FOUND).body(""))
+                .willReturn(ResponseEntity.status(HttpStatus.ACCEPTED).body("{}"))
+                .willReturn(ResponseEntity.ok("{}"));
+        Stage0Sender sender = sender(buffer, clock, registry);
+
+        // when
+        sender.sendCycle();
+        sender.sendCycle();
+        clock.set(NOW_MS + 5_000L);
+        sender.sendCycle();
+
+        // then
+        List<Object> bodies = sentBodies(3);
+        JsonNode third = objectMapper.readTree(objectMapper.writeValueAsString(bodies.get(2)));
+        assertThat(third.get("gps").toString()).isEqualTo("[[1.79599998E9,1.0,5.0]]");
+        assertThat(requests(registry, "error")).isEqualTo(2L);
+        assertThat(requests(registry, "success")).isEqualTo(1L);
+        assertThat(registry.counter(Stage0SampleBuffer.SAMPLES_METRIC, "stream", "gps", "result", "sent").count())
+                .isEqualTo(1.0);
+    }
+
+    @Test
     @DisplayName("시간 초과면 timeout으로 세고 표본을 남긴다")
     void 시간_초과면_timeout으로_세고_표본을_남긴다() {
         // given
@@ -143,7 +174,7 @@ class Stage0SenderTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         Stage0SampleBuffer buffer = buffer(clock, registry);
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
                 .willThrow(new ResourceAccessException("I/O error", new SocketTimeoutException("Read timed out")));
 
         // when
@@ -164,7 +195,7 @@ class Stage0SenderTest {
         Stage0SampleBuffer buffer = buffer(clock, registry);
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
         byte[] errorBody = "{\"reason\":\"gps[0].speed_mps: synthetic-value-777\"}".getBytes(StandardCharsets.UTF_8);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
                 .willThrow(HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "BAD REQUEST", new HttpHeaders(),
                         errorBody, StandardCharsets.UTF_8));
         ListAppender<ILoggingEvent> appender = attachAppender();
@@ -196,9 +227,9 @@ class Stage0SenderTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         Stage0SampleBuffer buffer = buffer(clock, registry);
         buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(
                 "{\"alert\":true,\"dropped_now\":3,\"warnings\":[{\"code\":\"acc_unit_suspect\",\"detail\":\"x\"},"
-                        + "{\"code\":\"brand_new\",\"detail\":\"y\"}]}");
+                        + "{\"code\":\"brand_new\",\"detail\":\"y\"}]}"));
 
         // when
         sender(buffer, clock, registry).sendCycle();
@@ -221,7 +252,7 @@ class Stage0SenderTest {
                 acc("1000000000", List.of(), List.of(List.of(1234, 0, 0))), anchorEpochMs, true);
         buffer.addHeartRate(MEMBER_ID, List.of(hr(187, NOW_MS - 19_000L, "HIGH")), true);
         buffer.addLocation(MEMBER_ID, NOW_MS - 18_000L, 9.87, 6.54);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn("{}");
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
 
         // when
         sender(buffer, clock, new SimpleMeterRegistry()).sendCycle();
@@ -245,8 +276,8 @@ class Stage0SenderTest {
             maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
             Thread.sleep(200);
             inFlight.decrementAndGet();
-            return "{}";
-        }).given(restTemplate).postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class));
+            return ResponseEntity.ok("{}");
+        }).given(restTemplate).postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class));
         Stage0Sender sender = sender(buffer, clock, new SimpleMeterRegistry());
         CountDownLatch done = new CountDownLatch(2);
 
@@ -260,7 +291,7 @@ class Stage0SenderTest {
         assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
 
         // then
-        then(restTemplate).should(times(2)).postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class));
+        then(restTemplate).should(times(2)).postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class));
         assertThat(maxInFlight.get()).isEqualTo(1);
     }
 
@@ -279,7 +310,7 @@ class Stage0SenderTest {
 
         // then
         assertThat(sender.running()).isFalse();
-        then(restTemplate).should(never()).postForObject(any(String.class), any(), eq(String.class));
+        then(restTemplate).should(never()).postForEntity(any(String.class), any(), eq(String.class));
     }
 
     @Test
@@ -289,7 +320,7 @@ class Stage0SenderTest {
         Stage0Properties configured = new Stage0Properties(URL, Duration.ofMillis(10), Duration.ofMillis(20));
         Stage0SampleBuffer buffer = new Stage0SampleBuffer(configured, new SimpleMeterRegistry());
         buffer.addLocation(MEMBER_ID, System.currentTimeMillis() - 20_000L, 1.0, 5.0);
-        given(restTemplate.postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn("{}");
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok("{}"));
         Stage0Sender sender = new Stage0Sender(configured, buffer, restTemplate, objectMapper,
                 new SimpleMeterRegistry(), sensorProperties());
 
@@ -300,7 +331,7 @@ class Stage0SenderTest {
             // then
             assertThat(sender.running()).isTrue();
             then(restTemplate).should(timeout(2_000).atLeast(2))
-                    .postForObject(eq(INGEST_URL), any(HttpEntity.class), eq(String.class));
+                    .postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class));
         } finally {
             sender.stop();
         }
@@ -318,7 +349,7 @@ class Stage0SenderTest {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private List<Object> sentBodies(int times) {
         ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
-        then(restTemplate).should(times(times)).postForObject(eq(INGEST_URL), captor.capture(), eq(String.class));
+        then(restTemplate).should(times(times)).postForEntity(eq(INGEST_URL), captor.capture(), eq(String.class));
         return captor.getAllValues().stream().map(entity -> (Object) entity.getBody()).toList();
     }
 

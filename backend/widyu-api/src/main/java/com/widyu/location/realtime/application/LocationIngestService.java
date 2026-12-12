@@ -123,11 +123,6 @@ public class LocationIngestService {
             return new Prepared(request, authenticatedMemberId, serverReceivedAtMs, orderAtMs,
                     rejected(request, authenticatedMemberId, e));
         }
-        // ver3로 보낼 시각, 속도, 정확도. 실시간 반영 여부와 관계없이 잰 위치다. 좌표는 넘기지 않고 예외를 던지지 않는다.
-        // 모의 위치는 기존 차량 판정처럼 뺀다(LLD-0220 4.5).
-        if (!Boolean.TRUE.equals(request.isMock())) {
-            stage0SampleBuffer.addLocation(authenticatedMemberId, request.tsMs(), request.speedMps(), request.accuracyM());
-        }
         return new Prepared(request, authenticatedMemberId, serverReceivedAtMs, orderAtMs, null);
     }
 
@@ -159,6 +154,8 @@ public class LocationIngestService {
                     authenticatedMemberId, request.seq(), e.getClass().getSimpleName());
             throw e;
         }
+        // 여기까지 왔으면 판정 트랜잭션이나 requireSenior가 시니어임을 확인했다.
+        recordForStage0(request, authenticatedMemberId);
         if (isApplied(response)) {
             return LocationAckResponse.of(response, request, LocationAckResult.APPLIED);
         }
@@ -198,6 +195,18 @@ public class LocationIngestService {
             projectionService.project(request, response, orderAtMs, serverReceivedAtMs);
             return response;
         }, () -> superseded(request, serverReceivedAtMs));
+    }
+
+    /**
+     * 시니어로 확인된 v2 위치(APPLIED, SKIPPED)의 시각, 속도, 정확도를 ver3 버퍼에 넣는다(LLD-0220 4.5). 실시간 반영 여부와
+     * 관계없이 실제로 잰 위치다. 좌표는 넘기지 않고, 모의 위치는 기존 차량 판정처럼 뺀다. 버퍼는 예외를 던지지 않는다.
+     * 시니어 확인 전({@link #prepare})에 넣으면 보호자가 보낸 위치도 ver3로 나간다.
+     */
+    private void recordForStage0(LocationUpdateRequest request, Long memberId) {
+        if (Boolean.TRUE.equals(request.isMock())) {
+            return;
+        }
+        stage0SampleBuffer.addLocation(memberId, request.tsMs(), request.speedMps(), request.accuracyM());
     }
 
     /** 이 경로의 업무 예외는 요청 자체의 문제(좌표, 필드 검증, 본인 아님, 시니어 아님)라 다시 보내도 같다. */
@@ -404,6 +413,8 @@ public class LocationIngestService {
             log.info("위치 실시간 반영 생략(더 최근 위치 반영됨): memberId={}, seq={}", prepared.memberId(), request.seq());
             LocationUpdateResponse response = requestOnly(request, prepared.receivedAtMs());
             if (request.isV2()) {
+                // 같은 회원의 더 늦은 위치가 시니어 확인을 통과해 끝났다(거절이면 위에서 끝난다).
+                recordForStage0(request, prepared.memberId());
                 send(LocationAckResponse.of(response, request, LocationAckResult.SKIPPED));
                 return;
             }

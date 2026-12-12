@@ -20,12 +20,13 @@ import org.springframework.stereotype.Component;
 /**
  * ver3(0단계)로 보낼 워치와 폰 원값을 회원별로 모은다(LLD-0220 4.1, 5.1).
  *
- * <p>저장 경로의 스레드(WS 센서 실행기, REST 요청 스레드, STOMP 수신 스레드)가 부른다. 넣는 메서드는 DB, Redis, HTTP를
+ * <p>저장 경로의 스레드(WS 센서 실행기, REST 요청 스레드, 위치 실행기)가 부른다. 넣는 메서드는 DB, Redis, HTTP를
  * 부르지 않고 <b>예외를 던지지 않는다</b>. 묶음 저장과 ACK, ver2 판정, 위치 처리를 막지 않기 위해서다.
  * ver3 주소가 비어 있으면 아무것도 넣지 않는다.
  *
  * <p>스트림마다 시각(UTC 마이크로초) 키의 {@link TreeMap}이라 정렬, 같은 시각 중복 제거, 기준 시각 앞자르기를 자료형이 한다.
- * 회원 한 명의 변경은 모두 {@link ConcurrentHashMap#compute} 안에서 해 송신 스레드와 겹치지 않는다.
+ * 회원 한 명의 변경은 모두 {@link ConcurrentHashMap#compute} 안에서 해 송신 스레드와 겹치지 않는다. 한 묶음의 측정 행과
+ * 착용 행도 한 번의 {@code compute}로 넣어, 그 사이에 뜬 스냅숏이 묶음의 일부만 보내지 않게 한다.
  * 심박, 가속, 속도 값은 어떤 로그에도 남기지 않는다(정책 1.6.7).
  *
  * <p>ponytail: 버퍼와 {@code sentUntil}이 프로세스 메모리에 있다. 인스턴스가 둘이 되면 회원별 송신 담당을 한 곳으로 모으거나
@@ -41,7 +42,7 @@ public class Stage0SampleBuffer {
     /** 버퍼가 비고 이만큼 표본이 없으면 회원 항목을 지운다. */
     static final long IDLE_MS = Duration.ofMinutes(10).toMillis();
     /** ver3 STAGE0_MIN_T 기본값(2020-01-01 UTC). */
-    static final long MIN_MICROS = 1_577_836_800_000_000L;
+    static final long MIN_MS = 1_577_836_800_000L;
     /** ver3 STAGE0_MAX_FUTURE_S 기본값. */
     static final long MAX_FUTURE_MS = 600_000L;
     private static final String NO_CONTACT = "NO_CONTACT";
@@ -93,10 +94,12 @@ public class Stage0SampleBuffer {
             return;
         }
         try {
+            Pending pending = new Pending(clock.millis());
             if (acc != null) {
-                add(memberId, Stream.ACC, accSamples(deviceClock, acc));
+                addAcc(pending, deviceClock, acc);
             }
-            add(memberId, Stream.WORN, wornSamples(batchStartMs, onBody));
+            addWorn(pending, batchStartMs, onBody);
+            apply(memberId, pending);
         } catch (Exception e) {
             warn(memberId, e);
         }
@@ -108,30 +111,30 @@ public class Stage0SampleBuffer {
             return;
         }
         try {
-            List<Sample> rows = new ArrayList<>(samples.size());
+            Pending pending = new Pending(clock.millis());
             for (HeartRateBatchRequest.Sample sample : samples) {
-                long micros = sample.tsMs() * MICROS_PER_MILLI;
-                rows.add(new Sample(micros, Arrays.asList(seconds(micros), bpmOf(sample), contactOf(sample),
-                        sample.accuracy())));
+                pending.addMillis(Stream.HR, sample.tsMs(), bpmOf(sample), contactOf(sample), sample.accuracy());
             }
-            add(memberId, Stream.HR, rows);
             if (!samples.isEmpty()) {
-                add(memberId, Stream.WORN, wornSamples(samples.get(0).tsMs(), onBody));
+                addWorn(pending, samples.get(0).tsMs(), onBody);
             }
+            apply(memberId, pending);
         } catch (Exception e) {
             warn(memberId, e);
         }
     }
 
-    /** v2 위치의 시각, 속도, 정확도. 좌표는 받지 않는다(ADR-0045). 무한대는 null로 바꾼다(LLD-0220 4.5). */
+    /**
+     * 시니어로 확인된 v2 위치의 시각, 속도, 정확도. 좌표는 받지 않는다(ADR-0045). 무한대는 null로 바꾼다(LLD-0220 4.5).
+     */
     public void addLocation(Long memberId, Long tsMs, Double speedMps, Double accuracyM) {
         if (!configured || tsMs == null) {
             return;
         }
         try {
-            long micros = tsMs * MICROS_PER_MILLI;
-            add(memberId, Stream.GPS, List.of(new Sample(micros,
-                    Arrays.asList(seconds(micros), finiteOrNull(speedMps), finiteOrNull(accuracyM)))));
+            Pending pending = new Pending(clock.millis());
+            pending.addMillis(Stream.GPS, tsMs, finiteOrNull(speedMps), finiteOrNull(accuracyM));
+            apply(memberId, pending);
         } catch (Exception e) {
             warn(memberId, e);
         }
@@ -153,9 +156,9 @@ public class Stage0SampleBuffer {
             if (buffer.sentUntilMicros != null && buffer.sentUntilMicros > cutoff) {
                 cutoff = buffer.sentUntilMicros;
             }
-            Map<Stream, List<List<Object>>> rows = new EnumMap<>(Stream.class);
+            Map<Stream, TreeMap<Long, List<Object>>> rows = new EnumMap<>(Stream.class);
             for (Stream stream : Stream.values()) {
-                rows.put(stream, new ArrayList<>(buffer.rows.get(stream).headMap(cutoff).values()));
+                rows.put(stream, new TreeMap<>(buffer.rows.get(stream).headMap(cutoff)));
             }
             taken[0] = new Snapshot(cutoff, rows);
             return buffer;
@@ -185,96 +188,110 @@ public class Stage0SampleBuffer {
     }
 
     /**
-     * 보낸 구간(cutoff 앞)을 지운다. 보낸 수보다 많이 지워진 표본은 보내는 동안 들어온 cutoff 앞 표본이라 늦은 표본으로 센다.
+     * 보낸 구간(cutoff 앞)을 지운다. 스냅숏에 없던 키는 보내는 동안 들어온 cutoff 앞 표본이라 늦은 표본으로 센다.
+     * 상한으로 밀려난 표본은 넣을 때 따로 셌으므로 여기 섞이지 않는다.
      */
     private void settle(Long memberId, Snapshot snapshot, String result) {
-        Map<Stream, int[]> counts = new EnumMap<>(Stream.class);
+        Map<Stream, Integer> late = new EnumMap<>(Stream.class);
         members.computeIfPresent(memberId, (id, buffer) -> {
             for (Stream stream : Stream.values()) {
                 Map<Long, List<Object>> head = buffer.rows.get(stream).headMap(snapshot.cutoffMicros());
-                int removed = head.size();
+                int arrivedInFlight = 0;
+                for (Long key : head.keySet()) {
+                    if (!snapshot.sentKeys(stream).containsKey(key)) {
+                        arrivedInFlight++;
+                    }
+                }
                 head.clear();
-                int sent = snapshot.rows(stream).size();
-                counts.put(stream, new int[]{sent, Math.max(0, removed - sent)});
+                late.put(stream, arrivedInFlight);
             }
             if (buffer.sentUntilMicros == null || buffer.sentUntilMicros < snapshot.cutoffMicros()) {
                 buffer.sentUntilMicros = snapshot.cutoffMicros();
             }
             return buffer;
         });
-        counts.forEach((stream, count) -> {
-            count(stream, result, count[0]);
-            count(stream, "late", count[1]);
+        for (Stream stream : Stream.values()) {
+            count(stream, result, snapshot.rows(stream).size());
+            count(stream, "late", late.getOrDefault(stream, 0));
+        }
+    }
+
+    /**
+     * 한 묶음의 표본을 회원 잠금 한 번으로 넣는다. 범위 밖 표본은 {@link Pending}이 이미 걸렀다.
+     * 보낸 until보다 이른 표본은 늦은 표본, 상한을 넘으면 오래된 표본부터 넘침으로 센다(LLD-0220 5.1).
+     */
+    private void apply(Long memberId, Pending pending) {
+        Map<Stream, int[]> dropped = new EnumMap<>(Stream.class);
+        if (!pending.rows.isEmpty()) {
+            members.compute(memberId, (id, buffer) -> {
+                MemberBuffer target = buffer;
+                if (target == null) {
+                    target = new MemberBuffer();
+                }
+                for (Map.Entry<Stream, List<Sample>> entry : pending.rows.entrySet()) {
+                    TreeMap<Long, List<Object>> rows = target.rows.get(entry.getKey());
+                    int[] count = new int[2];
+                    for (Sample sample : entry.getValue()) {
+                        if (target.sentUntilMicros != null && sample.micros() < target.sentUntilMicros) {
+                            count[0]++;
+                            continue;
+                        }
+                        rows.put(sample.micros(), sample.row());
+                    }
+                    while (rows.size() > MAX_PER_STREAM) {
+                        rows.pollFirstEntry();
+                        count[1]++;
+                    }
+                    dropped.put(entry.getKey(), count);
+                }
+                target.lastAddedAtMs = pending.nowMs;
+                return target;
+            });
+        }
+        pending.outOfRange.forEach((stream, amount) -> count(stream, "out_of_range", amount));
+        dropped.forEach((stream, count) -> {
+            count(stream, "late", count[0]);
+            count(stream, "overflow", count[1]);
         });
     }
 
-    /** 범위 밖 표본은 넣기 전에 거르고, 늦은 표본과 상한 초과는 회원 잠금 안에서 거른다(LLD-0220 5.1). */
-    private void add(Long memberId, Stream stream, List<Sample> samples) {
-        long now = clock.millis();
-        long maxMicros = (now + MAX_FUTURE_MS) * MICROS_PER_MILLI;
-        List<Sample> inRange = new ArrayList<>(samples.size());
-        for (Sample sample : samples) {
-            if (sample.micros() >= MIN_MICROS && sample.micros() <= maxMicros) {
-                inRange.add(sample);
+    /**
+     * 경과 나노초 축을 UTC 마이크로초로 바꾼다. 산술은 넘침을 검사하고, 넘치면 그 묶음의 가속을 모두 범위 밖으로 센다.
+     * 넘친 값이 정상 범위로 돌아와 전송되지 않게 한다.
+     */
+    private static void addAcc(Pending pending, SensorBatchRequest.Clock deviceClock, SensorBatchRequest.Axis acc) {
+        List<long[]> times = new ArrayList<>(acc.n());
+        try {
+            long anchorElapsedNs = Long.parseLong(deviceClock.anchorElapsedNs());
+            long anchorMicros = Math.multiplyExact(deviceClock.anchorEpochMs(), MICROS_PER_MILLI);
+            long elapsedNs = Long.parseLong(acc.t0ElapsedNs());
+            for (int i = 0; i < acc.n(); i++) {
+                if (i > 0) {
+                    elapsedNs = Math.addExact(elapsedNs, acc.dtNs().get(i - 1));
+                }
+                long deltaMicros = Math.floorDiv(Math.subtractExact(elapsedNs, anchorElapsedNs), NANOS_PER_MICRO);
+                times.add(new long[]{i, Math.addExact(anchorMicros, deltaMicros)});
             }
-        }
-        count(stream, "out_of_range", samples.size() - inRange.size());
-        if (inRange.isEmpty()) {
+        } catch (ArithmeticException e) {
+            pending.outOfRange.merge(Stream.ACC, acc.n(), Integer::sum);
             return;
         }
-        int[] dropped = new int[2];
-        members.compute(memberId, (id, buffer) -> {
-            MemberBuffer target = buffer;
-            if (target == null) {
-                target = new MemberBuffer();
-            }
-            TreeMap<Long, List<Object>> rows = target.rows.get(stream);
-            for (Sample sample : inRange) {
-                if (target.sentUntilMicros != null && sample.micros() < target.sentUntilMicros) {
-                    dropped[0]++;
-                    continue;
-                }
-                rows.put(sample.micros(), sample.row());
-            }
-            while (rows.size() > MAX_PER_STREAM) {
-                rows.pollFirstEntry();
-                dropped[1]++;
-            }
-            target.lastAddedAtMs = now;
-            return target;
-        });
-        count(stream, "late", dropped[0]);
-        count(stream, "overflow", dropped[1]);
-    }
-
-    private List<Sample> accSamples(SensorBatchRequest.Clock deviceClock, SensorBatchRequest.Axis acc) {
-        long anchorElapsedNs = Long.parseLong(deviceClock.anchorElapsedNs());
-        long anchorMicros = deviceClock.anchorEpochMs() * MICROS_PER_MILLI;
-        long elapsedNs = Long.parseLong(acc.t0ElapsedNs());
-        List<Sample> rows = new ArrayList<>(acc.n());
-        for (int i = 0; i < acc.n(); i++) {
-            if (i > 0) {
-                elapsedNs += acc.dtNs().get(i - 1);
-            }
-            long micros = anchorMicros + Math.floorDiv(elapsedNs - anchorElapsedNs, NANOS_PER_MICRO);
-            List<Integer> mg = acc.mg().get(i);
-            rows.add(new Sample(micros, Arrays.asList(seconds(micros),
-                    mg.get(0) / MG_PER_G, mg.get(1) / MG_PER_G, mg.get(2) / MG_PER_G)));
+        for (long[] time : times) {
+            List<Integer> mg = acc.mg().get((int) time[0]);
+            pending.addMicros(Stream.ACC, time[1], mg.get(0) / MG_PER_G, mg.get(1) / MG_PER_G, mg.get(2) / MG_PER_G);
         }
-        return rows;
     }
 
     /** 제안: 착용은 묶음의 {@code on_body}만 본다. {@code wear_state}는 AI 담당 답이 오면 반영한다(LLD-0220 9절 1번). */
-    private static List<Sample> wornSamples(long batchStartMs, Boolean onBody) {
+    private static void addWorn(Pending pending, long batchStartMs, Boolean onBody) {
         if (onBody == null) {
-            return List.of();
+            return;
         }
-        long micros = batchStartMs * MICROS_PER_MILLI;
         int worn = 0;
         if (onBody) {
             worn = 1;
         }
-        return List.of(new Sample(micros, Arrays.asList(seconds(micros), worn)));
+        pending.addMillis(Stream.WORN, batchStartMs, worn);
     }
 
     /** 제안: {@code UNRELIABLE}은 ver2처럼 유효 심박으로 보지 않게 bpm을 비운다(LLD-0220 9절 3번). */
@@ -318,10 +335,52 @@ public class Stage0SampleBuffer {
     private record Sample(long micros, List<Object> row) {
     }
 
-    /** 한 번 보낼 구간. {@code cutoffMicros}가 요청의 until이다. */
-    record Snapshot(long cutoffMicros, Map<Stream, List<List<Object>>> rowsByStream) {
+    /**
+     * 한 묶음에서 넣을 표본을 스트림별로 모은다. 시각 범위(2020-01-01 이후, 지금 + 600초 이전)는 여기서 본다.
+     * 밀리초 시각은 곱하기 전에 밀리초로 검사해 큰 값이 넘쳐 범위 안으로 돌아오지 않게 한다.
+     */
+    private static final class Pending {
+
+        private final long nowMs;
+        private final Map<Stream, List<Sample>> rows = new EnumMap<>(Stream.class);
+        private final Map<Stream, Integer> outOfRange = new EnumMap<>(Stream.class);
+
+        private Pending(long nowMs) {
+            this.nowMs = nowMs;
+        }
+
+        private void addMillis(Stream stream, Long epochMs, Object... values) {
+            if (epochMs == null || epochMs < MIN_MS || epochMs > nowMs + MAX_FUTURE_MS) {
+                outOfRange.merge(stream, 1, Integer::sum);
+                return;
+            }
+            put(stream, epochMs * MICROS_PER_MILLI, values);
+        }
+
+        private void addMicros(Stream stream, long epochMicros, Object... values) {
+            if (epochMicros < MIN_MS * MICROS_PER_MILLI || epochMicros > (nowMs + MAX_FUTURE_MS) * MICROS_PER_MILLI) {
+                outOfRange.merge(stream, 1, Integer::sum);
+                return;
+            }
+            put(stream, epochMicros, values);
+        }
+
+        private void put(Stream stream, long micros, Object[] values) {
+            List<Object> row = new ArrayList<>(values.length + 1);
+            row.add(seconds(micros));
+            row.addAll(Arrays.asList(values));
+            rows.computeIfAbsent(stream, key -> new ArrayList<>()).add(new Sample(micros, row));
+        }
+    }
+
+    /** 한 번 보낼 구간. {@code cutoffMicros}가 요청의 until이고 스트림별로 보낸 키와 행을 함께 든다. */
+    record Snapshot(long cutoffMicros, Map<Stream, TreeMap<Long, List<Object>>> rowsByStream) {
 
         List<List<Object>> rows(Stream stream) {
+            return new ArrayList<>(rowsByStream.get(stream).values());
+        }
+
+        Map<Long, List<Object>> sentKeys(Stream stream) {
             return rowsByStream.get(stream);
         }
 
