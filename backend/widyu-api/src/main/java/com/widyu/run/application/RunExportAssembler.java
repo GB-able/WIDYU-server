@@ -12,6 +12,7 @@ import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.incident.Incident;
 import com.widyu.incident.application.IncidentAlertExportService;
+import com.widyu.incident.repository.IncidentGuardianResponseRow;
 import com.widyu.incident.repository.IncidentRepository;
 import com.widyu.location.raw.LocationFix;
 import com.widyu.location.raw.repository.LocationFixRepository;
@@ -87,6 +88,7 @@ public class RunExportAssembler {
     /** 빠진 묶음의 원인을 가리는 CSV. 스트림 파일이 아니라 manifest.files와 streams_absent에 넣지 않는다(LLD-0166 5.4). */
     static final String DIAGNOSTICS_DIR = "diagnostics";
     static final String ALERT_RECORDS_FILE = "alert_records.csv";
+    static final String GUARDIAN_RESPONSES_FILE = "guardian_responses.csv";
     private static final long MILLIS_PER_SECOND = 1000L;
 
     private final SensorBatchRepository sensorBatchRepository;
@@ -141,6 +143,7 @@ public class RunExportAssembler {
      * 버린 구간, 거절 기록, 빠진 번호 대조(LLD-0166 3.4). 0건이어도 머리글만 쓴다 — "찾아봤는데 없다"를 적는 자리라
      * 파일이 없으면 "안 찾았다"와 구별되지 않는다. phase는 회차 시작~끝 기준이다.
      * 충격 기록({@code impacts.csv})과 알림 기록({@code alert_records.csv})도 같은 규칙으로 여기 둔다(LLD-0188).
+     * 보호자 대응({@code guardian_responses.csv})도 같다(LLD-0188 3.3).
      */
     private void writeDiagnostics(CollectionRun run, Path workDir) throws IOException {
         long endedAtMs = endedAtMs(run);
@@ -159,6 +162,8 @@ public class RunExportAssembler {
         }
         Files.writeString(dir.resolve(ALERT_RECORDS_FILE), incidentAlertExportService.runCsv(run.getRunId()),
                 StandardCharsets.UTF_8);
+        Files.writeString(dir.resolve(GUARDIAN_RESPONSES_FILE),
+                incidentAlertExportService.runGuardianResponsesCsv(run.getRunId()), StandardCharsets.UTF_8);
     }
 
     /** 판정 기록은 센서 스트림이 아니므로 manifest.files에는 넣지 않는다(LLD-0051 5.3). */
@@ -233,16 +238,20 @@ public class RunExportAssembler {
         if (incidents.isEmpty()) {
             return 0;
         }
+        Map<String, IncidentGuardianResponseRow> firstResponses =
+                incidentAlertExportService.runFirstGuardianResponses(run.getRunId());
         try (BufferedWriter writer = Files.newBufferedWriter(incidentsPath(workDir), StandardCharsets.UTF_8)) {
             for (Incident incident : incidents) {
-                writer.write(objectMapper.writeValueAsString(toIncidentRecord(run, incident)));
+                writer.write(objectMapper.writeValueAsString(
+                        toIncidentRecord(run, incident, firstResponses.get(incident.getIncidentRef()))));
                 writer.write("\n");
             }
         }
         return incidents.size();
     }
 
-    private ObjectNode toIncidentRecord(CollectionRun run, Incident incident) {
+    private ObjectNode toIncidentRecord(CollectionRun run, Incident incident,
+                                        IncidentGuardianResponseRow firstResponse) {
         ObjectNode node = objectMapper.createObjectNode();
         // 외부에 내보내는 식별자는 incident_ref다. 내부 PK는 나가지 않는다.
         node.put("incident_id", incident.getIncidentRef());
@@ -264,6 +273,24 @@ public class RunExportAssembler {
         // 형식서에 없는 두 필드. 사건을 연 판정과 119 신고 시각을 잇는 자리가 달리 없다(LLD-0054 5.5).
         node.put("decision_id", incident.getDecisionId());
         putNullableLong(node, "emergency_called_at_ms", incident.getEmergencyCalledAtMs());
+        // 형식서 밖 추가 필드(LLD-0188 3.4). 기기 시각은 기기 시계 값 그대로다(LLD-0131 3.4.2).
+        putNullableLong(node, "device_responded_at_ms", incident.getDeviceRespondedAtMs());
+        putNullableLong(node, "prompt_displayed_at_ms", incident.getPromptDisplayedAtMs());
+        putNullableString(node, "prompt_displayed_via", name(incident.getPromptDisplayedVia()));
+        putNullableLong(node, "second_alert_due_at_ms", incident.getSecondAlertDueAtMs());
+        putNullableLong(node, "second_alert_sent_at_ms", incident.getSecondAlertSentAtMs());
+        putNullableLong(node, "second_alert_cancelled_at_ms", incident.getSecondAlertCancelledAtMs());
+        String firstType = null;
+        Long firstAtMs = null;
+        Long firstBy = null;
+        if (firstResponse != null) {
+            firstType = name(firstResponse.responseType());
+            firstAtMs = firstResponse.respondedAtMs();
+            firstBy = firstResponse.guardianMemberId();
+        }
+        putNullableString(node, "first_guardian_response_type", firstType);
+        putNullableLong(node, "first_guardian_response_at_ms", firstAtMs);
+        putNullableLong(node, "first_guardian_response_by", firstBy);
         return node;
     }
 
