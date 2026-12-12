@@ -21,6 +21,8 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 알림(사건) 한 건마다 판정 근거와 어르신 응답을 한 줄로 모은 CSV를 만든다(LLD-0131).
@@ -59,6 +61,12 @@ public class IncidentAlertExportService {
 
     private final IncidentAlertRecordRepository incidentAlertRecordRepository;
 
+    /**
+     * 알림 조회와 보호자 대응 조회가 같은 스냅샷을 읽어야 한다(LLD-0131 5.5). 두 조회 사이에 첫 대응과 2차 알림 취소가
+     * 함께 커밋되면 따로 읽은 줄은 첫 대응만 채워지고 취소 시각은 빈다. MySQL 기본값이지만 이 메서드가 기대는
+     * 격리 수준이라 적어 둔다. 회차 경로는 {@code RunExportAssembler.build}의 읽기 트랜잭션 하나가 묶는다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public byte[] export(LocalDateTime from, LocalDateTime to) {
         long fromMs = epochMs(from);
         long toMs = epochMs(to);

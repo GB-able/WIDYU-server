@@ -279,6 +279,7 @@ select new …IncidentGuardianResponseRow(i.incidentRef, i.memberId, g.guardianM
 3. `IncidentAlertExportService`가 이 목록을 `incidentRef`별로 처음 나온 행 하나씩 모아(첫 대응 규칙 3.4.4는 위 `order by`와 이 한 곳이 정한다) 알림 줄의 40~42열을 채운다. 대응이 없는 알림은 빈칸이다.
 4. `exportGuardianResponses(from, to)`는 `export`와 같은 기간 검사 뒤 같은 목록을 그대로 CSV로 만든다. 수식 방지, 따옴표 규칙은 기존 `line`, `escape`를 쓴다. 새 값은 숫자와 enum이라 작은따옴표가 붙을 일은 없다.
 5. 로그는 지금처럼 행 수만 남긴다(알림 행 수, 대응 행 수). 회원 ID를 남기지 않는다.
+6. **두 조회는 같은 스냅샷에서 읽는다.** 따로 읽으면 그 사이에 첫 대응과 2차 알림 취소가 함께 커밋될 때 같은 줄에 첫 대응만 채워지고 취소 시각은 빈다. 기간 내보내기 `export`는 `@Transactional(readOnly = true, isolation = REPEATABLE_READ)`로 묶는다. 회차 경로는 `RunExportAssembler.build`의 읽기 트랜잭션 하나 안에서 세 메서드를 부르므로 따로 묶지 않는다. 대응 파일만 내는 `exportGuardianResponses`는 조회가 하나라 묶지 않는다.
 
 **한 문장 조인을 쓰지 않는 이유.** 사건에 대응 표를 그냥 left join하면 대응 수만큼 알림 줄이 늘어난다. 「가장 이른 행」만 붙이려면 상관 서브쿼리에 같은 시각의 동점 처리(`id` 최소)까지 두 겹이 필요하고, 그 조건이 틀리면 줄이 늘거나 빠진다. 두 번 읽고 서비스에서 고르면 알림 조회는 지금 문장 그대로라 줄 수가 바뀔 수 없고, 같은 대응 목록을 별도 파일에도 쓴다.
 
