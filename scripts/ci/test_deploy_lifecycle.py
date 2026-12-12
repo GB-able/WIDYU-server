@@ -184,6 +184,11 @@ class DeployLifecycleTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.stage0_starts(with_image)), 1)
         self.assertEqual(events, ["WIDYU_DEPLOY_EVENT=app_stopped", "WIDYU_DEPLOY_EVENT=app_restarted"])
+        self.assertIn("--wait-timeout", self.stage0_starts(with_image)[0])
+        _, _, spaced = self.run_deployment(server_env="STAGE0_IMAGE = synthetic/stage0:v1\n")
+        self.assertEqual(len(self.stage0_starts(spaced)), 1)
+        _, _, empty = self.run_deployment(server_env="STAGE0_IMAGE=\n")
+        self.assertEqual(self.stage0_starts(empty), [])
 
     def test_stage0_failure_does_not_stop_the_api_deploy(self):
         result, events, _ = self.run_deployment(server_env="STAGE0_IMAGE=synthetic/stage0:v1\n",
