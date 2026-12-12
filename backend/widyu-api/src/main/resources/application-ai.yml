@@ -8,3 +8,12 @@ ai:
   # 회원별 평소 심박 기준(낮, 밤)을 /api/hr 요청에 싣고 응답의 기준을 heart_baseline에 저장한다(LLD-0208).
   # 꺼져 있으면 요청 본문이 지금과 같다. AI가 baselines 필드를 받고 돌려주도록 배포한 뒤 켠다.
   baseline-sync-enabled: ${AI_BASELINE_SYNC_ENABLED:false}
+
+  # 새 심박 판정 서버(ver3, 0단계)로 워치 가속, 심박, 착용, 폰 위치 속도를 회원별로 모아 보낸다(LLD-0220). 기록만 한다.
+  # 주소가 비어 있으면 모으지도 보내지도 않는다. ver2와 다른 컨테이너라 주소를 따로 받는다.
+  stage0:
+    url: ${AI_STAGE0_URL:}
+    # 늦게 오는 묶음을 기다리는 시간. 지금 − wait 앞까지만 보낸다. 개발 서버 심박 묶음 「측정 → 저장」 p99 9.8초 기준.
+    wait-time: ${AI_STAGE0_WAIT:15s}
+    # 송신 주기(앞 주기가 끝난 뒤 이만큼 쉰다).
+    interval: ${AI_STAGE0_INTERVAL:5s}

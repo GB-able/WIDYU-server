@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.websocket.WebSocketWorkDispatcher;
+import com.widyu.heart.application.Stage0SampleBuffer;
 import com.widyu.location.realtime.application.MemberLocationMailbox.Outcome;
 import com.widyu.location.realtime.dto.LocationAckResponse;
 import com.widyu.location.realtime.dto.LocationAckResult;
@@ -62,6 +63,7 @@ public class LocationIngestService {
     private final LocationProjectionService projectionService;
     private final MemberLocationMailbox mailbox;
     private final WebSocketWorkDispatcher workDispatcher;
+    private final Stage0SampleBuffer stage0SampleBuffer;
     // 미지정 필드를 무시하고 페이로드를 읽는 전용 매퍼. 주입받지 않는 이유는 Redis·응답 직렬화와
     // 설정을 공유하면 안 되기 때문이다(초기화 필드라 생성자 주입 대상에서 빠진다).
     private final ObjectMapper payloadMapper = new ObjectMapper()
@@ -120,6 +122,11 @@ public class LocationIngestService {
         } catch (BusinessException e) {
             return new Prepared(request, authenticatedMemberId, serverReceivedAtMs, orderAtMs,
                     rejected(request, authenticatedMemberId, e));
+        }
+        // ver3로 보낼 시각, 속도, 정확도. 실시간 반영 여부와 관계없이 잰 위치다. 좌표는 넘기지 않고 예외를 던지지 않는다.
+        // 모의 위치는 기존 차량 판정처럼 뺀다(LLD-0220 4.5).
+        if (!Boolean.TRUE.equals(request.isMock())) {
+            stage0SampleBuffer.addLocation(authenticatedMemberId, request.tsMs(), request.speedMps(), request.accuracyM());
         }
         return new Prepared(request, authenticatedMemberId, serverReceivedAtMs, orderAtMs, null);
     }

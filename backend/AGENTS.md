@@ -64,6 +64,7 @@
 - **「지금」의 심박은 최근 30초 안에 잰 값뿐이다**(`HeartRateFreshness`). 홈 카드 착용 여부, `/heart-rate/status`, 그래프 `current`가 같은 기준을 쓰고 그보다 오래되면 `UNKNOWN`·값 null이다. 위급 이력·그래프 이벤트·단건 전송 응답은 이 기준을 적용하지 않는다(#1023)
 - AI: Docker `ryuchanghoon/widyu-ai-ver7:latest` port 5000, multi-arch. → LLD-0010·0019·0020, ADR-0008·0013·0014
 - **본인 기준(낮, 밤 평소 값, 변동 폭, 기준이 선 날짜)은 `heart_baseline`에 둔다**. `ai.baseline-sync-enabled`(기본 false)를 켜면 `HeartRateAnomalyDetector`가 AI 요청마다 그 회원의 기준을 `baselines`로 싣고 응답의 `baselines` 중 바뀐 구간만 저장한다. 계산은 AI가 하고 서버는 저장만 한다(계산 주체는 미결정). 형식 오류, DB 실패가 판정을 막지 않고 기준 값은 로그에 남기지 않는다 → LLD-0208
+- **ver3(0단계) 원값 전송(기록만)**: `ai.stage0.url`이 있을 때만 워치 가속, 심박, 착용, 위치 시각과 속도(좌표 없음)를 저장 직후 회원별 메모리 버퍼에 넣고 전용 단일 스레드가 `지금 − wait` 앞 표본만 `/api/stage0/ingest`로 보낸다. 넣기는 예외를 던지지 않고 응답 판정은 쓰지 않는다 → LLD-0220
 
 ### `location` — 실시간 위치
 - `realtime`(WebSocket), `parentlocation`(REST). 시니어 발신 → family 검증 → 보호자 `/topic/location/{seniorId}` 구독
