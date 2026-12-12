@@ -25,6 +25,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.SocketTimeoutException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -322,6 +323,94 @@ class HeartRateAnomalyDetectorTest {
     }
 
     @Test
+    @DisplayName("판정 서버가 모르는 level을 주면 ERROR 로그를 한 줄 남기고 level 값과 심박 값은 남기지 않는다")
+    void 판정_서버가_모르는_level을_주면_ERROR_로그를_남기고_level과_심박_값은_남기지_않는다() {
+        // given
+        HeartRateAnomalyDetector detector = detector();
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":true,\"level\":\"synthetic-level\"}");
+        HeartRateMeasurement measurement = new HeartRateMeasurement(173, LocalDateTime.of(2026, 7, 26, 12, 0));
+        ListAppender<ILoggingEvent> appender = attachAppender();
+
+        try {
+            // when
+            assertThatThrownBy(() -> detector.detect(1L, measurement, "UNKNOWN"))
+                    .isInstanceOf(BusinessException.class);
+
+            // then
+            assertThat(errorMessages(appender))
+                    .singleElement()
+                    .satisfies(message -> {
+                        assertThat(message).contains("problem=UNKNOWN_LEVEL");
+                        assertThat(message).doesNotContain("synthetic-");
+                        assertThat(message).doesNotContain("173");
+                    });
+        } finally {
+            detachAppender(appender);
+        }
+    }
+
+    @Test
+    @DisplayName("판정 서버 응답에 alert나 level이 없으면 ERROR 로그를 한 줄 남긴다")
+    void 판정_서버_응답에_alert나_level이_없으면_ERROR_로그를_남긴다() {
+        // given
+        HeartRateAnomalyDetector detector = detector();
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("{\"alert\":true}");
+        ListAppender<ILoggingEvent> appender = attachAppender();
+
+        try {
+            // when
+            assertThatThrownBy(() -> detector.detect(1L, measurement(), "UNKNOWN"))
+                    .isInstanceOf(BusinessException.class);
+
+            // then
+            assertThat(errorMessages(appender))
+                    .singleElement()
+                    .satisfies(message -> {
+                        assertThat(message).contains("problem=MISSING_FIELD");
+                        assertThat(message).contains("levelPresent=false");
+                    });
+        } finally {
+            detachAppender(appender);
+        }
+    }
+
+    @Test
+    @DisplayName("판정 서버 응답 본문이 null이면 ERROR 로그를 한 줄 남기고 실패로 센다")
+    void 판정_서버_응답_본문이_null이면_ERROR_로그를_남기고_실패로_센다() {
+        // given
+        HeartRateAnomalyDetector detector = detector();
+        given(aiRestTemplate.postForObject(eq("http://ai-server/api/hr"), any(), eq(String.class)))
+                .willReturn("null");
+        ListAppender<ILoggingEvent> appender = attachAppender();
+
+        try {
+            // when
+            assertThatThrownBy(() -> detector.detect(1L, measurement(), "UNKNOWN"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("올바르지 않은 응답");
+
+            // then
+            assertThat(errorMessages(appender))
+                    .singleElement()
+                    .satisfies(message -> {
+                        assertThat(message).contains("problem=MISSING_FIELD");
+                        assertThat(message).contains("alertPresent=false");
+                        assertThat(message).contains("levelPresent=false");
+                    });
+            assertThat(meterRegistry.find("heart.ai.request")
+                    .tag("outcome", "error")
+                    .timer())
+                    .isNotNull()
+                    .extracting(timer -> timer.count())
+                    .isEqualTo(1L);
+        } finally {
+            detachAppender(appender);
+        }
+    }
+
+    @Test
     @DisplayName("CAUTION 응답은 alert가 true여도 긴급으로 판단하지 않는다")
     void CAUTION_응답은_alert가_true여도_긴급으로_판단하지않는다() {
         // given
@@ -382,5 +471,24 @@ class HeartRateAnomalyDetectorTest {
 
     private HeartRateMeasurement measurement() {
         return new HeartRateMeasurement(70, LocalDateTime.of(2026, 7, 26, 12, 0));
+    }
+
+    private ListAppender<ILoggingEvent> attachAppender() {
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        ((Logger) LoggerFactory.getLogger(HeartRateAnomalyDetector.class)).addAppender(appender);
+        return appender;
+    }
+
+    private void detachAppender(ListAppender<ILoggingEvent> appender) {
+        ((Logger) LoggerFactory.getLogger(HeartRateAnomalyDetector.class)).detachAppender(appender);
+        appender.stop();
+    }
+
+    private List<String> errorMessages(ListAppender<ILoggingEvent> appender) {
+        return appender.list.stream()
+                .filter(event -> event.getLevel() == Level.ERROR)
+                .map(ILoggingEvent::getFormattedMessage)
+                .toList();
     }
 }
