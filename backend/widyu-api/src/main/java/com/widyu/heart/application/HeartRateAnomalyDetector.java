@@ -213,6 +213,11 @@ public class HeartRateAnomalyDetector {
         try {
             AiHeartRateResponse response = objectMapper.readValue(jsonResponse, AiHeartRateResponse.class);
             if (response.alert() == null || response.level() == null) {
+                // 값과 본문은 남기지 않는다. 판정 단계도 건강정보다(#639, LLD-0222 3.2).
+                log.error(
+                        "AI 서버 응답 처리 실패: problem=MISSING_FIELD, alertPresent={}, levelPresent={}",
+                        response.alert() != null,
+                        response.level() != null);
                 throw invalidResponse();
             }
             return response;
@@ -237,7 +242,11 @@ public class HeartRateAnomalyDetector {
             case "NORMAL" -> HeartRateStatus.NORMAL;
             case "CAUTION" -> HeartRateStatus.CAUTION;
             case "EMERGENCY" -> HeartRateStatus.EMERGENCY;
-            default -> throw invalidResponse();
+            default -> {
+                // 묶음 경로는 이 예외를 삼키므로 로그가 유일한 단서다. level 값은 남기지 않는다(LLD-0222 3.2).
+                log.error("AI 서버 응답 처리 실패: problem=UNKNOWN_LEVEL, levelLength={}", response.level().length());
+                throw invalidResponse();
+            }
         };
     }
 

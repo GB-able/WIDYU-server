@@ -517,3 +517,65 @@ groups:
                     params: []
                     type: last
                   type: query
+      # 심박 판정 서버(/api/hr) 호출 실패와 시간 초과(LLD-0222). 묶음 경로는 한 번 실패하면 남은 표본을 판정 없이 저장해 위급 알림이 멈춘다.
+      # 비율이 아니라 실패 수로 본다. 호출이 없는 시간에는 0이거나 시계열이 없어(재배포 직후 등) noDataState OK로 조용하다.
+      # 2분 창이 5분 내내 참이어야 하므로 한 번의 실패로는 울리지 않는다. 한 번의 실패는 「DEV 기타 ERROR」가 알린다.
+      # 기준: 2026-12-12 조회 최근 7일 성공 약 32,656건, 실패 0건. 이 규칙은 그 7일 동안 한 번도 울리지 않았을 값이다.
+      - uid: widyu-development-heart-ai-failing
+        title: DEV 심박 판정 서버 호출 실패
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "심박 판정 서버 호출이 계속 실패합니다"
+          description: "5분 넘게 심박 판정 서버(/api/hr) 호출이 실패하거나 시간 초과로 끝나고 있습니다. 이 동안 심박 묶음은 판정 없이 저장되어 위급 알림이 나가지 않습니다. `docker ps --filter name=widyu-ai`로 판정 서버 컨테이너 상태를, 대시보드에서 「AI 서버 호출 실패」 로그의 예외 이름을 확인하세요."
+          unit: "건 / 2분"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: heart-ai-failing
+          severity: critical
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(increase(heart_ai_request_seconds_count{job="widyu-api", outcome=~"error|timeout"}[2m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
