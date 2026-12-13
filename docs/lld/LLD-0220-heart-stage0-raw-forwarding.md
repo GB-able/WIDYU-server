@@ -105,7 +105,7 @@ AI 저장소 `HearRate_ver3/app.py`, `stage0_engine.py`, `README.md`(2026-12-12 
 
 `wait` 15초의 근거: 개발 서버 7일, 심박 묶음 표본 31,748개의 「측정 → 저장」 지연 p99가 9.8초다(`application.yml`의 `heart.status.live-delay` 주석). 워치 IMU 묶음과 위치의 같은 지연은 측정한 기록을 찾지 못했다. 실제 늦은 비율은 `heart.stage0.samples{result=late}`로 보고 고친다(9절 2번).
 
-연결과 읽기 시간 제한은 ver2와 같은 `aiRestTemplate` 빈(연결 5초, 읽기 10초, `RestClientConfig`)을 쓴다. 따로 두지 않는다.
+ver3 호출은 전용 빈 `stage0RestTemplate`(`RestClientConfig`)을 쓴다. JDK `java.net.http.HttpClient`(리다이렉트를 따라가지 않음, HTTP/1.1)와 Spring `JdkClientHttpRequestFactory`로 만들고, 주입된 `RestTemplateBuilder`에 요청 팩토리만 넣어 메시지 컨버터와 관측 설정은 다른 빈과 같다. 새 의존성은 없다. 연결과 읽기 시간 제한은 ver2와 같은 `ai.server.connect-timeout`(5초), `ai.server.read-timeout`(10초)이다. ver2가 쓰는 `aiRestTemplate`은 실행 클래스패스의 OkHttp를 자동으로 써서 리다이렉트를 따라가므로 ver3에 쓰지 않고, 그 빈은 바꾸지 않는다.
 
 `Stage0Properties`는 `@ConfigurationProperties(prefix = "ai.stage0")` record다(`@ConfigurationPropertiesScan`이 등록한다). `AiProperties`에 넣지 않는 이유: 생성자를 쓰는 `HeartRateAnomalyDetectorTest`를 #1266이 고치는 중이라 겹치지 않게 한다.
 
@@ -240,11 +240,11 @@ x, y, z   = mg[i][0..2] / 1000.0
 | 200, 본문이 ver3 수집 응답 | 잠금 안에서 `headMap(cutoff)`를 지운다. 지운 키 가운데 스냅숏에 없던 키는 보내는 동안 들어온 cutoff 앞 표본이라 `late`로 센다(스냅숏이 보낸 키를 들고 있다). 「지운 수 − 보낸 수」로 세면 상한으로 밀려난 표본과 상쇄돼 늦은 표본을 놓친다 | `cutoff` | `outcome=success`, `samples{result=sent}`, `ai.dropped += dropped_now`, `ai.warnings{code}` |
 | 200인데 본문이 ver3 수집 응답이 아님(본문 없음, JSON 아님, 객체 아님, `processed_until` 키 없음) | 그대로 둔다. ver3의 200 본문은 늘 `processed_until` 키를 가진 JSON 객체다(값은 null일 수 있다, `app.py _response`). 리다이렉트를 따라가 옮겨 간 페이지의 200이나 주소를 다른 서버로 잘못 준 경우의 200을 이렇게 가린다. 진짜 ver3 응답의 본문이 깨져 왔다면 같은 표본을 다시 보내고 ver3가 `dropped`로 버린다(두 번 판정되지 않는다) | 그대로 | `outcome=error`, WARN(`memberId`, 상태 코드, 본문 길이. 본문은 남기지 않는다) |
 | 400 | 거절된 스냅숏의 행만 지우고 `rejected`로 센다. 다시 보내도 같은 400이라 그 회원 송신이 영영 멈추지 않게 한다. 응답을 기다리는 동안 들어온 cutoff 앞 표본은 요청에 실린 적이 없으므로 남겨 다음 주기에 보낸다 | 그대로. ver3는 400이면 `until`도 스트림별 마지막 시각도 옮기지 않는다. 올리면 남긴 표본이 `late`가 되어 보낼 수 없다 | `outcome=rejected`, WARN(`memberId`, 상태 코드) |
-| 200이 아닌 2xx, 3xx(예외 없이 돌아온다) | 그대로 둔다. 202가 와도 ver3가 반영했다는 뜻이 아니다. `aiRestTemplate`은 실행 클래스패스의 OkHttp를 써서 리다이렉트를 따라가므로 3xx는 실제로 올라오지 않고, 옮겨 간 페이지의 200은 위 본문 확인이 막는다 | 그대로 | `outcome=error`, WARN(`memberId`, 상태 코드, 본문 길이) |
+| 200이 아닌 2xx, 3xx(예외 없이 돌아온다) | 그대로 둔다. 202가 와도 ver3가 반영했다는 뜻이 아니다. `stage0RestTemplate`은 리다이렉트를 따라가지 않으므로 3xx가 상태 코드로 이 행에 닿고, 옮겨 간 곳은 부르지 않는다. 그래서 옮겨 간 곳의 200이나 400을 ver3 응답으로 보지 않는다(본문 확인은 주소를 다른 서버로 잘못 준 경우의 200을 막는다) | 그대로 | `outcome=error`, WARN(`memberId`, 상태 코드, 본문 길이) |
 | 그 밖의 HTTP 오류, 연결 실패 | 그대로 둔다 | 그대로 | `outcome=error`, WARN(`memberId`, 예외 클래스명, 원인 클래스명) |
 | 시간 초과 | 그대로 둔다 | 그대로 | `outcome=timeout`, WARN |
 
-**다시 보내도 겹치지 않는다.** 시간 초과는 ver3가 이미 처리했을 수 있다. 다음 주기 요청은 같은 표본을 다시 싣지만 ver3의 `until`이 이미 그 시각이라 모두 `dropped`로 버려진다. 두 번 판정되지 않는다.
+**다시 보내도 겹치지 않는다.** 시간 초과는 ver3가 이미 처리했을 수 있다. 다음 주기 요청은 같은 표본을 다시 싣지만 ver3의 `until`이 이미 그 시각이라 모두 `dropped`로 버려진다. 두 번 판정되지 않는다(실제 ver3로 확인: 같은 구간을 두 번 보내면 두 번째 요청의 표본을 ver3가 모두 버리고 `judged_until`은 내려가지 않는다. 버린 표본은 `dropped_now`로 세는데, 시각이 마지막 가속과 정확히 같은 가속 하나는 ver3가 `acc_dup`으로 센다). 재시도는 스냅숏을 새로 뜨므로, 시간 초과 뒤 더 이른 표본이 도착하면 재시도는 그 이른 60초 구간만 싣고 `until`이 첫 요청보다 앞설 수 있다. 그래도 첫 요청의 표본은 지우지 않았으므로 이어지는 요청들에 다시 실리고, ver3가 첫 요청을 이미 반영했다면 ver3의 `until`은 내려가지 않아(`stage0_engine.py` `advance`의 `self.until = max(self.until, until)`) 다시 실린 표본과 늦은 표본을 `dropped`로 버린다. 앞 스냅숏을 보관해 그대로 다시 보내도 결과가 같아 그렇게 하지 않는다.
 
 시간 초과 분류는 `HeartRateAnomalyDetector.classifyAiRequestFailure`와 같다(원인 사슬에 `SocketTimeoutException`이 있으면 `timeout`). 400은 `HttpClientErrorException.BadRequest`로 가른다. 응답은 `postForEntity`로 받아 상태 코드를 본다.
 
@@ -311,7 +311,9 @@ x, y, z   = mg[i][0..2] / 1000.0
 - [x] 두 스레드가 동시에 `sendCycle`을 불러도 한 회원의 요청은 한 번에 하나다.
 
 실패와 상한
-- [x] 5xx, 연결 실패, 시간 초과, 200이 아닌 2xx와 3xx 응답, 200이지만 본문이 ver3 수집 응답(`processed_until` 키가 있는 JSON 객체)이 아닌 응답(HTML, 빈 본문, 키 없는 JSON, 배열)이면 버퍼와 `sentUntil`이 그대로이고 다음 주기 요청이 같은 표본을 다시 싣는다. 시간 초과는 `outcome=timeout`으로 센다.
+- [x] 5xx, 연결 실패, 시간 초과, 200이 아닌 2xx와 3xx 응답, 200이지만 본문이 ver3 수집 응답(`processed_until` 키가 있는 JSON 객체)이 아닌 응답(HTML, 빈 본문, 키 없는 JSON, 배열)이면 버퍼와 `sentUntil`이 그대로이고 다음 주기 요청이 같은 표본을 다시 싣는다. 첫 JSON 값 뒤에 내용이 더 붙은 200 본문(`{"processed_until":null}{}` 등)도 같다. 시간 초과는 `outcome=timeout`으로 센다(JDK 클라이언트의 `HttpTimeoutException` 포함).
+- [x] ver3 호출은 리다이렉트를 따라가지 않는다. 수집 경로가 302로 옮겨 가면 옮겨 간 곳(200이든 400이든)을 부르지 않고 표본과 `until`을 남긴다. 읽기 제한이 실제로 걸린다(JDK 내장 HTTP 서버로 확인, `Stage0SenderHttpTest`).
+- [x] 시간 초과 뒤 더 이른 표본이 와서 재시도가 더 이른 구간만 실어도, 첫 요청에 실렸던 표본은 버퍼에서 사라지지 않고 이어지는 요청들에 모두 실린다.
 - [x] 400이면 거절된 표본만 지우고 `rejected`로 센다. 응답을 기다리는 동안 들어온 표본은 남고 `until`은 그대로라 다음 주기에 나가며, 거절된 표본은 다시 실리지 않는다.
 - [x] 시각이 2020-01-01 이전이거나 지금 + 600초 이후인 표본은 `out_of_range`로 버리고 요청에 싣지 않는다. 마이크로초 환산에서 `long`이 넘쳐 범위 안으로 돌아오는 시각(밀리초, 가속 나노초 모두)도 `out_of_range`다.
 - [x] 스트림당 9,000개를 넘으면 가장 오래된 표본부터 지우고 `overflow`로 센다.
@@ -325,7 +327,7 @@ x, y, z   = mg[i][0..2] / 1000.0
 
 빌드와 실제 검증
 - [x] `./gradlew :backend:widyu-api:test`가 통과한다.
-- [x] (로컬, 실제 ver3) Spring 컨텍스트 없이 `Stage0SampleBuffer`와 `Stage0Sender`를 직접 만들어, AI 저장소 `HearRate_ver3/Dockerfile`로 띄운 컨테이너에 합성 표본(50Hz 가속 1분 넘게, 1초 심박, 착용, 위치)을 보낸다. 응답이 모두 200이고, `GET /health`의 그 회원 `judged_until`이 앞으로 가고, `dropped_now`가 0이고, `acc_unit_suspect` 경고가 없고, 이미 보낸 구간에 일부러 늦게 넣은 표본이 서버에서 `late`로 빠지는지 본다. 테스트 `Stage0SenderContainerTest`는 `@Tag("stage0-ai")`이고 환경변수 `STAGE0_TEST_URL`이 있을 때만 돈다(`HeartBatchResendMySqlTest`와 같은 방식). 앱 전체를 띄우지 않는 이유: DB, Redis, 비밀 설정이 필요하고, 확인할 핵심은 요청 계약이다. 세 저장 자리에서 버퍼까지는 단위 테스트가 본다.
+- [x] (로컬, 실제 ver3) Spring 컨텍스트 없이 `Stage0SampleBuffer`와 `Stage0Sender`를 직접 만들어, AI 저장소 `HearRate_ver3/Dockerfile`로 띄운 컨테이너에 합성 표본(50Hz 가속 1분 넘게, 1초 심박, 착용, 위치)을 보낸다. 응답이 모두 200이고, `GET /health`의 그 회원 `judged_until`이 앞으로 가고, `dropped_now`가 0이고, `acc_unit_suspect` 경고가 없고, 이미 보낸 구간에 일부러 늦게 넣은 표본이 서버에서 `late`로 빠지는지 본다. 같은 구간을 두 번 보내면 두 번째 요청의 표본을 ver3가 모두 버리고(`dropped_now`, 마지막 가속과 같은 시각 하나는 `acc_dup`) `judged_until`이 내려가지 않는지도 본다. 실제 빈과 같은 `RestClientConfig.stage0RestTemplate`(JDK 클라이언트)으로 보낸다. 테스트 `Stage0SenderContainerTest`는 `@Tag("stage0-ai")`이고 환경변수 `STAGE0_TEST_URL`이 있을 때만 돈다(`HeartBatchResendMySqlTest`와 같은 방식). 앱 전체를 띄우지 않는 이유: DB, Redis, 비밀 설정이 필요하고, 확인할 핵심은 요청 계약이다. 세 저장 자리에서 버퍼까지는 단위 테스트가 본다.
   - 2026-12-12 실행(AI 저장소 `410a01c`, 규칙판 `stage0-20261211`): 90초 합성 표본, 송신 19번 모두 200, 가속 4,500개 전송, `dropped_now` 합 0, `acc_unit_suspect` 0, 늦게 넣은 심박 1개가 서버에서 `late`로 빠짐. `judged_until`은 시작 + 74.96초(루프 마지막 `until` 시작 + 75초)에서 마지막 송신 뒤 시작 + 95.0초로 나아갔고 `lag_s`는 0.04초, 0초였다.
   - 2026-12-12 Codex 검수 수정 뒤 다시 실행: 같은 결과(19번 모두 200, 가속 4,500개, `dropped_now` 0, 경고 0, 늦은 심박 1개 `late`, `judged_until` 시작 + 74.96초에서 + 95.0초).
 
@@ -342,7 +344,8 @@ x, y, z   = mg[i][0..2] / 1000.0
 | `sensor/application/SensorBatchService.java` | 생성자에 버퍼, `ingestImu` 한 줄, `HeartRateBatchIngest` 생성에 버퍼 전달. **#1264(LLD-0221)도 `ingestImu`의 같은 구간(`assessImpact` 근처)과 가속 환산을 고친다** |
 | `sensor/application/HeartRateBatchIngest.java` | 생성자에 버퍼, `ingest` 한 줄 |
 | `location/realtime/application/LocationIngestService.java` | 필드에 버퍼(`@RequiredArgsConstructor`), `process`의 시니어 확인 뒤 한 자리에서 도우미 호출. **#1239도 같은 자리에 시각, 속도, 정확도를 짧게 보관하는 훅을 넣는다** |
-| 테스트 | `SensorBatchServiceTest`, `SensorBatchBaroTest`, `LocationServiceFixture`(생성자 인자), 신규 `Stage0SampleBufferTest`, `Stage0SenderTest`, `Stage0Fixture`, `LocationIngestStage0Test`, `Stage0SenderContainerTest`(태그, 환경변수 있을 때만) |
+| 테스트 | `SensorBatchServiceTest`, `SensorBatchBaroTest`, `LocationServiceFixture`(생성자 인자), 신규 `Stage0SampleBufferTest`, `Stage0SenderTest`, `Stage0Fixture`, `LocationIngestStage0Test`, `Stage0SenderHttpTest`(JDK 내장 HTTP 서버), `Stage0SenderContainerTest`(태그, 환경변수 있을 때만) |
+| `global/config/RestClientConfig.java` | ver3 전용 빈 `stage0RestTemplate`(리다이렉트를 따라가지 않는 JDK HttpClient). `aiRestTemplate`은 그대로 |
 | `backend/CLAUDE.md`, `backend/AGENTS.md` | `heart` 절에 한 줄(주소 조건, 버퍼, 기록만) |
 
 ver3 주소가 비어 있으면 동작이 지금과 같다. 버퍼 메서드 첫 줄에서 돌아간다.

@@ -30,6 +30,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -201,6 +202,67 @@ class Stage0SenderTest {
         assertThat(requests(registry, "success")).isEqualTo(1L);
         assertThat(registry.counter(Stage0SampleBuffer.SAMPLES_METRIC, "stream", "gps", "result", "sent").count())
                 .isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("200 본문의 첫 JSON 값 뒤에 내용이 더 붙어 있으면 ver3 응답으로 보지 않고 표본을 남긴다")
+    void 첫_JSON_값_뒤에_내용이_붙은_본문은_ver3_응답으로_보지_않는다() {
+        // given
+        MutableClock clock = new MutableClock(NOW_MS);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = buffer(clock, registry);
+        buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+                .willReturn(ResponseEntity.ok("{\"processed_until\":null}{}"));
+
+        // when
+        sender(buffer, clock, registry).sendCycle();
+
+        // then
+        assertThat(requests(registry, "error")).isEqualTo(1L);
+        assertThat(buffer.snapshot(MEMBER_ID, Stage0Fixture.micros(NOW_MS)).rows(Stage0SampleBuffer.Stream.GPS))
+                .hasSize(1);
+    }
+
+    @Test
+    @DisplayName("시간 초과 뒤 더 이른 표본이 오면 재시도는 더 이른 구간만 싣지만 첫 요청의 표본은 버퍼에 남아 다음 요청들에 모두 실린다")
+    void 시간_초과_뒤_재시도가_더_이른_구간을_실어도_첫_요청의_표본은_사라지지_않는다() throws Exception {
+        // given: 지금 − 20초 위치를 실은 첫 요청이 시간 초과다
+        MutableClock clock = new MutableClock(NOW_MS);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Stage0SampleBuffer buffer = buffer(clock, registry);
+        buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+        buffer.addLocation(MEMBER_ID, NOW_MS - 17_000L, 1.1, 5.0);
+        given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class)))
+                .willThrow(new ResourceAccessException("I/O error", new SocketTimeoutException("Read timed out")))
+                .willReturn(ResponseEntity.ok(OK_BODY));
+        Stage0Sender sender = sender(buffer, clock, registry);
+        sender.sendCycle();
+        // 그 뒤 2분 전 표본이 늦게 도착한다(보낸 until이 없어 late가 아니다)
+        buffer.addLocation(MEMBER_ID, NOW_MS - 120_000L, 0.5, 5.0);
+
+        // when: 재시도는 가장 이른 표본 + 60초까지만 싣는다. 이어지는 주기들이 나머지를 싣는다
+        for (int i = 1; i <= 3; i++) {
+            clock.set(NOW_MS + i * 5_000L);
+            sender.sendCycle();
+        }
+
+        // then
+        List<Object> bodies = sentBodies(4);
+        JsonNode first = objectMapper.readTree(objectMapper.writeValueAsString(bodies.get(0)));
+        JsonNode retry = objectMapper.readTree(objectMapper.writeValueAsString(bodies.get(1)));
+        assertThat(first.get("gps")).hasSize(2);
+        assertThat(retry.get("until").asDouble()).isLessThan(first.get("until").asDouble());
+        assertThat(retry.get("gps").toString()).isEqualTo("[[1.79599988E9,0.5,5.0]]");
+        List<String> laterRows = new ArrayList<>();
+        for (Object body : bodies.subList(2, 4)) {
+            for (JsonNode row : objectMapper.readTree(objectMapper.writeValueAsString(body)).get("gps")) {
+                laterRows.add(row.toString());
+            }
+        }
+        assertThat(laterRows).containsExactly("[1.79599998E9,1.0,5.0]", "[1.795999983E9,1.1,5.0]");
+        assertThat(buffer.snapshot(MEMBER_ID, Stage0Fixture.micros(NOW_MS + 60_000L)).rows(Stage0SampleBuffer.Stream.GPS))
+                .isEmpty();
     }
 
     @Test

@@ -3,7 +3,9 @@ package com.widyu.heart.application;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.global.properties.Stage0Properties;
 import com.widyu.heart.application.Stage0SampleBuffer.Snapshot;
@@ -13,6 +15,7 @@ import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
@@ -65,7 +68,7 @@ public class Stage0Sender {
     private final Stage0Properties properties;
     private final Stage0SampleBuffer buffer;
     private final RestTemplate restTemplate;
-    private final ObjectMapper objectMapper;
+    private final ObjectReader responseReader;
     private final MeterRegistry meterRegistry;
     private final SensorProperties sensorProperties;
     private final Clock clock;
@@ -73,7 +76,7 @@ public class Stage0Sender {
 
     @Autowired
     public Stage0Sender(Stage0Properties properties, Stage0SampleBuffer buffer,
-                        @Qualifier("aiRestTemplate") RestTemplate restTemplate, ObjectMapper objectMapper,
+                        @Qualifier("stage0RestTemplate") RestTemplate restTemplate, ObjectMapper objectMapper,
                         MeterRegistry meterRegistry, SensorProperties sensorProperties) {
         this(properties, buffer, restTemplate, objectMapper, meterRegistry, sensorProperties, Clock.systemUTC());
     }
@@ -84,7 +87,8 @@ public class Stage0Sender {
         this.properties = properties;
         this.buffer = buffer;
         this.restTemplate = restTemplate;
-        this.objectMapper = objectMapper;
+        // 첫 JSON 값 뒤에 내용이 더 붙은 본문({"processed_until":null}{} 등)은 ver3 응답이 아니다. 공용 매퍼 설정은 두고 읽기만 엄격히 한다.
+        this.responseReader = objectMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.meterRegistry = meterRegistry;
         this.sensorProperties = sensorProperties;
         this.clock = clock;
@@ -133,6 +137,9 @@ public class Stage0Sender {
 
     private void send(Long memberId) {
         long cutoffMicros = (clock.millis() - properties.waitTime().toMillis()) * MICROS_PER_MILLI;
+        // 시간 초과 뒤 재시도도 스냅숏을 새로 뜬다. 지우지 않은 표본은 버퍼에 남아 다음 요청들에 다시 실리고, ver3가 앞 요청을
+        // 이미 반영했다면 그 until(내려가지 않는다) 앞 표본은 ver3가 dropped로 버린다. 앞 스냅숏을 보관해 그대로 다시 보내도
+        // 결과가 같아 상태를 늘리지 않는다(LLD-0220 5.4).
         Snapshot snapshot = buffer.snapshot(memberId, cutoffMicros);
         if (snapshot == null) {
             return;
@@ -145,9 +152,9 @@ public class Stage0Sender {
         try {
             ResponseEntity<String> response =
                     restTemplate.postForEntity(ingestUrl(), new HttpEntity<>(body, headers), String.class);
-            // 200이고 본문이 ver3 수집 응답일 때만 반영으로 본다. 202 같은 다른 2xx는 ver3가 반영했다는 뜻이 아니다.
-            // aiRestTemplate(OkHttp)은 리다이렉트를 따라가므로, 주소가 다른 곳으로 옮겨져 그 페이지가 준 200이나
-            // 주소를 다른 서버로 잘못 준 경우의 200은 본문으로만 가린다. 아니면 표본과 until을 남겨 다시 보낸다.
+            // 200이고 본문이 ver3 수집 응답일 때만 반영으로 본다. 202 같은 다른 2xx와 3xx는 ver3가 반영했다는 뜻이 아니다.
+            // stage0RestTemplate은 리다이렉트를 따라가지 않아 3xx가 상태 코드로 여기 온다. 주소를 다른 서버로 잘못 준
+            // 경우의 200은 본문으로 가린다. 아니면 표본과 until을 남겨 다시 보낸다.
             int status = response.getStatusCode().value();
             JsonNode ingestResponse = ingestResponseOf(response.getBody());
             if (status != HTTP_OK || ingestResponse == null) {
@@ -191,7 +198,7 @@ public class Stage0Sender {
         }
         JsonNode root;
         try {
-            root = objectMapper.readTree(body);
+            root = responseReader.readTree(body);
         } catch (JsonProcessingException e) {
             return null;
         }
@@ -219,11 +226,14 @@ public class Stage0Sender {
         return OTHER_WARNING;
     }
 
-    /** {@code heart.ai.request}와 같은 분류다. 원인 사슬에 소켓 시간 초과가 있으면 timeout이다. */
+    /**
+     * {@code heart.ai.request}와 같은 분류다. 원인 사슬에 시간 초과가 있으면 timeout이다. JDK HttpClient는 소켓 시간 초과 대신
+     * {@link HttpTimeoutException}(연결 시간 초과 포함)을 던진다.
+     */
     private static String classifyFailure(RestClientException exception) {
         Throwable cause = exception;
         while (cause != null) {
-            if (cause instanceof SocketTimeoutException) {
+            if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException) {
                 return "timeout";
             }
             cause = cause.getCause();

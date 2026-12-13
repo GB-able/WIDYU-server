@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.widyu.global.config.RestClientConfig;
 import com.widyu.global.properties.Stage0Properties;
 import com.widyu.heart.application.Stage0Fixture.MutableClock;
 import com.widyu.sensor.dto.request.SensorBatchRequest;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.web.client.RestTemplate;
 
 /**
@@ -53,7 +55,7 @@ class Stage0SenderContainerTest {
         long startMs = (System.currentTimeMillis() / 1_000L) * 1_000L - (SECONDS + 30) * 1_000L;
         MutableClock clock = new MutableClock(startMs);
         Stage0SampleBuffer buffer = new Stage0SampleBuffer(properties, registry, clock);
-        RestTemplate restTemplate = new RestTemplate();
+        RestTemplate restTemplate = stage0RestTemplate();
         ObjectMapper objectMapper = new ObjectMapper();
         Stage0Sender sender = new Stage0Sender(properties, buffer, restTemplate, objectMapper, registry,
                 sensorProperties(), clock);
@@ -100,6 +102,62 @@ class Stage0SenderContainerTest {
         assertThat(aiDropped).isZero();
         assertThat(unitWarnings).isZero();
         assertThat(hrLate).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("같은 구간을 두 번 보내면 두 번째 요청의 표본은 ver3가 모두 버리고 판정 시각은 내려가지 않는다")
+    void 같은_구간을_두_번_보내면_두_번째는_모두_버려진다() throws Exception {
+        // given: 시간 초과로 응답만 잃은 요청을 다시 보내는 경우(또는 서버 재시작 뒤 첫 요청)와 같다.
+        // 첫 송신기가 보낸 구간을 버퍼 상태가 없는 둘째 송신기가 똑같이 다시 보낸다
+        String url = System.getenv("STAGE0_TEST_URL");
+        Stage0Properties properties = new Stage0Properties(url, Duration.ofSeconds(15), Duration.ofSeconds(5));
+        long startMs = (System.currentTimeMillis() / 1_000L) * 1_000L - 60_000L;
+        Long memberId = 800_000_000L + (System.currentTimeMillis() % 1_000_000L);
+        RestTemplate restTemplate = stage0RestTemplate();
+        ObjectMapper objectMapper = new ObjectMapper();
+        SimpleMeterRegistry firstRegistry = new SimpleMeterRegistry();
+        SimpleMeterRegistry secondRegistry = new SimpleMeterRegistry();
+        MutableClock clock = new MutableClock(startMs + 46_000L);
+        Stage0SampleBuffer first = new Stage0SampleBuffer(properties, firstRegistry, clock);
+        Stage0SampleBuffer second = new Stage0SampleBuffer(properties, secondRegistry, clock);
+        for (int sec = 0; sec < 30; sec++) {
+            long batchStartMs = startMs + sec * 1_000L;
+            for (Stage0SampleBuffer buffer : List.of(first, second)) {
+                buffer.addWatchImu(memberId, deviceClock(batchStartMs), oneSecondOfAcc(sec), batchStartMs, true, null);
+                buffer.addHeartRate(memberId, List.of(hr(72, batchStartMs + 500L, "HIGH")), true, null);
+                buffer.addLocation(memberId, batchStartMs + 200L, 0.8, 12.0);
+            }
+        }
+
+        // when
+        new Stage0Sender(properties, first, restTemplate, objectMapper, firstRegistry, sensorProperties(), clock)
+                .sendCycle();
+        double judgedAfterFirst = judgedUntil(restTemplate, objectMapper, url, memberId);
+        new Stage0Sender(properties, second, restTemplate, objectMapper, secondRegistry, sensorProperties(), clock)
+                .sendCycle();
+        double judgedAfterSecond = judgedUntil(restTemplate, objectMapper, url, memberId);
+
+        // then
+        double resent = 0;
+        for (String stream : List.of("acc", "hr", "worn", "gps")) {
+            resent += secondRegistry.counter(Stage0SampleBuffer.SAMPLES_METRIC, "stream", stream, "result", "sent")
+                    .count();
+        }
+        double droppedFirst = firstRegistry.counter(Stage0Sender.AI_DROPPED_METRIC).count();
+        double droppedSecond = secondRegistry.counter(Stage0Sender.AI_DROPPED_METRIC).count();
+        System.out.printf("stage0 container resend: resent=%.0f, droppedFirst=%.0f, droppedSecond=%.0f, "
+                + "judgedUntil %.3f -> %.3f%n", resent, droppedFirst, droppedSecond, judgedAfterFirst, judgedAfterSecond);
+        assertThat(secondRegistry.timer(Stage0Sender.REQUEST_METRIC, "outcome", "success").count()).isEqualTo(1L);
+        assertThat(resent).isGreaterThan(30.0 * ACC_HZ);
+        assertThat(droppedFirst).isZero();
+        // ver3는 시각이 마지막 가속과 정확히 같은 표본을 dropped보다 먼저 acc_dup으로 센다(stage0_engine.add_acc).
+        // 다시 보낸 가속 가운데 첫 요청의 마지막 가속 하나가 그 경우라 나머지 전부가 dropped다.
+        assertThat(droppedSecond).isEqualTo(resent - 1);
+        assertThat(judgedAfterSecond).isGreaterThanOrEqualTo(judgedAfterFirst);
+    }
+
+    private static RestTemplate stage0RestTemplate() {
+        return RestClientConfig.stage0RestTemplate(new RestTemplateBuilder(), 5_000, 10_000);
     }
 
     /** 1초 치 50Hz 가속. 손목을 가볍게 흔드는 모양이라 크기 중앙값이 1g 근처다. */
