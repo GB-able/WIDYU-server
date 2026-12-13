@@ -25,7 +25,7 @@
 ## 2. 범위
 
 ### In scope
-- 변경 모듈: widyu-domain(`StudyParticipation`, `StudyParticipationHistory`, `StudyParticipationHistoryType`, `AdminAction`, `ErrorCode`), widyu-api(실증 참여 서비스, 컨트롤러, Swagger, DTO, `RetentionTarget`, `RetentionPurgeRepository`), Flyway `V23`, 테스트.
+- 변경 모듈: widyu-domain(`StudyParticipation`, `StudyParticipationHistory`, `StudyParticipationHistoryType`, `AdminAction`, `ErrorCode`), widyu-api(실증 참여 서비스, 컨트롤러, Swagger, DTO, `RetentionTarget`, `RetentionPurgeRepository`), Flyway `V22`, 테스트.
 - `study_participation.ended_on`(참여 종료일, 한국 날짜)과 같은 칸의 이력 스냅숏.
 - 관리자 API `PUT /api/v1/admin/studies/participations/{participationId}/end`: 종료일을 넣고 상태를 `ENDED`로 바꾼다. 다시 부르면 종료일만 고친다.
 - 조회와 모든 실증 참여 응답에 `endedOn`을 싣는다.
@@ -202,15 +202,15 @@ LLD-0136 5.1~5.5절 그대로다. 바뀌는 것은 참가자 하위 질의 문�
 - [x] 9. 같은 기준이 `fcm_outbox` 긴급 알림 조건에도 걸린다: 1년 지난 참가자 어르신의 위급 알림 발송 행은 대상, 1년 안 지난 참가자 것은 제외다.
 - [x] 10. 고르기(`findTargetIds`)와 지우기(`deleteByIds`)가 같은 기준을 쓴다: 1년 지난 참가자 행만 지우고 1년 안 지난 참가자 행은 남는다.
 - [x] 11. `keepEndedFrom`은 `:now`를 KST 날짜로 바꿔 1년을 뺀다. JVM이 UTC인 2027-03-30 18:30(KST 2027-03-31 03:30)이면 2026-03-31이다.
-- [x] 12. 실제 MySQL 8에서 V23을 포함한 버전 파일이 모두 적용되고 엔티티 검증을 통과한다(`FlywayMigrationMySqlTest`). 같은 MySQL에서 7, 8번 자료의 건수가 H2와 같고, `heart_rate_event` 대상 건수 조회의 `EXPLAIN`이 `PRIMARY` 범위 읽기다. 결과를 10.1절에 남긴다.
+- [x] 12. 실제 MySQL 8에서 이 PR의 버전 파일을 포함한 버전 파일이 모두 적용되고 엔티티 검증을 통과한다(`FlywayMigrationMySqlTest`). 같은 MySQL에서 7, 8번 자료의 건수가 H2와 같고, `heart_rate_event` 대상 건수 조회의 `EXPLAIN`이 `PRIMARY` 범위 읽기다. 결과를 10.1절에 남긴다.
 - [x] 13. 기존 보관 정리, 탈퇴 삭제, 실증 참여 테스트가 기대값을 고치지 않고 통과한다. Swagger에 종료 API와 400 예시가 있다.
 - [x] 14. `./gradlew :backend:widyu-api:test :backend:widyu-domain:test`가 통과한다.
 
 ## 8. 영향 범위 / 마이그레이션
 
-- **스키마**: `V23__study_participation_ended_on.sql`. `study_participation`, `study_participation_history`에 `ended_on date DEFAULT NULL`. 기존 행은 NULL(종료일 없음)이라 지금과 같은 기준이 된다. NULL 허용이라 이 칸을 모르는 이전 버전으로 되돌려도 INSERT, UPDATE가 된다. 인덱스를 더하지 않는다.
+- **스키마**: `V22__study_participation_ended_on.sql`. `study_participation`, `study_participation_history`에 `ended_on date DEFAULT NULL`. 기존 행은 NULL(종료일 없음)이라 지금과 같은 기준이 된다. NULL 허용이라 이 칸을 모르는 이전 버전으로 되돌려도 INSERT, UPDATE가 된다. 인덱스를 더하지 않는다.
 - **enum 값**: `StudyParticipationHistoryType.ENDED`, `AdminAction.STUDY_PARTICIPATION_END`. 두 칸 모두 V2 뒤 CHECK 없는 VARCHAR라 ALTER가 필요 없다(`history_type` VARCHAR(24), `admin_audit_log.action` VARCHAR(50)).
-- **Flyway 번호**: V21, V22는 다른 작업이 예약했고 아직 develop에 없다. 번호가 비는 것 자체는 Flyway가 허용하고 지금도 V6, V7, V12~V14가 비어 있다. 다만 설정이 `out-of-order: false`(기본)라, **V23이 먼저 적용된 DB에 나중에 V21, V22가 오면 기동 검증이 실패한다**(LLD-0154 「병렬 PR의 버전 번호」). V21, V22가 먼저 병합, 배포되거나, 이 PR이 먼저 병합되면 그 작업들이 번호를 V24 이상으로 올려야 한다.
+- **Flyway 번호**: 이 PR은 `V22`다. 병합 순서는 #1264(`V21`) → 이 PR → #1271(`V23`)이다. 설정이 `out-of-order: false`(기본)라 나중에 적용되는 쪽 번호가 더 커야 한다. 더 높은 번호가 먼저 적용된 DB에 낮은 번호가 나중에 오면 기동 검증이 실패한다(LLD-0154 「병렬 PR의 버전 번호」). 그래서 **V21(#1264)이 먼저 병합돼야 하고, #1271은 V23을 쓴다.** 번호가 비는 것 자체는 Flyway가 허용한다(지금도 V6, V7, V12~V14가 비어 있다).
 - **개발 서버**: `dry-run`이 켜져 있어 지우는 것이 없다. 종료일을 넣은 참가자가 없으면 건수도 그대로다.
 - **운영 서버**: 아직 없다.
 - **관리자 웹**: 이 저장소의 `admin/`은 실증 참여 API를 부르지 않는다(`client.get/post/patch` 호출 목록에 `/admin/studies`가 없다). 위듀 센터(관리자 API를 부르는 쪽)가 이 저장소 밖에 있으면 그쪽 사용 여부는 확인하지 못했다.
@@ -238,9 +238,11 @@ LLD-0136 5.1~5.5절 그대로다. 바뀌는 것은 참가자 하위 질의 문�
 - 일시와 환경: 2026-12-13, 로컬 Docker `mysql:8.0`(8.0.44, 기본 설정), `127.0.0.1:13376`에만 바인딩한 일회용 컨테이너 `widyu-mysql-1276`, 시험용으로 새로 정한 비밀번호와 DB `schema_check_1276`, `retention_1276`. 개발, 운영 DB에는 접속하지 않았다. 실행 뒤 컨테이너와 볼륨을 지웠다.
 - 명령: `SCHEMA_MYSQL_URL=jdbc:mysql://127.0.0.1:13376/schema_check_1276 RETENTION_MYSQL_URL=jdbc:mysql://127.0.0.1:13376/retention_1276 DB_USERNAME=root DB_PASSWORD=<시험용> ./gradlew :backend:widyu-api:test --tests 'com.widyu.global.db.FlywayMigrationMySqlTest' --tests 'com.widyu.retention.repository.RetentionParticipantEndMySqlTest' --tests 'com.widyu.retention.repository.RetentionOutboxExemptMySqlTest' --rerun`. 8건 통과.
 
-**V23 적용**
+**버전 파일 적용**
 
-`FlywayMigrationMySqlTest` 4건 통과(빈 DB에 버전 파일을 모두 적용한 뒤 Hibernate `validate`). `flyway_schema_history`에 1, 2, 3, 4, 5, 8, 9, 10, 11, 15~20, 23이 모두 `success = 1`로 남았다. V21, V22가 없어도 적용과 검증이 된다(8절의 순서 문제는 나중에 낮은 번호가 올 때만 생긴다). `study_participation.ended_on`, `study_participation_history.ended_on`이 `date`, NULL 허용으로 생겼다.
+이 확인은 파일 이름이 `V23__study_participation_ended_on.sql`일 때 했다. 뒤에 병합 순서에 맞춰 내용은 그대로 두고 `V22`로 이름만 바꿨다(8절). 실제 MySQL 재확인은 하지 않았다.
+
+`FlywayMigrationMySqlTest` 4건 통과(빈 DB에 버전 파일을 모두 적용한 뒤 Hibernate `validate`). `flyway_schema_history`에 1, 2, 3, 4, 5, 8, 9, 10, 11, 15~20, 23이 모두 `success = 1`로 남았다. 그 아래 번호(21, 22)가 없어도 적용과 검증이 된다(8절의 순서 문제는 나중에 낮은 번호가 올 때만 생긴다). `study_participation.ended_on`, `study_participation_history.ended_on`이 `date`, NULL 허용으로 생겼다.
 
 **건수 대조** (`RetentionParticipantEndMySqlTest`, 표 `heart_rate_event`, `:now` = 2026-11-12 03:30, `:keepEndedFrom` = 2025-11-12)
 
