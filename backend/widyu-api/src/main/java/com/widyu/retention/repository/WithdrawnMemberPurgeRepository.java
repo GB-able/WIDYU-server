@@ -29,6 +29,16 @@ public class WithdrawnMemberPurgeRepository {
     /** 이름 뒤에 붙은 「이전상태 → 새상태」. 이름 없는 지금 형식은 맞지 않는다. 이름에 공백, 줄바꿈이 있어도 끝의 두 상태만 잡는다. */
     private static final Pattern NAMED_STATUS_DETAIL = Pattern.compile(".+ (\\S+ → \\S+)", Pattern.DOTALL);
 
+    /**
+     * 정리 대상 회원(별칭 {@code m}): 탈퇴 시각이 컷오프보다 앞서고 아직 지우지 않았으며, 회차 내보내기가 대기 중이거나 만드는
+     * 중이 아니고 소셜 연동 해제가 대기 중이 아니다(LLD-0187 5.1). 고를 때와 판정 서버를 부르기 직전(LLD-0225 5.1)에 같이 쓴다.
+     */
+    private static final String DUE_MEMBER = "m.withdrawn_at < :cutoff AND m.personal_data_purged_at IS NULL"
+            + " AND NOT EXISTS (SELECT 1 FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
+            + " WHERE r.member_id = m.id AND e.status IN ('QUEUED', 'RUNNING'))"
+            + " AND NOT EXISTS (SELECT 1 FROM social_unlink_task t"
+            + " WHERE t.member_id = m.id AND t.status = 'PENDING')";
+
     private final NamedParameterJdbcTemplate jdbc;
 
     /**
@@ -38,16 +48,19 @@ public class WithdrawnMemberPurgeRepository {
      */
     public List<Long> findDueMemberIds(LocalDateTime cutoff, long afterId, int limit) {
         return jdbc.queryForList(
-                "SELECT m.id FROM member m WHERE m.withdrawn_at < :cutoff AND m.personal_data_purged_at IS NULL"
-                        + " AND m.id > :afterId"
-                        + " AND NOT EXISTS (SELECT 1 FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
-                        + " WHERE r.member_id = m.id AND e.status IN ('QUEUED', 'RUNNING'))"
-                        + " AND NOT EXISTS (SELECT 1 FROM social_unlink_task t"
-                        + " WHERE t.member_id = m.id AND t.status = 'PENDING')"
-                        + " ORDER BY m.id LIMIT :limit",
+                "SELECT m.id FROM member m WHERE " + DUE_MEMBER + " AND m.id > :afterId ORDER BY m.id LIMIT :limit",
                 new MapSqlParameterSource().addValue("cutoff", cutoff).addValue("afterId", afterId)
                         .addValue("limit", limit),
                 Long.class);
+    }
+
+    /**
+     * 고른 뒤 판정 서버를 부르기 직전에 아직 정리 대상인지 다시 본다(LLD-0225 5.1). 잠그지 않는다. 고른 뒤 관리자가 되살렸거나
+     * 회차 내보내기, 소셜 연동 해제가 대기에 들어간 회원의 판정 서버 자료를 먼저 지우지 않기 위해서다.
+     */
+    public boolean isDue(Long memberId, LocalDateTime cutoff) {
+        return !jdbc.queryForList("SELECT m.id FROM member m WHERE m.id = :memberId AND " + DUE_MEMBER,
+                member(memberId).addValue("cutoff", cutoff), Long.class).isEmpty();
     }
 
     /**

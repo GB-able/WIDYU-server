@@ -190,6 +190,19 @@ class AiMemberForgetClientHttpTest {
         assertThat(deleted).isFalse();
     }
 
+    @Test
+    @DisplayName("ver2 주소가 상대 경로처럼 잘못된 꼴이면 예외를 내지 않고 false다")
+    void 주소가_잘못된_꼴이면_false다() {
+        // given
+        AiMemberForgetClient client = client("", "ver2-relative", buffer(""));
+
+        // when
+        boolean deleted = client.forget(MEMBER_ID, false);
+
+        // then
+        assertThat(deleted).isFalse();
+    }
+
     private static Stage0SampleBuffer buffer(String ver3Url) {
         return new Stage0SampleBuffer(properties(ver3Url), new SimpleMeterRegistry(), new MutableClock(NOW_MS));
     }

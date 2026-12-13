@@ -68,7 +68,7 @@ public class AiMemberForgetClient {
                 new HttpEntity<>(body, headers), String.class);
     }
 
-    /** 404(삭제 입구가 없는 옛 이미지), 3xx, 연결 실패, 시간 초과, 형식이 다른 200은 모두 false다. */
+    /** 404(삭제 입구가 없는 옛 이미지), 3xx, 연결 실패, 시간 초과, 형식이 다른 200, 잘못된 꼴의 주소는 모두 false다. */
     private boolean deleted(String server, Long memberId, Supplier<ResponseEntity<String>> call) {
         try {
             ResponseEntity<String> response = call.get();
@@ -80,7 +80,9 @@ public class AiMemberForgetClient {
         } catch (RestClientResponseException e) {
             log.warn("판정 서버 회원 삭제 거절: server={}, memberId={}, status={}",
                     server, memberId, e.getStatusCode().value());
-        } catch (RestClientException e) {
+        } catch (RestClientException | IllegalArgumentException e) {
+            // IllegalArgumentException은 주소가 상대 경로처럼 잘못된 꼴이라 요청을 못 만든 경우다. 메시지에 주소가 들어 있어
+            // 클래스 이름만 남긴다. 예외를 올리면 미룸이 아니라 실패로 세어진다.
             log.warn("판정 서버 회원 삭제 호출 실패: server={}, memberId={}, exception={}",
                     server, memberId, e.getClass().getSimpleName());
         }

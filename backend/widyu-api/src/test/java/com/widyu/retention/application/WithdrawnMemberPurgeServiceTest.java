@@ -10,6 +10,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.widyu.admin.AdminAction;
@@ -195,7 +196,7 @@ class WithdrawnMemberPurgeServiceTest {
     }
 
     @Test
-    @DisplayName("고른 뒤 관리자가 되살린 회원은 지우지 않는다")
+    @DisplayName("고른 뒤 관리자가 되살린 회원은 판정 서버를 부르지 않고 지우지 않으며 미룬 수로도 세지 않는다")
     void 고른_뒤_되살린_회원은_지우지_않는다() {
         // given: 대상을 고른 시점에는 탈퇴 상태였다
         Fixture fixture = fixture(false);
@@ -210,6 +211,9 @@ class WithdrawnMemberPurgeServiceTest {
         // then
         assertThat(albumsOf(fixture.due())).isEqualTo(1);
         assertThat(purgedAt(fixture.due())).isNull();
+        verify(aiMemberForgetClient, never()).forget(anyLong(), anyBoolean());
+        assertThat(dataPurgeLogRepository.findAll())
+                .noneMatch(row -> row.getTarget().equals(WithdrawnMemberPurgeService.AI_FORGET_DEFERRED_TARGET));
     }
 
     @Test
@@ -249,12 +253,32 @@ class WithdrawnMemberPurgeServiceTest {
     }
 
     @Test
-    @DisplayName("고른 뒤 회차 내보내기가 시작된 회원은 회차를 잠근 뒤 다시 보고 미룬다")
+    @DisplayName("고른 뒤 회차 내보내기가 시작된 회원은 판정 서버를 부르지 않고 미룬다")
     void 고른_뒤_내보내기가_시작된_회원은_미룬다() {
         // given: 대상을 고른 시점에는 내보내기가 없었다
         Fixture fixture = fixture(true);
         willReturn(List.of(fixture.due().getId()), List.of())
                 .given(repository).findDueMemberIds(any(), anyLong(), anyInt());
+        jdbcTemplate.update("UPDATE run_export SET status = 'QUEUED', s3_key = NULL");
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(albumsOf(fixture.due())).isEqualTo(1);
+        assertThat(rows("run_export")).isEqualTo(1);
+        assertThat(purgedAt(fixture.due())).isNull();
+        verify(aiMemberForgetClient, never()).forget(anyLong(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("판정 서버를 부르기 직전 대상인지 본 뒤 트랜잭션 전에 내보내기가 시작된 회원은 회차를 잠근 뒤 다시 보고 미룬다")
+    void 대상_재확인_뒤_내보내기가_시작된_회원은_회차_잠금_뒤_미룬다() {
+        // given: 판정 서버 호출 직전에는 대상이었고 그 뒤 내보내기가 대기에 들어갔다
+        Fixture fixture = fixture(true);
+        willReturn(List.of(fixture.due().getId()), List.of())
+                .given(repository).findDueMemberIds(any(), anyLong(), anyInt());
+        willReturn(true).given(repository).isDue(eq(fixture.due().getId()), any());
         jdbcTemplate.update("UPDATE run_export SET status = 'QUEUED', s3_key = NULL");
 
         // when

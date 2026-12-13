@@ -69,7 +69,12 @@ public class WithdrawnMemberPurgeService {
         while (!memberIds.isEmpty()) {
             for (Long memberId : memberIds) {
                 try {
-                    // 판정 서버 호출은 회원 행 잠금 밖에서 한다. 동의 항목은 이 작업이 지우므로 먼저 읽는다.
+                    // 판정 서버 호출은 회원 행 잠금 밖에서 한다. 고른 뒤 대상에서 빠진 회원(되살림, 내보내기, 연동 해제 대기)은
+                    // 판정 서버 자료를 지우지 않고 건너뛴다. 트랜잭션 안의 재확인이 false인 경우와 같게 세지 않는다.
+                    if (!repository.isDue(memberId, cutoff)) {
+                        continue;
+                    }
+                    // 동의 항목은 이 작업이 지우므로 먼저 읽는다.
                     if (!aiMemberForgetClient.forget(memberId, repository.keepsPseudonymized(memberId))) {
                         deferred++;
                         continue;
