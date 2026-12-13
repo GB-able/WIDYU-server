@@ -5,11 +5,11 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 상태 | Draft |
+| 상태 | Review (구현 #1272) |
 | Issue | #1272 |
 | 관련 ADR | [ADR-0043](../adr/ADR-0043-retention-purge-and-withdrawal-deletion.md) 결정 4의 「발송 대기는 참가자도 지운다」를 긴급 알림에 한해 바꾼다(2026-12-12 기획자 답변). [LLD-0136](LLD-0136-retention-purge-job.md)(보관 기간 정리)의 `fcm_outbox` 조건을 바꾼다. [LLD-0181](LLD-0181-safety-alert-device-receipt.md)(폰 도착 기록), [LLD-0187](LLD-0187-withdrawn-member-purge.md)(탈퇴 30일 뒤 삭제)과 맞닿는다 |
 | 작성자 | Claude |
-| 작성일 | 2026-12-13 |
+| 작성일 | 2026-12-13 (초안, 구현 반영) |
 
 ## 1. 목적 / 배경
 
@@ -152,6 +152,8 @@ AND (recipient_member_id IN P
 
 다르게 짜도 된다(예: `FCM_OUTBOX`만 따로 조건을 돌려주는 메서드). 인수조건은 동작으로 판단한다.
 
+구현(#1272): 위 1, 2번대로 했다. `FcmDeliveryReceiptService.tracksDeviceReceipt(type)`은 null 확인 뒤 `type.tracksDeviceReceipt()`를 부르는 한 줄로 남겼다. `FcmHttpTransport`도 이 메서드를 부르므로 호출부를 바꾸지 않았다. 대상과 제외 조건은 `AND NOT (<조건>)`, `AND (<조건>)`이다.
+
 ### 4.5 `fcm_notification`과의 순서
 
 `FCM_NOTIFICATION` 조건은 「발송 행이 가리키지 않는 항목」만 고른다(LLD-0136 4.1). 순서도 `fcm_outbox`가 먼저다. 이 LLD 뒤에는 다음이 된다.
@@ -210,18 +212,18 @@ LLD-0136 5.1~5.3절 그대로다. 바뀌는 것은 `FCM_OUTBOX`의 조건 문자
 
 보관 정리 조건 테스트의 기존 방식(`RetentionPurgeRepositoryTest`, `@DataJpaTest` H2)으로 1~8번을, 실제 MySQL은 기존 `*MySqlTest` 방식(환경변수가 있을 때만 도는 `@EnabledIfEnvironmentVariable`, `@Tag`)으로 10번을 확인한다.
 
-- [ ] 1. 기간이 지난 끝난 `SAFETY_SELF_CHECK` 발송 행의 받는 사람이 삭제 처리 전 참가자면 `countTargets`에서 빠지고 `countExempt`에 1로 세어진다.
-- [ ] 2. 받는 사람이 참가자가 아닌 보호자이고 `related_member_id`가 삭제 처리 전 참가자인 `HEART_RATE_EMERGENCY`, `SELF_HELP_REQUESTED` 행도 대상에서 빠지고 제외로 세어진다.
-- [ ] 3. 같은 참가자를 `related_member_id`로 가리키지만 도착을 재지 않는 종류(예: `MEDICATION_PROOF_MISSING`)의 행, `notification_type`이 빈 행, `related_member_id`가 빈 보호자 행은 대상에 들고 제외로 세지 않는다. 대상과 제외의 합이 기간 지난 끝난 행 수와 같다(NULL 때문에 어느 쪽에서도 빠지는 행이 없다).
-- [ ] 4. `deletion_processed_at`이 찍힌 참가자의 긴급 발송 행은 대상에 든다.
-- [ ] 5. `PENDING`, `CLAIMED` 긴급 행은 참가자 여부와 상관없이 대상과 제외 어느 쪽에도 세지 않는다.
-- [ ] 6. `findTargetIds`가 고르는 PK가 `countTargets`와 같은 행이고, `deleteByIds`는 고른 뒤 참가자로 등록된 어르신의 긴급 발송 행을 지우지 않는다.
-- [ ] 7. 남은 참가자 긴급 발송 행이 가리키는 `fcm_notification`은 `expires_at`이 지나도 고르지도 지우지도 않는다.
-- [ ] 8. `RetentionTarget.FCM_OUTBOX.exemptsParticipants()`가 참이고, 서비스 실행 뒤 `data_purge_log`의 `fcm_outbox` 행 `exempt_rows`가 `NULL`이 아니다. 기존 9개 표의 대상과 제외 건수 테스트는 고치지 않고 통과한다.
-- [ ] 9. 도착을 재는 종류 목록이 `NotificationType`에서 `tracksDeviceReceipt()`가 참인 종류와 같다. 도착 신호 API(`FcmDeliveryReceiptService`)의 기존 테스트가 그대로 통과한다.
-- [ ] 10. 실제 MySQL 8에서 1~4번과 같은 건수가 나온다. `fcm_outbox` 대상 건수 조회의 `EXPLAIN`이 `PRIMARY` 범위 읽기이고 결과를 이 문서 10절에 남긴다.
-- [ ] 11. 탈퇴 30일 뒤 삭제의 기존 테스트(`WithdrawnMemberPurgeServiceTest`)가 고치지 않고 통과한다(4.6절의 동작이 바뀌지 않는다).
-- [ ] 12. `./gradlew :backend:widyu-api:test`가 통과한다.
+- [x] 1. 기간이 지난 끝난 `SAFETY_SELF_CHECK` 발송 행의 받는 사람이 삭제 처리 전 참가자면 `countTargets`에서 빠지고 `countExempt`에 1로 세어진다.
+- [x] 2. 받는 사람이 참가자가 아닌 보호자이고 `related_member_id`가 삭제 처리 전 참가자인 `HEART_RATE_EMERGENCY`, `SELF_HELP_REQUESTED` 행도 대상에서 빠지고 제외로 세어진다.
+- [x] 3. 같은 참가자를 `related_member_id`로 가리키지만 도착을 재지 않는 종류(예: `MEDICATION_PROOF_MISSING`)의 행, `notification_type`이 빈 행, `related_member_id`가 빈 보호자 행은 대상에 들고 제외로 세지 않는다. 대상과 제외의 합이 기간 지난 끝난 행 수와 같다(NULL 때문에 어느 쪽에서도 빠지는 행이 없다).
+- [x] 4. `deletion_processed_at`이 찍힌 참가자의 긴급 발송 행은 대상에 든다.
+- [x] 5. `PENDING`, `CLAIMED` 긴급 행은 참가자 여부와 상관없이 대상과 제외 어느 쪽에도 세지 않는다.
+- [x] 6. `findTargetIds`가 고르는 PK가 `countTargets`와 같은 행이고, `deleteByIds`는 고른 뒤 참가자로 등록된 어르신의 긴급 발송 행을 지우지 않는다.
+- [x] 7. 남은 참가자 긴급 발송 행이 가리키는 `fcm_notification`은 `expires_at`이 지나도 고르지도 지우지도 않는다.
+- [x] 8. `RetentionTarget.FCM_OUTBOX.exemptsParticipants()`가 참이고, 서비스 실행 뒤 `data_purge_log`의 `fcm_outbox` 행 `exempt_rows`가 `NULL`이 아니다. 기존 9개 표의 대상과 제외 건수 테스트는 고치지 않고 통과한다.
+- [x] 9. 도착을 재는 종류 목록이 `NotificationType`에서 `tracksDeviceReceipt()`가 참인 종류와 같다. 도착 신호 API(`FcmDeliveryReceiptService`)의 기존 테스트가 그대로 통과한다.
+- [ ] 10. 실제 MySQL 8에서 1~4번과 같은 건수가 나온다. `fcm_outbox` 대상 건수 조회의 `EXPLAIN`이 `PRIMARY` 범위 읽기이고 결과를 이 문서 10절에 남긴다. **미실행**(로컬 MySQL 테스트 환경 없음, 10절).
+- [x] 11. 탈퇴 30일 뒤 삭제의 기존 테스트(`WithdrawnMemberPurgeServiceTest`)가 고치지 않고 통과한다(4.6절의 동작이 바뀌지 않는다).
+- [x] 12. `./gradlew :backend:widyu-api:test`가 통과한다.
 
 ## 8. 영향 범위 / 마이그레이션
 
@@ -232,13 +234,16 @@ LLD-0136 5.1~5.3절 그대로다. 바뀌는 것은 `FCM_OUTBOX`의 조건 문자
   - `backend/widyu-api/src/main/java/com/widyu/fcm/application/FcmDeliveryReceiptService.java`(위 메서드 사용)
   - `backend/widyu-api/src/test/java/com/widyu/retention/repository/RetentionPurgeRepositoryTest.java`, `RetentionFixture.java`(종류, 관련 회원을 받는 발송 행 고정값)
   - `backend/widyu-api/src/test/java/com/widyu/retention/application/RetentionPurgeServiceTest.java`(`FCM_OUTBOX`도 제외 건수를 세게 되어 목 설정이 필요하면)
-  - MySQL 확인 테스트 하나(새 파일, 환경변수로만 실행)
+  - MySQL 확인 테스트 하나(새 파일, 환경변수로만 실행). **#1272에서는 만들지 않았다.** 로컬에 `*_MYSQL_URL` 환경변수와 MySQL 컨테이너가 없어 돌려 볼 수 없는 테스트를 더하지 않았다(인수조건 10번 미실행)
+  - `backend/widyu-domain/src/test/java/com/widyu/fcm/NotificationTypeTest.java`(도착을 재는 종류 셋)
   - 문서: LLD-0136 4.1 표 1번 행과 그 아래 「발송 대기는 참가자도 대상」 문장, 2단계 인수조건 「같은 회원의 `fcm_outbox`는 참가자여도 지워진다」, `backend/CLAUDE.md`의 `retention` 절, 이 문서의 체크
 - 개발 서버: `dry-run`이 켜져 있어 지우는 것이 없다. `fcm_outbox` 기록의 `exempt_rows`가 `NULL`에서 숫자로 바뀐다.
 - 운영 서버: 아직 없다. 운영에서 `dry-run`을 끄기 전에 실증 참가자가 `study_participation`에 등록돼 있어야 이 제외가 걸린다(LLD-0136 8.2와 같다).
 - 남는 행에는 알림 제목과 본문, `data_payload`의 어르신 이름이 들어 있다. 참가자의 사건, 판정 기록과 같은 기간 남는다.
 
 ## 9. 미결정 사항 (Open Questions)
+
+2026-12-13 구현(#1272)은 여섯 항목 모두 「답 전 동작」대로 했다. 스키마, 탈퇴 삭제, 내보내기, 알림센터 조건을 바꾸지 않았다. 답이 오면 해당 항목만 따로 바꾼다.
 
 - [ ] 1. **(기획)** 참가자 어르신의 보호자가 탈퇴하면, 그 보호자가 받은 긴급 알림의 도착 기록을 탈퇴 30일 뒤에도 남겨야 하나. 지금은 지운다(판정별 첫 도착 시각은 남는다). 남기려면 탈퇴 삭제 조건과 함께 토큰 칸 스키마 변경(`V23`)이 필요하다(4.6절). **답 전 동작(제안): 지금처럼 지운다.**
 - [ ] 2. **(기획, 팀)** 「참여 종료일부터 1년」을 어떻게 집행하나. 서버에 참여 종료일이 없고 `ENDED`로 바꾸는 기능도 없으며, 정상 종료한 참가자는 삭제 처리 표시를 찍을 수 없다(4.7절). 종료일을 어디에 기록할지(새 칸, 또는 `research_until`을 종료일 + 1년으로 적기), 1년이 지나면 모든 연구 자료 표를 자동으로 지울지 수동 절차로 둘지 정해야 한다. **답 전 동작(제안): 모든 표가 지금처럼 `deletion_processed_at`이 찍힐 때까지 남긴다.**
@@ -254,4 +259,4 @@ LLD-0136 5.1~5.3절 그대로다. 바뀌는 것은 `FCM_OUTBOX`의 조건 문자
 - 위급 알림 접수: `IncidentEscalation.notificationFor`, `IncidentService.selfCheckMessage`
 - 탈퇴 30일 뒤 삭제: LLD-0187 4.1, `WithdrawnMemberPurgeStep.FCM_OUTBOX`
 - 내보내기: LLD-0131, LLD-0188, `IncidentAlertRecordRepository`
-- MySQL 실행 계획: 구현 때 채운다(인수조건 10번)
+- MySQL 실행 계획: **미실행**(2026-12-13). 로컬에 기존 `*MySqlTest`가 쓰는 `*_MYSQL_URL` 환경변수가 없고 실행 중인 MySQL 컨테이너도 없었다. 환경을 새로 만들지 않았다. 실제 MySQL 8에서 `fcm_outbox` 대상 건수 조회의 `EXPLAIN`과 1~4번 건수 대조가 남았다. 조건의 NULL 처리는 H2 테스트(인수조건 3번)로 확인했다

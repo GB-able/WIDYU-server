@@ -87,4 +87,12 @@ public enum NotificationType {
     public String copyCode() { return copyCode; }
     /** 목록 아이콘. GOAL_ACHIEVED는 달성한 목표로 다시 고른다(NotificationIcon.of, LLD-0195). */
     public NotificationIcon icon() { return icon; }
+
+    /**
+     * 앱이 폰 도착을 알려 오는 알림인지(LLD-0181). 사람에게 보이는 긴급 알림만이다. 걸음 수 동기화처럼 긴급으로
+     * 깨우기만 하는 데이터 신호는 아니다. 보관 정리는 이 종류의 실증 참가자 발송 행을 남긴다(LLD-0224).
+     */
+    public boolean tracksDeviceReceipt() {
+        return priority == NotificationPriority.CRITICAL && deliveryMode != DeliveryMode.DATA_ONLY;
+    }
 }

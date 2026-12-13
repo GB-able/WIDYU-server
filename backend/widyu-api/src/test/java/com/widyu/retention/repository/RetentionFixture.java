@@ -4,6 +4,7 @@ import com.widyu.fcm.FcmCategory;
 import com.widyu.fcm.FcmNotification;
 import com.widyu.fcm.FcmOutbox;
 import com.widyu.fcm.MemberFcmToken;
+import com.widyu.fcm.NotificationType;
 import com.widyu.followup.FollowupAnswer;
 import com.widyu.followup.FollowupCard;
 import com.widyu.followup.FollowupQ1;
@@ -116,6 +117,26 @@ final class RetentionFixture {
                 .recipientMember(token.getMember()).memberFcmToken(token).title("알림")
                 .fcmCategory(FcmCategory.HEART_MESSAGE).state(state)
                 .availableAt(anyTime).expiresAt(anyTime)
+                .build();
+    }
+
+    /** 토큰 문자열은 유일해야 해서 한 테스트에 토큰이 둘 이상이면 이것을 쓴다. */
+    static MemberFcmToken fcmToken(Member member, String token) {
+        return MemberFcmToken.builder().member(member).token(token).active(true).build();
+    }
+
+    static Member guardian(String phoneNumber) {
+        return Member.createMember(MemberType.GUARDIAN, "보호자", phoneNumber);
+    }
+
+    /** 알림 종류와 관련 회원(위급 알림이면 사건의 어르신)을 받는 발송 행. */
+    static FcmOutbox typedOutbox(MemberFcmToken token, NotificationType type, Long relatedMemberId,
+                                 FcmOutbox.State state) {
+        LocalDateTime anyTime = LocalDateTime.of(2026, 10, 1, 0, 0);
+        return FcmOutbox.builder()
+                .recipientMember(token.getMember()).memberFcmToken(token).title("알림")
+                .fcmCategory(FcmCategory.HEART_MESSAGE).notificationType(type).relatedMemberId(relatedMemberId)
+                .state(state).availableAt(anyTime).expiresAt(anyTime)
                 .build();
     }
 

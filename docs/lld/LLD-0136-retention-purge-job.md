@@ -9,7 +9,7 @@
 | Issue | #1015 (1단계: 건수만 세기), #1222 (2단계: DB 행 삭제), #1233 (3단계: 센서 원본 S3 삭제). 노션 「보관 기간이 지난 자료 지우기와 탈퇴 처리를 처리방침대로 맞추기」 이슈 1의 1-1, 1-2, 1-3 |
 | 관련 ADR | ADR-0043 (ADR-0036 결정 6을 대체), ADR-0030, ADR-0034 |
 | 작성자 | 김동균 (Claude Code) |
-| 작성일 | 2026-11-10 (초안), 2026-11-12 (1단계 구현 반영), 2026-12-01 (2단계 구현 반영), 2026-12-02 (3단계 구현 반영) |
+| 작성일 | 2026-11-10 (초안), 2026-11-12 (1단계 구현 반영), 2026-12-01 (2단계 구현 반영), 2026-12-02 (3단계 구현 반영), 2026-12-13 (발송 대기 참가자 제외 반영, #1272) |
 
 ## 1. 목적 / 배경
 
@@ -82,7 +82,7 @@
 
 | 순서 | 테이블 (PK) | 보관 | 기준 시각 칸 | 추가 조건 (1단계) | 참가자 제외 칸 | 처리방침 근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `fcm_outbox` (`id`) | 30일 | `created_at` | `state IN ('SENT','CANCELLED','EXHAUSTED','EXPIRED')` | 없음 | 발송 대기 30일 |
+| 1 | `fcm_outbox` (`id`) | 30일 | `created_at` | `state IN ('SENT','CANCELLED','EXHAUSTED','EXPIRED')` | 폰 도착을 재는 긴급 알림의 `recipient_member_id` 또는 `related_member_id` (LLD-0224, #1272) | 발송 대기 30일 |
 | 2 | `fcm_notification` (`id`) | 종류별 90일 또는 180일 | `created_at` (90일로 범위만 좁힘) | `expires_at < 실행 시각`, 2단계부터 발송 대기 행이 가리키지 않는 항목만 | 없음 | 알림센터 일반 90일, 건강 변화 180일, 안심구역 90일 |
 | 3 | `heart_rate_event` (`heart_rate_event_id`) | 30일 | `created_at` | 없음 | `member_id` | 심박 측정값 30일 |
 | 4 | `sensor_batch` (`sensor_batch_id`) | 30일 | `created_at` | 없음 | `member_id` | 심박 묶음과 움직임 센서 원본 30일 |
@@ -107,7 +107,7 @@
 <회원 칸> NOT IN (SELECT member_id FROM study_participation WHERE deletion_processed_at IS NULL)
 ```
 
-`ACTIVE`, `ENDED`, 철회했지만 수동 삭제를 마치지 않은 `WITHDRAWN`이 모두 여기에 든다. 수동 삭제가 끝나 `deletion_processed_at`이 찍히면 그 회원은 다음 실행부터 대상이 된다. `member_id`는 `NOT NULL`이라 `NOT IN`이 NULL 때문에 0건이 되는 일이 없다. 알림센터, 발송 대기, 위치 열람 기록은 연구 자료가 아니므로 참가자도 대상이다(ADR-0043 결정 4). 2026-12-12 기획자 답변으로 발송 대기 중 참가자 어르신의 긴급 알림 행은 빼는 설계를 LLD-0224(#1272)가 다룬다. 구현되면 4.1 표 1번 행과 2단계 인수조건을 함께 고친다.
+`ACTIVE`, `ENDED`, 철회했지만 수동 삭제를 마치지 않은 `WITHDRAWN`이 모두 여기에 든다. 수동 삭제가 끝나 `deletion_processed_at`이 찍히면 그 회원은 다음 실행부터 대상이 된다. `member_id`는 `NOT NULL`이라 `NOT IN`이 NULL 때문에 0건이 되는 일이 없다. 알림센터, 위치 열람 기록은 연구 자료가 아니므로 참가자도 대상이다(ADR-0043 결정 4). 발송 대기도 참가자의 일반 알림은 대상이지만, 2026-12-12 기획자 답변으로 폰 도착을 재는 긴급 알림(본인확인, 위급, 도움 요청) 중 받는 사람이나 관련 회원(사건의 어르신)이 참가자인 행은 뺀다(LLD-0224, #1272). 그 조건은 종류와 관련 회원 칸이 비어 있어도 NULL을 내지 않게 짰다(LLD-0224 4.3).
 
 ### 4.2 「알림에 붙은 좌표」
 
@@ -296,7 +296,7 @@ S3 권한: `DeleteObjects`는 키마다 `s3:DeleteObject` 권한을 본다. 탈�
 
 - [x] `dry-run=true`(기본, 키가 없어도)면 어느 테이블의 행도 줄지 않고 1단계와 같은 기록(`dry_run=1`, `deleted_rows` `NULL`)이 남는다.
 - [x] `dry-run=false`면 1단계와 같은 조건(경계, 컷오프, 추가 조건, 참가자 제외)의 행만 지워지고 기간 안의 행, 참가자의 연구 자료, `reason = 'incident'` 위치는 남는다. 고르는 PK와 센 건수가 같다.
-- [x] 같은 회원의 `fcm_notification`, `fcm_outbox`, `location_access_log`는 참가자여도 지워진다(참가자 제외 칸이 없다).
+- [x] 같은 회원의 `fcm_notification`, `fcm_outbox`, `location_access_log`는 참가자여도 지워진다(참가자 제외 칸이 없다). #1272부터 `fcm_outbox`의 참가자 긴급 알림 행은 남는다(LLD-0224).
 - [x] `fcm_outbox` 행이 가리키는 `fcm_notification`은 만료됐어도 고르지도 지우지도 않고, 발송 행도 남는다.
 - [x] 고른 뒤 참가자가 된 회원의 행은 지우지 않는다(묶음마다 참가 기록 잠금, 삭제 때 조건 재적용).
 - [x] 기간이 지난 `incident`를 지우면 딸린 표 6개가 FK 오류 없이 함께 지워지고 다른 사건의 딸린 행은 남는다.
