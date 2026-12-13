@@ -17,6 +17,7 @@ import jakarta.annotation.PreDestroy;
 import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -54,6 +55,7 @@ public class Stage0Sender {
     public static final String AI_DROPPED_METRIC = "heart.stage0.ai.dropped";
     public static final String AI_WARNINGS_METRIC = "heart.stage0.ai.warnings";
     static final String INGEST_PATH = "/api/stage0/ingest";
+    static final String FORGET_PATH = "/api/stage0/forget";
     /** 회원 시간대 칸이 없고 서버는 심박 시각을 Asia/Seoul로 환산한다. 한국 표준시는 일광 절약 시간이 없다. */
     static final int LOCAL_OFFSET_S = 32_400;
     private static final Set<String> KNOWN_WARNINGS = Set.of(
@@ -178,12 +180,31 @@ public class Stage0Sender {
         }
     }
 
+    /**
+     * 탈퇴 30일 삭제 때 ver3 {@code POST /api/stage0/forget}을 부른다(LLD-0225). 송신 주기와 같은 잠금 안에서 그 회원의 버퍼
+     * 항목을 먼저 지운다. 그래야 보내는 중이던 수집 요청이 삭제 뒤에 도착하거나, 실패해 버퍼에 남은 표본이 다음 주기에 다시 가서
+     * ver3에 그 회원 상태를 새로 만드는 일이 없다. 응답 판단은 호출자({@link AiMemberForgetClient})가 한다.
+     */
+    synchronized ResponseEntity<String> forget(Long memberId, boolean keepPseudonymized) {
+        buffer.remove(memberId);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        Map<String, Object> body = Map.of("member_id", memberId.toString(), "keep_pseudonymized", keepPseudonymized);
+        return restTemplate.postForEntity(urlOf(properties.url(), FORGET_PATH), new HttpEntity<>(body, headers),
+                String.class);
+    }
+
     private String ingestUrl() {
-        String base = properties.url().strip();
-        while (base.endsWith("/")) {
-            base = base.substring(0, base.length() - 1);
+        return urlOf(properties.url(), INGEST_PATH);
+    }
+
+    /** 주소 끝의 공백과 {@code /}를 떼고 경로를 붙인다. */
+    static String urlOf(String base, String path) {
+        String trimmed = base.strip();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
-        return base + INGEST_PATH;
+        return trimmed + path;
     }
 
     /**

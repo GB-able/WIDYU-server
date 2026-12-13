@@ -1,6 +1,7 @@
 package com.widyu.retention.application;
 
 import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionTaskService;
+import com.widyu.heart.application.AiMemberForgetClient;
 import com.widyu.retention.DataPurgeLog;
 import com.widyu.retention.repository.DataPurgeLogRepository;
 import com.widyu.retention.repository.WithdrawnMemberPurgeRepository;
@@ -20,6 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>회원 한 명이 트랜잭션 하나다. 한 회원이 실패해도 롤백은 그 회원뿐이고 다음 회원으로 간다.
  * 실증 참가자도 같게 지운다(2026-11-23 기획자 답변). 세기만 하는 경로는 없다(사용자 결정, 결정 9 대체).
+ *
+ * <p>회원마다 트랜잭션 밖에서 판정 서버의 그 회원 자료를 먼저 지운다(LLD-0225). 지웠다는 200을 받은 회원만 DB를 지우고,
+ * 못 받은 회원은 DB를 그대로 두어 다음 날 다시 고른다.
  */
 @Slf4j
 @Service
@@ -32,11 +36,13 @@ public class WithdrawnMemberPurgeService {
     static final String MASK_TARGET = "withdrawn.album_comment_mask";
     static final String AUDIT_NAME_TARGET = "withdrawn.admin_audit_log_name";
     static final String FAILURE_TARGET = "withdrawn.member";
+    static final String AI_FORGET_DEFERRED_TARGET = "withdrawn.ai_forget";
 
     private final WithdrawnMemberPurgeRepository repository;
     private final DataPurgeLogRepository dataPurgeLogRepository;
     private final S3ObjectDeletionTaskService s3ObjectDeletionTaskService;
     private final PlatformTransactionManager transactionManager;
+    private final AiMemberForgetClient aiMemberForgetClient;
 
     public void purge(LocalDateTime now) {
         LocalDateTime startedAt = LocalDateTime.now();
@@ -58,10 +64,16 @@ public class WithdrawnMemberPurgeService {
 
         int purged = 0;
         int failed = 0;
+        int deferred = 0;
         // 실패한 회원 다음부터 이어 고른다. 앞쪽 회원이 계속 실패해도 뒤 회원이 막히지 않고, 실패 회원은 다음 날 다시 고른다.
         while (!memberIds.isEmpty()) {
             for (Long memberId : memberIds) {
                 try {
+                    // 판정 서버 호출은 회원 행 잠금 밖에서 한다. 동의 항목은 이 작업이 지우므로 먼저 읽는다.
+                    if (!aiMemberForgetClient.forget(memberId, repository.keepsPseudonymized(memberId))) {
+                        deferred++;
+                        continue;
+                    }
                     if (Boolean.TRUE.equals(transaction.execute(status -> purgeMember(memberId, cutoff, now, runId)))) {
                         purged++;
                     }
@@ -78,7 +90,12 @@ public class WithdrawnMemberPurgeService {
             dataPurgeLogRepository.save(DataPurgeLog.deleted(
                     runId, FAILURE_TARGET, cutoff, null, "FAILED_MEMBERS=" + failed, startedAt, LocalDateTime.now()));
         }
-        log.info("[WITHDRAWAL_PURGE] cutoff={} members={} failed={}", cutoff, purged, failed);
+        if (deferred > 0) {
+            dataPurgeLogRepository.save(DataPurgeLog.deleted(runId, AI_FORGET_DEFERRED_TARGET, cutoff, null,
+                    "DEFERRED_MEMBERS=" + deferred, startedAt, LocalDateTime.now()));
+        }
+        log.info("[WITHDRAWAL_PURGE] cutoff={} members={} failed={} aiForgetDeferred={}",
+                cutoff, purged, failed, deferred);
     }
 
     /** 고른 뒤 되살렸거나 이미 지웠거나 회차 내보내기가 시작된 회원이면 아무것도 하지 않고 false. */

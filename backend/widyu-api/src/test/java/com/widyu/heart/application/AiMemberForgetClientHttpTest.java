@@ -1,0 +1,247 @@
+package com.widyu.heart.application;
+
+import static com.widyu.heart.application.Stage0Fixture.MEMBER_ID;
+import static com.widyu.heart.application.Stage0Fixture.NOW_MS;
+import static com.widyu.heart.application.Stage0Fixture.micros;
+import static com.widyu.heart.application.Stage0Fixture.properties;
+import static com.widyu.heart.application.Stage0Fixture.sensorProperties;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.widyu.global.config.RestClientConfig;
+import com.widyu.global.properties.AiProperties;
+import com.widyu.heart.application.Stage0Fixture.MutableClock;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.web.client.RestTemplate;
+
+/**
+ * 실제 HTTP로 판정 서버 회원 삭제 호출을 확인한다(LLD-0225 7절). JDK 내장 서버 하나에 ver3, ver2 삭제 경로를 함께 띄운다.
+ */
+@DisplayName("판정 서버 회원 삭제 호출 테스트(LLD-0225)")
+class AiMemberForgetClientHttpTest {
+
+    private static final String VER3_OK = "{\"ok\":true,\"state_in_memory\":false,\"state_files\":0,\"deleted_rows\":{},"
+            + "\"pseudonymized_rows\":0}";
+    private static final String VER2_OK = "{\"ok\":true,\"model_in_memory\":false,\"deleted_rows\":{},"
+            + "\"pseudonymized_rows\":0}";
+
+    @Test
+    @DisplayName("두 판정 서버가 삭제 응답을 주면 true이고 회원 번호와 가명 사본 여부를 싣고 ver3 버퍼 항목을 지운다")
+    void 두_판정_서버가_지우면_true이고_ver3_버퍼를_지운다() throws Exception {
+        // given
+        Recorder recorder = new Recorder();
+        HttpServer server = server(recorder, Map.of(
+                Stage0Sender.FORGET_PATH, new Reply(200, VER3_OK),
+                AiMemberForgetClient.VER2_FORGET_PATH, new Reply(200, VER2_OK)));
+        try {
+            Stage0SampleBuffer buffer = buffer(urlOf(server));
+            buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+            AiMemberForgetClient client = client(urlOf(server), urlOf(server), buffer);
+
+            // when
+            boolean deleted = client.forget(MEMBER_ID, true);
+
+            // then
+            assertThat(deleted).isTrue();
+            assertThat(recorder.paths).containsExactly(Stage0Sender.FORGET_PATH, AiMemberForgetClient.VER2_FORGET_PATH);
+            ObjectMapper mapper = new ObjectMapper();
+            assertThat(mapper.readTree(recorder.bodies.get(Stage0Sender.FORGET_PATH)))
+                    .isEqualTo(mapper.readTree("{\"member_id\":\"7\",\"keep_pseudonymized\":true}"));
+            assertThat(mapper.readTree(recorder.bodies.get(AiMemberForgetClient.VER2_FORGET_PATH)))
+                    .isEqualTo(mapper.readTree("{\"user_id\":\"7\",\"keep_pseudonymized\":true}"));
+            assertThat(buffer.snapshot(MEMBER_ID, micros(NOW_MS))).isNull();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("ver2에 삭제 입구가 없어 404면 false다")
+    void ver2가_404면_false다() throws Exception {
+        // given: 경로를 등록하지 않으면 JDK 서버가 404로 답한다
+        Recorder recorder = new Recorder();
+        HttpServer server = server(recorder, Map.of(Stage0Sender.FORGET_PATH, new Reply(200, VER3_OK)));
+        try {
+            AiMemberForgetClient client = client(urlOf(server), urlOf(server), buffer(urlOf(server)));
+
+            // when
+            boolean deleted = client.forget(MEMBER_ID, false);
+
+            // then
+            assertThat(deleted).isFalse();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("ver3 삭제 경로가 302로 옮겨 가면 따라가지 않고 false이며 ver2를 부르지 않는다")
+    void ver3가_리다이렉트면_따라가지_않고_ver2를_부르지_않는다() throws Exception {
+        // given
+        Recorder recorder = new Recorder();
+        HttpServer server = server(recorder, Map.of(
+                Stage0Sender.FORGET_PATH, new Reply(302, null),
+                "/moved", new Reply(200, VER3_OK),
+                AiMemberForgetClient.VER2_FORGET_PATH, new Reply(200, VER2_OK)));
+        try {
+            AiMemberForgetClient client = client(urlOf(server), urlOf(server), buffer(urlOf(server)));
+
+            // when
+            boolean deleted = client.forget(MEMBER_ID, false);
+
+            // then
+            assertThat(deleted).isFalse();
+            assertThat(recorder.paths).containsExactly(Stage0Sender.FORGET_PATH);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("200이어도 본문이 삭제 응답이 아니면 false다")
+    void 본문이_삭제_응답이_아니면_false다() throws Exception {
+        for (String body : List.of("{\"ok\":false}", "{\"ok\":\"true\"}", "{\"status\":\"up\"}", "[true]",
+                VER2_OK + "{}", "<html></html>", "")) {
+            // given
+            HttpServer server = server(new Recorder(), Map.of(AiMemberForgetClient.VER2_FORGET_PATH, new Reply(200, body)));
+            try {
+                AiMemberForgetClient client = client("", urlOf(server), buffer(""));
+
+                // when
+                boolean deleted = client.forget(MEMBER_ID, false);
+
+                // then
+                assertThat(deleted).as(body).isFalse();
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("ver3 주소가 비어 있으면 ver3를 부르지 않고 ver2 결과만 본다")
+    void ver3_주소가_없으면_ver2만_부른다() throws Exception {
+        // given
+        Recorder recorder = new Recorder();
+        HttpServer server = server(recorder, Map.of(
+                Stage0Sender.FORGET_PATH, new Reply(500, "{}"),
+                AiMemberForgetClient.VER2_FORGET_PATH, new Reply(200, VER2_OK)));
+        try {
+            AiMemberForgetClient client = client("", urlOf(server), buffer(""));
+
+            // when
+            boolean deleted = client.forget(MEMBER_ID, false);
+
+            // then
+            assertThat(deleted).isTrue();
+            assertThat(recorder.paths).containsExactly(AiMemberForgetClient.VER2_FORGET_PATH);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("ver3가 오류로 답하면 false이고 ver2를 부르지 않는다")
+    void ver3가_오류면_ver2를_부르지_않는다() throws Exception {
+        // given
+        Recorder recorder = new Recorder();
+        HttpServer server = server(recorder, Map.of(
+                Stage0Sender.FORGET_PATH, new Reply(500, "{\"error\":\"internal error: OSError\"}"),
+                AiMemberForgetClient.VER2_FORGET_PATH, new Reply(200, VER2_OK)));
+        try {
+            AiMemberForgetClient client = client(urlOf(server), urlOf(server), buffer(urlOf(server)));
+
+            // when
+            boolean deleted = client.forget(MEMBER_ID, false);
+
+            // then
+            assertThat(deleted).isFalse();
+            assertThat(recorder.paths).containsExactly(Stage0Sender.FORGET_PATH);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("판정 서버에 연결할 수 없으면 false다")
+    void 연결할_수_없으면_false다() throws Exception {
+        // given: 띄웠다 내린 서버의 포트는 연결이 거절된다
+        HttpServer server = server(new Recorder(), Map.of());
+        String url = urlOf(server);
+        server.stop(0);
+        AiMemberForgetClient client = client("", url, buffer(""));
+
+        // when
+        boolean deleted = client.forget(MEMBER_ID, false);
+
+        // then
+        assertThat(deleted).isFalse();
+    }
+
+    private static Stage0SampleBuffer buffer(String ver3Url) {
+        return new Stage0SampleBuffer(properties(ver3Url), new SimpleMeterRegistry(), new MutableClock(NOW_MS));
+    }
+
+    private static AiMemberForgetClient client(String ver3Url, String ver2Url, Stage0SampleBuffer buffer) {
+        RestTemplate restTemplate = RestClientConfig.stage0RestTemplate(new RestTemplateBuilder(), 1_000, 2_000);
+        ObjectMapper objectMapper = new ObjectMapper();
+        Stage0Sender sender = new Stage0Sender(properties(ver3Url), buffer, restTemplate, objectMapper,
+                new SimpleMeterRegistry(), sensorProperties(), new MutableClock(NOW_MS));
+        return new AiMemberForgetClient(new AiProperties(new AiProperties.Server(ver2Url), false),
+                properties(ver3Url), sender, restTemplate, objectMapper);
+    }
+
+    private static HttpServer server(Recorder recorder, Map<String, Reply> replies) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        replies.forEach((path, reply) -> server.createContext(path, exchange -> {
+            recorder.paths.add(path);
+            recorder.bodies.put(path, new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            if (reply.status() == 302) {
+                exchange.getResponseHeaders().add("Location", "/moved");
+                exchange.sendResponseHeaders(302, -1);
+                exchange.close();
+                return;
+            }
+            respond(exchange, reply.status(), reply.body());
+        }));
+        server.start();
+        return server;
+    }
+
+    private static String urlOf(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+    }
+
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        if (bytes.length == 0) {
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+            return;
+        }
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+
+    private record Reply(int status, String body) {
+    }
+
+    private static final class Recorder {
+        private final List<String> paths = new CopyOnWriteArrayList<>();
+        private final Map<String, String> bodies = new ConcurrentHashMap<>();
+    }
+}

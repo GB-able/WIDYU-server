@@ -19,6 +19,9 @@ public class WithdrawnMemberPurgeRepository {
     /** 다른 가족 앨범에 단 댓글은 답글이 매달려 있어 지우지 않고 내용만 가린다(LLD-0187 5.3). */
     public static final String MASKED_COMMENT = "탈퇴한 회원의 댓글입니다.";
 
+    /** 12주 실증 서면 동의서 붙임1 선택 동의 5번(성함을 뗀 심박, 움직임 기록의 다른 연구기관 제공). 2026-12-13 PM이 정한 키다. */
+    public static final String PSEUDONYMIZED_RESEARCH_USE = "pseudonymized_research_use";
+
     /** 다른 가족 앨범에 단 탈퇴자 댓글. 자기 앨범 댓글은 앨범과 함께 지운다. */
     private static final String OTHERS_ALBUM_COMMENTS = "member_id = :memberId AND content <> :masked"
             + " AND album_id NOT IN (SELECT album_id FROM album WHERE member_id = :memberId)";
@@ -170,6 +173,31 @@ public class WithdrawnMemberPurgeRepository {
         return jdbc.update(
                 "UPDATE album_comment SET content = :masked WHERE " + OTHERS_ALBUM_COMMENTS,
                 member(memberId).addValue("masked", MASKED_COMMENT));
+    }
+
+    /**
+     * 판정 서버 삭제 때 가명 사본을 남길지(LLD-0225 4절). 서면 동의서 선택 동의 5번 {@link #PSEUDONYMIZED_RESEARCH_USE}에
+     * 동의한(값 true) 참여 기록이 하나라도 있고, 그 회원의 어떤 참여 기록도 이 항목을 철회하지 않았을 때만 true다. 전체 철회,
+     * 이 항목을 담은 일부 철회는 철회로 본다. 철회 범위가 비어 있는 철회 행도 철회로 본다. 참여 기록이 없으면 false.
+     * 참여 기록은 이 작업이 지우므로 지우기 전에 읽는다.
+     */
+    public boolean keepsPseudonymized(Long memberId) {
+        MapSqlParameterSource params = member(memberId).addValue("key", PSEUDONYMIZED_RESEARCH_USE);
+        Long granted = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM study_participation p JOIN study_participation_consent c"
+                        + " ON c.study_participation_id = p.study_participation_id"
+                        + " WHERE p.member_id = :memberId AND c.consent_key = :key AND c.granted = TRUE",
+                params, Long.class);
+        if (granted == null || granted == 0) {
+            return false;
+        }
+        Long withdrawn = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM study_participation p WHERE p.member_id = :memberId AND p.status = 'WITHDRAWN'"
+                        + " AND (p.withdrawal_scope IS NULL OR p.withdrawal_scope <> 'SELECTED_CONSENTS'"
+                        + " OR EXISTS (SELECT 1 FROM study_participation_withdrawal_item w"
+                        + " WHERE w.study_participation_id = p.study_participation_id AND w.consent_key = :key))",
+                params, Long.class);
+        return withdrawn != null && withdrawn == 0;
     }
 
     public void markPurged(Long memberId, LocalDateTime now) {

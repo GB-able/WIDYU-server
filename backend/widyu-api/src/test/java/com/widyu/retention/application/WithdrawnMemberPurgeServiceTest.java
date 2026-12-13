@@ -2,9 +2,12 @@ package com.widyu.retention.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.verify;
@@ -24,6 +27,7 @@ import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionTaskService;
 import com.widyu.heart.HeartBaseline;
 import com.widyu.heart.HeartRateEvent;
 import com.widyu.heart.HeartRateStatus;
+import com.widyu.heart.application.AiMemberForgetClient;
 import com.widyu.location.access.LocationAccessLog;
 import com.widyu.location.access.LocationAccessPath;
 import com.widyu.member.Member;
@@ -41,10 +45,12 @@ import com.widyu.sensor.ClockMapping;
 import com.widyu.study.StudyParticipation;
 import com.widyu.study.StudyParticipationHistory;
 import com.widyu.study.StudyParticipationHistoryType;
+import com.widyu.study.WithdrawalScope;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,6 +78,7 @@ class WithdrawnMemberPurgeServiceTest {
     @Autowired private TestEntityManager entityManager;
     @Autowired private JdbcTemplate jdbcTemplate;
     @MockBean private S3ObjectDeletionTaskService s3ObjectDeletionTaskService;
+    @MockBean private AiMemberForgetClient aiMemberForgetClient;
 
     @Test
     @DisplayName("모든 삭제 단계의 문장이 빈 테이블에서 0건을 지우고 기록 대상 이름이 칸 길이 안이다")
@@ -337,7 +344,95 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(auditDetail(dueLog)).isEqualTo("ACTIVE → INACTIVE");
     }
 
+    @Test
+    @DisplayName("판정 서버가 지웠다고 답하지 않은 회원은 DB를 지우지 않고 미룬 수를 남기며 다음 실행에서 다시 고른다")
+    void 판정_서버가_지우지_못한_회원은_미룬다() {
+        // given
+        Fixture fixture = fixture(false);
+        Member later = withdrawn("01020000004", NOW.minusDays(31));
+        entityManager.flush();
+        given(aiMemberForgetClient.forget(eq(fixture.due().getId()), anyBoolean())).willReturn(false);
+
+        // when
+        service.purge(NOW);
+
+        // then
+        assertThat(albumsOf(fixture.due())).isEqualTo(1);
+        assertThat(rowsOf("heart_baseline", "member_id", fixture.due())).isEqualTo(2);
+        assertThat(purgedAt(fixture.due())).isNull();
+        assertThat(purgedAt(later)).isEqualTo(NOW);
+        assertThat(log(WithdrawnMemberPurgeService.AI_FORGET_DEFERRED_TARGET).getErrorType())
+                .isEqualTo("DEFERRED_MEMBERS=1");
+        assertThat(repository.findDueMemberIds(NOW.minusDays(30), 0L, 100)).contains(fixture.due().getId());
+    }
+
+    @Test
+    @DisplayName("판정 서버 삭제는 DB 삭제 전에 부르고 선택 동의 5번에 동의한 참가자는 가명 사본을 남기게 부른다")
+    void 판정_서버_삭제를_DB_삭제_전에_부른다() {
+        // given
+        Fixture fixture = fixture(false);
+        entityManager.persist(StudyParticipation.of("STUDY-2026", "part-keep", fixture.due(), "IRB-v1",
+                LocalDate.of(2026, 9, 20), Map.of(WithdrawnMemberPurgeRepository.PSEUDONYMIZED_RESEARCH_USE, true),
+                null, null, null, null));
+        entityManager.flush();
+        long[] albumsWhenCalled = {-1L};
+        willAnswer(invocation -> {
+            albumsWhenCalled[0] = albumsOf(fixture.due());
+            return true;
+        }).given(aiMemberForgetClient).forget(fixture.due().getId(), true);
+
+        // when
+        service.purge(NOW);
+
+        // then
+        verify(aiMemberForgetClient).forget(fixture.due().getId(), true);
+        assertThat(albumsWhenCalled[0]).isEqualTo(1L);
+        assertThat(albumsOf(fixture.due())).isZero();
+        assertThat(rowsOf("study_participation", "member_id", fixture.due())).isZero();
+    }
+
+    @Test
+    @DisplayName("선택 동의 5번에 동의하고 그 항목을 철회하지 않은 참가자만 가명 사본을 남긴다")
+    void 선택_동의_5번을_유지한_참가자만_가명_사본을_남긴다() {
+        // given
+        Member active = withdrawn("01020000011", NOW.minusDays(31));
+        participation(active, "part-a", true);
+        Member otherItemWithdrawn = withdrawn("01020000012", NOW.minusDays(31));
+        participation(otherItemWithdrawn, "part-b", true)
+                .withdraw(WithdrawalScope.SELECTED_CONSENTS, Set.of("ecg"), NOW.minusDays(40));
+        Member allWithdrawn = withdrawn("01020000013", NOW.minusDays(31));
+        participation(allWithdrawn, "part-c", true).withdraw(WithdrawalScope.ALL, null, NOW.minusDays(40));
+        Member keyWithdrawn = withdrawn("01020000014", NOW.minusDays(31));
+        participation(keyWithdrawn, "part-d", true).withdraw(WithdrawalScope.SELECTED_CONSENTS,
+                Set.of(WithdrawnMemberPurgeRepository.PSEUDONYMIZED_RESEARCH_USE), NOW.minusDays(40));
+        Member refused = withdrawn("01020000015", NOW.minusDays(31));
+        participation(refused, "part-e", false);
+        Member nonParticipant = withdrawn("01020000016", NOW.minusDays(31));
+        Member reRegistered = withdrawn("01020000017", NOW.minusDays(31));
+        participation(reRegistered, "part-f", true).withdraw(WithdrawalScope.ALL, null, NOW.minusDays(60));
+        entityManager.flush();
+        participation(reRegistered, "part-g", true);
+        entityManager.flush();
+
+        // when, then
+        assertThat(repository.keepsPseudonymized(active.getId())).isTrue();
+        assertThat(repository.keepsPseudonymized(otherItemWithdrawn.getId())).isTrue();
+        assertThat(repository.keepsPseudonymized(allWithdrawn.getId())).isFalse();
+        assertThat(repository.keepsPseudonymized(keyWithdrawn.getId())).isFalse();
+        assertThat(repository.keepsPseudonymized(refused.getId())).isFalse();
+        assertThat(repository.keepsPseudonymized(nonParticipant.getId())).isFalse();
+        assertThat(repository.keepsPseudonymized(reRegistered.getId())).isFalse();
+    }
+
+    private StudyParticipation participation(Member member, String participationId, boolean pseudonymizedUse) {
+        return entityManager.persist(StudyParticipation.of("STUDY-2026", participationId, member, "IRB-v1",
+                LocalDate.of(2026, 9, 20),
+                Map.of(WithdrawnMemberPurgeRepository.PSEUDONYMIZED_RESEARCH_USE, pseudonymizedUse, "ecg", true),
+                null, null, null, null));
+    }
+
     private Fixture fixture(boolean dueIsParticipant) {
+        given(aiMemberForgetClient.forget(anyLong(), anyBoolean())).willReturn(true);
         Member due = withdrawn("01020000001", NOW.minusDays(31));
         Member recent = withdrawn("01020000002", NOW.minusDays(10));
         Member other = entityManager.persist(Member.createMember(MemberType.GUARDIAN, "가족", "01020000003"));
