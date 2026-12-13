@@ -184,7 +184,7 @@ AND (recipient_member_id IN P
 ### 4.8 인덱스와 질의 비용
 
 - 경계 탐색과 범위는 LLD-0136 5.2절 그대로다. `fcm_outbox`는 PK 범위(`id < :bound`)로 기간 지난 행만 읽고, 추가 조건과 `E`는 읽은 행에 건다. `notification_type`, `related_member_id`에 인덱스가 필요 없다. 범위를 좁히는 데 쓰지 않는다.
-- `P`는 관리자가 등록하는 작은 표다. 기존 표와 같이 한 번 구체화되어 반조인으로 붙을 것으로 본다. `OR`로 두 칸을 대조하므로 실행 계획이 다를 수 있어 구현 때 MySQL 8 `EXPLAIN`으로 확인한다(인수조건 10번). **측정하지 않았다.**
+- `P`는 관리자가 등록하는 작은 표다. 기존 표와 같이 한 번 구체화되어 반조인으로 붙을 것으로 본다. `OR`로 두 칸을 대조하므로 실행 계획이 다를 수 있어 구현 때 MySQL 8 `EXPLAIN`으로 확인한다(인수조건 10번). 2026-12-13 확인 결과 반조인이 아니라 문장마다 한 번 평가되는 `SUBQUERY` 둘이었고, `fcm_outbox`는 기대대로 PK 범위 읽기였다(10.1절).
 - 남는 행은 `id < :bound` 범위에 계속 있어 밤마다 다시 읽는다. 다른 연구 자료 표의 참가자 행도 같다. 남는 행은 참가자 어르신의 긴급 알림(사건당 보호자 토큰 수만큼)이라 심박 행과 비교할 수 없이 적다.
 - `FCM_NOTIFICATION`의 하위 질의(`SELECT notification_id FROM fcm_outbox ...`)가 읽는 발송 행이 남는 행만큼 늘어난다. 위와 같은 이유로 작다.
 - 참가 기록 잠금이 `fcm_outbox` 묶음에도 걸린다. 묶음 하나(1,000행) 동안 참가 등록이 기다린다. 다른 9개 표와 같은 비용이다.
@@ -221,7 +221,7 @@ LLD-0136 5.1~5.3절 그대로다. 바뀌는 것은 `FCM_OUTBOX`의 조건 문자
 - [x] 7. 남은 참가자 긴급 발송 행이 가리키는 `fcm_notification`은 `expires_at`이 지나도 고르지도 지우지도 않는다.
 - [x] 8. `RetentionTarget.FCM_OUTBOX.exemptsParticipants()`가 참이고, 서비스 실행 뒤 `data_purge_log`의 `fcm_outbox` 행 `exempt_rows`가 `NULL`이 아니다. 기존 9개 표의 대상과 제외 건수 테스트는 고치지 않고 통과한다.
 - [x] 9. 도착을 재는 종류 목록이 `NotificationType`에서 `tracksDeviceReceipt()`가 참인 종류와 같다. 도착 신호 API(`FcmDeliveryReceiptService`)의 기존 테스트가 그대로 통과한다.
-- [ ] 10. 실제 MySQL 8에서 1~4번과 같은 건수가 나온다. `fcm_outbox` 대상 건수 조회의 `EXPLAIN`이 `PRIMARY` 범위 읽기이고 결과를 이 문서 10절에 남긴다. **미실행**(로컬 MySQL 테스트 환경 없음, 10절).
+- [x] 10. 실제 MySQL 8에서 1~4번과 같은 건수가 나온다. `fcm_outbox` 대상 건수 조회의 `EXPLAIN`이 `PRIMARY` 범위 읽기이고 결과를 이 문서 10절에 남긴다. `RetentionOutboxExemptMySqlTest`(`RETENTION_MYSQL_URL`, `@Tag("retention-mysql")`)로 확인했다(2026-12-13, 10절).
 - [x] 11. 탈퇴 30일 뒤 삭제의 기존 테스트(`WithdrawnMemberPurgeServiceTest`)가 고치지 않고 통과한다(4.6절의 동작이 바뀌지 않는다).
 - [x] 12. `./gradlew :backend:widyu-api:test`가 통과한다.
 
@@ -234,7 +234,7 @@ LLD-0136 5.1~5.3절 그대로다. 바뀌는 것은 `FCM_OUTBOX`의 조건 문자
   - `backend/widyu-api/src/main/java/com/widyu/fcm/application/FcmDeliveryReceiptService.java`(위 메서드 사용)
   - `backend/widyu-api/src/test/java/com/widyu/retention/repository/RetentionPurgeRepositoryTest.java`, `RetentionFixture.java`(종류, 관련 회원을 받는 발송 행 고정값)
   - `backend/widyu-api/src/test/java/com/widyu/retention/application/RetentionPurgeServiceTest.java`(`FCM_OUTBOX`도 제외 건수를 세게 되어 목 설정이 필요하면)
-  - MySQL 확인 테스트 하나(새 파일, 환경변수로만 실행). **#1272에서는 만들지 않았다.** 로컬에 `*_MYSQL_URL` 환경변수와 MySQL 컨테이너가 없어 돌려 볼 수 없는 테스트를 더하지 않았다(인수조건 10번 미실행)
+  - `backend/widyu-api/src/test/java/com/widyu/retention/repository/RetentionOutboxExemptMySqlTest.java`(새 파일, `RETENTION_MYSQL_URL`이 있을 때만 실행). 처음 구현 커밋에는 환경이 없어 빠졌고, Codex 검수 BLOCKER(인수조건 10번 미충족) 뒤 일회용 컨테이너로 더했다
   - `backend/widyu-domain/src/test/java/com/widyu/fcm/NotificationTypeTest.java`(도착을 재는 종류 셋)
   - 문서: LLD-0136 4.1 표 1번 행과 그 아래 「발송 대기는 참가자도 대상」 문장, 2단계 인수조건 「같은 회원의 `fcm_outbox`는 참가자여도 지워진다」, `backend/CLAUDE.md`의 `retention` 절, 이 문서의 체크
 - 개발 서버: `dry-run`이 켜져 있어 지우는 것이 없다. `fcm_outbox` 기록의 `exempt_rows`가 `NULL`에서 숫자로 바뀐다.
@@ -259,4 +259,35 @@ LLD-0136 5.1~5.3절 그대로다. 바뀌는 것은 `FCM_OUTBOX`의 조건 문자
 - 위급 알림 접수: `IncidentEscalation.notificationFor`, `IncidentService.selfCheckMessage`
 - 탈퇴 30일 뒤 삭제: LLD-0187 4.1, `WithdrawnMemberPurgeStep.FCM_OUTBOX`
 - 내보내기: LLD-0131, LLD-0188, `IncidentAlertRecordRepository`
-- MySQL 실행 계획: **미실행**(2026-12-13). 로컬에 기존 `*MySqlTest`가 쓰는 `*_MYSQL_URL` 환경변수가 없고 실행 중인 MySQL 컨테이너도 없었다. 환경을 새로 만들지 않았다. 실제 MySQL 8에서 `fcm_outbox` 대상 건수 조회의 `EXPLAIN`과 1~4번 건수 대조가 남았다. 조건의 NULL 처리는 H2 테스트(인수조건 3번)로 확인했다
+- MySQL 실행 계획: 아래 10.1절
+
+### 10.1 실제 MySQL 8 확인 (인수조건 10번)
+
+처음 구현 때(2026-12-13 오전)는 로컬에 `*_MYSQL_URL` 환경변수와 MySQL 컨테이너가 없어 미실행이었다. Codex 검수 BLOCKER 뒤 같은 날 일회용 컨테이너로 실행했다.
+
+- 환경: 로컬 Docker `mysql:8.0`(8.0.44, 기본 설정), `127.0.0.1:13372`에만 바인딩한 일회용 컨테이너, 시험용으로 새로 정한 DB `retention_1272`. 개발, 운영 DB에는 접속하지 않았다. 실행 뒤 컨테이너와 볼륨을 지웠다.
+- 스키마: 기존 `*MySqlTest`처럼 `@DataJpaTest` + `ddl-auto=create`. `fcm_outbox`(`PRIMARY`, `recipient_member_id`, `member_fcm_token_id`, `idx_fcm_outbox_due`)와 `study_participation`(`PRIMARY`, `member_id`, 두 UK)의 인덱스가 `V1__baseline.sql`과 이름, 칸이 같음을 `information_schema.statistics`로 확인했다.
+- 명령: `RETENTION_MYSQL_URL=jdbc:mysql://127.0.0.1:13372/retention_1272 DB_USERNAME=root DB_PASSWORD=<시험용> ./gradlew :backend:widyu-api:test --tests 'com.widyu.retention.repository.RetentionOutboxExemptMySqlTest' --rerun`. 2건 통과.
+
+**건수 대조**
+
+| 자료 | 대상 | 제외 | 기대 |
+| --- | --- | --- | --- |
+| 인수조건 1~4번 자료(H2 테스트와 같은 7행) | 4 | 3 | H2와 같다 |
+| 합성 6,000행(아래) | 4,056 | 348 | 넣으면서 조건대로 직접 센 값과 같다 |
+
+합성 자료: 어르신 20명(삭제 처리 전 참가자 3, 삭제 처리 마친 참가자 1)과 보호자 20명, 발송 행 6,000건. `created_at`은 PK와 함께 1시간씩 늘려 250일에 걸쳤다(경계 PK 5,288). 종류 여섯(`HEART_RATE_EMERGENCY`, `SELF_HELP_REQUESTED`, `SAFETY_SELF_CHECK`, `MEDICATION_PROOF_MISSING`, `ALBUM_CREATED`, 빈 값), 상태 다섯(`SENT`, `EXPIRED`, `EXHAUSTED`, `CANCELLED`, `PENDING`), 일곱 행에 하나는 관련 회원을 비웠다. `ANALYZE TABLE` 뒤에 쟀다.
+
+**`EXPLAIN SELECT COUNT(*) FROM fcm_outbox WHERE <targetCondition()>`** (같은 파라미터, 관련 열만)
+
+| id | select_type | table | type | key | rows | filtered | Extra |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | PRIMARY | fcm_outbox | range | PRIMARY | 2917 | 28.59 | Using where |
+| 3 | SUBQUERY | study_participation | ALL | NULL | 4 | 25.0 | Using where |
+| 2 | SUBQUERY | study_participation | ALL | NULL | 4 | 25.0 | Using where |
+
+해석:
+
+- `fcm_outbox`는 LLD가 기대한 대로 PK 범위 읽기(`range`, `PRIMARY`)다. 종류, 관련 회원 조건은 읽은 행에 거는 `Using where`다. `rows` 2917은 옵티마이저 추정치이고 실제 범위는 경계 앞 5,287행이다.
+- 참가자 하위 질의 둘(받는 사람, 관련 회원)은 `DEPENDENT SUBQUERY`가 아니라 `SUBQUERY`라 문장마다 한 번 평가된다. `study_participation`이 4행이라 `ALL`이다. 이 표는 관리자가 등록하는 작은 표라 운영에서도 같을 것으로 본다(추정). 조건이나 인덱스를 바꿀 필요는 없다고 판단했다.
+- 시간은 재지 않았다. 합성 자료와 기본 버퍼 풀 설정이라 절대 시간의 의미가 작다.
