@@ -36,6 +36,40 @@ class NotificationCopyTest {
     }
 
     @Test
+    @DisplayName("넘어짐 위급 타입으로 1차와 2차 문구를 만들면 PM이 정한 문구를 그대로 반환한다")
+    void 넘어짐_위급_타입으로_1차와_2차_문구를_만들면_정한_문구를_반환한다() {
+        // given
+        Map<String, String> values = Map.of("시니어 이름", "어머니");
+
+        // when
+        NotificationCopy first = NotificationCopy.of(NotificationType.FALL_EMERGENCY, "S04-FALL", values);
+        NotificationCopy second = NotificationCopy.of(NotificationType.FALL_EMERGENCY, "S06-FALL", values);
+
+        // then
+        assertThat(first.title()).isEqualTo("어머니 님이 넘어지셨을 수 있어요.");
+        assertThat(first.body()).isEqualTo("큰 충격이 있었는데 어르신이 답하지 않으셨어요. 지금 상태와 위치를 확인해주세요.");
+        assertThat(second.title()).isEqualTo("아직 보호자 대응이 확인되지 않았어요.");
+        assertThat(second.body()).isEqualTo("어머니 님이 넘어지셨을 수 있어요. 상태와 위치를 바로 확인해주세요.");
+    }
+
+    @Test
+    @DisplayName("넘어짐 문구와 심박 문구를 서로의 타입으로 만들면 예외가 발생한다")
+    void 넘어짐_문구와_심박_문구를_서로의_타입으로_만들면_예외가_발생한다() {
+        // given
+        Map<String, String> values = Map.of("시니어 이름", "어머니");
+
+        // when / then
+        assertThatThrownBy(() -> NotificationCopy.of(NotificationType.FALL_EMERGENCY, "S04", values))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> NotificationCopy.of(NotificationType.FALL_EMERGENCY, "S06", values))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> NotificationCopy.of(NotificationType.FALL_EMERGENCY, "K01", values))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> NotificationCopy.of(NotificationType.HEART_RATE_EMERGENCY, "S04-FALL", values))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("안심구역 Z01과 Z02 문구를 만들면 제목만 반환한다")
     void 안심구역_Z01과_Z02_문구를_만들면_제목만_반환한다() {
         // given / when

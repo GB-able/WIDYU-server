@@ -41,7 +41,6 @@ public class IncidentTimeoutScheduler {
                 break;
             }
         }
-        incidentEscalation.escalateFallTimedOut(nowMs);
         pollSecondAlerts(nowMs);
     }
 

@@ -555,23 +555,168 @@ class IncidentRepositoryTest {
     }
 
     @Test
-    @DisplayName("낙상 사건이 마감을 넘기면 상태만 올라가고 심박 알림 후보에서는 빠진다")
-    void 낙상_사건이_마감을_넘기면_심박_알림_후보에서는_빠진다() {
+    @DisplayName("넘어짐 사건이 마감을 넘기면 무응답으로 올라가고 최초 알림 게이트를 한 번 연다")
+    void 넘어짐_사건이_마감을_넘기면_무응답으로_올라가고_최초_알림_게이트를_한번_연다() {
         // given
-        Incident fall = checkingIncident();
-        ReflectionTestUtils.setField(fall, "kind", IncidentKind.FALL_SUSPECTED);
-        incidentRepository.save(fall);
+        Incident fall = incidentRepository.saveAndFlush(checkingFall("inc-fall"));
+
+        // when
+        var beforeDeadline = incidentRepository.findDueIds(RESPOND_BY_MS, 0L, PageRequest.of(0, 10));
+        var due = incidentRepository.findDueIds(RESPOND_BY_MS + 1L, 0L, PageRequest.of(0, 10));
+        int escalated = incidentRepository.escalateTimedOutIfDue(fall.getId(), RESPOND_BY_MS + 1L);
+        int claimed = incidentRepository.claimInitialAlertIfDue(fall.getId(), RESPOND_BY_MS + 1L);
+        int repeated = incidentRepository.claimInitialAlertIfDue(fall.getId(), RESPOND_BY_MS + 2L);
+
+        // then
+        assertThat(beforeDeadline).isEmpty();
+        assertThat(due).containsExactly(fall.getId());
+        assertThat(escalated).isEqualTo(1);
+        assertThat(claimed).isEqualTo(1);
+        assertThat(repeated).isZero();
+        Incident stored = incidentRepository.findById(fall.getId()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(IncidentState.ESCALATED);
+        assertThat(stored.getInitialAlertSentAtMs()).isEqualTo(RESPOND_BY_MS + 1L);
+        assertThat(stored.getSecondAlertDueAtMs()).isEqualTo(RESPOND_BY_MS + 180_001L);
+        assertThat(incidentRepository.findDueIds(RESPOND_BY_MS + 2L, 0L, PageRequest.of(0, 10))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건에 마감 안 HELP가 오면 마감이 지나야 최초 알림 후보가 된다")
+    void 넘어짐_사건에_마감_안_HELP가_오면_마감이_지나야_최초_알림_후보가_된다() {
+        // given
+        Incident fall = incidentRepository.saveAndFlush(checkingFall("inc-fall"));
+        incidentRepository.respond("inc-fall", SENIOR_ID, IncidentResponseValue.HELP, ResponseVia.WATCH,
+                OPENED_AT_MS + 10_000L, null, IncidentState.ESCALATED);
+
+        // when
+        var beforeDeadline = incidentRepository.findDueIds(RESPOND_BY_MS, 0L, PageRequest.of(0, 10));
+        int earlyClaim = incidentRepository.claimInitialAlertIfDue(fall.getId(), RESPOND_BY_MS);
+        var afterDeadline = incidentRepository.findDueIds(RESPOND_BY_MS + 1L, 0L, PageRequest.of(0, 10));
+        int claimed = incidentRepository.claimInitialAlertIfDue(fall.getId(), RESPOND_BY_MS + 1L);
+
+        // then
+        assertThat(incidentRepository.findById(fall.getId()).orElseThrow().getState())
+                .isEqualTo(IncidentState.ESCALATED);
+        assertThat(beforeDeadline).isEmpty();
+        assertThat(earlyClaim).isZero();
+        assertThat(afterDeadline).containsExactly(fall.getId());
+        assertThat(claimed).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건에 마감 안 OK가 오면 정상 종료로 닫히고 최초 알림 후보가 되지 않는다")
+    void 넘어짐_사건에_마감_안_OK가_오면_최초_알림_후보가_되지_않는다() {
+        // given
+        Incident fall = incidentRepository.saveAndFlush(checkingFall("inc-fall"));
+        incidentRepository.respond("inc-fall", SENIOR_ID, IncidentResponseValue.OK, ResponseVia.PHONE,
+                OPENED_AT_MS + 10_000L, null, IncidentState.OK_CLOSED);
 
         // when
         var due = incidentRepository.findDueIds(RESPOND_BY_MS + 1L, 0L, PageRequest.of(0, 10));
-        int updated = incidentRepository.escalateFallTimedOut(RESPOND_BY_MS + 1L);
+        int escalated = incidentRepository.escalateTimedOutIfDue(fall.getId(), RESPOND_BY_MS + 1L);
+        int claimed = incidentRepository.claimInitialAlertIfDue(fall.getId(), RESPOND_BY_MS + 1L);
 
         // then
         assertThat(due).isEmpty();
-        assertThat(updated).isEqualTo(1);
-        Incident found = incidentRepository.findByIncidentRef(INCIDENT_REF).orElseThrow();
-        assertThat(found.getState()).isEqualTo(IncidentState.ESCALATED);
-        assertThat(found.getInitialAlertSentAtMs()).isNull();
+        assertThat(escalated).isZero();
+        assertThat(claimed).isZero();
+        Incident stored = incidentRepository.findById(fall.getId()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(IncidentState.OK_CLOSED);
+        assertThat(stored.getInitialAlertSentAtMs()).isNull();
+    }
+
+    @Test
+    @DisplayName("상황이 닫힌 옛 넘어짐 사건은 마감이 지나도 최초 알림 후보가 되지 않는다")
+    void 상황이_닫힌_옛_넘어짐_사건은_최초_알림_후보가_되지_않는다() {
+        // given
+        Incident legacy = checkingFall("inc-fall-legacy");
+        ReflectionTestUtils.setField(legacy, "state", IncidentState.ESCALATED);
+        legacy.endSituation(OPENED_AT_MS + 300_000L);
+        legacy = incidentRepository.saveAndFlush(legacy);
+
+        // when
+        var due = incidentRepository.findDueIds(OPENED_AT_MS + 900_000L, 0L, PageRequest.of(0, 10));
+        int claimed = incidentRepository.claimInitialAlertIfDue(legacy.getId(), OPENED_AT_MS + 900_000L);
+
+        // then
+        assertThat(due).isEmpty();
+        assertThat(claimed).isZero();
+        assertThat(incidentRepository.findById(legacy.getId()).orElseThrow().getInitialAlertSentAtMs()).isNull();
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건의 2차 마감이 지나면 2차 후보로 조회되고 게이트를 한 번 연다")
+    void 넘어짐_사건의_2차_마감이_지나면_2차_후보로_조회되고_게이트를_한번_연다() {
+        // given
+        Incident fall = checkingFall("inc-fall");
+        fall.markInitialAlertSent(RESPOND_BY_MS + 1L);
+        fall = incidentRepository.saveAndFlush(fall);
+        long dueAtMs = RESPOND_BY_MS + 180_001L;
+
+        // when
+        var due = incidentRepository.findSecondAlertDueIds(dueAtMs, 0L, PageRequest.of(0, 10));
+        int claimed = incidentRepository.claimSecondAlertIfDue(fall.getId(), dueAtMs);
+        int repeated = incidentRepository.claimSecondAlertIfDue(fall.getId(), dueAtMs + 1L);
+
+        // then
+        assertThat(due).containsExactly(fall.getId());
+        assertThat(claimed).isEqualTo(1);
+        assertThat(repeated).isZero();
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건의 2차 전에 보호자가 대응하면 2차 게이트가 취소되어 열리지 않는다")
+    void 넘어짐_사건의_2차_전에_보호자가_대응하면_2차_게이트가_열리지_않는다() {
+        // given
+        Incident fall = checkingFall("inc-fall");
+        fall.markInitialAlertSent(RESPOND_BY_MS + 1L);
+        fall = incidentRepository.saveAndFlush(fall);
+        long respondedAtMs = RESPOND_BY_MS + 30_000L;
+
+        // when
+        int cancelled = incidentRepository.cancelSecondAlertIfPending(fall.getId(), respondedAtMs, 300_000L);
+        int claimed = incidentRepository.claimSecondAlertIfDue(fall.getId(), RESPOND_BY_MS + 180_001L);
+        entityManager.clear();
+
+        // then
+        assertThat(cancelled).isEqualTo(1);
+        assertThat(claimed).isZero();
+        assertThat(incidentRepository.findById(fall.getId()).orElseThrow().getSecondAlertCancelledAtMs())
+                .isEqualTo(respondedAtMs);
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건은 연 뒤 5분이 지나도 보호자 대응이 미발송 2차를 취소한다")
+    void 넘어짐_사건은_연_뒤_오분이_지나도_보호자_대응이_미발송_2차를_취소한다() {
+        // given
+        Incident fall = checkingFall("inc-fall");
+        fall.markInitialAlertSent(OPENED_AT_MS + 146_000L);
+        fall = incidentRepository.saveAndFlush(fall);
+        long respondedAtMs = OPENED_AT_MS + 310_000L;
+
+        // when
+        int cancelled = incidentRepository.cancelSecondAlertIfPending(fall.getId(), respondedAtMs, 300_000L);
+
+        // then
+        assertThat(cancelled).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건이 2차 전에 사후 판정되면 2차 게이트가 열리지 않는다")
+    void 넘어짐_사건이_2차_전에_사후_판정되면_2차_게이트가_열리지_않는다() {
+        // given
+        Incident fall = checkingFall("inc-fall");
+        fall.markInitialAlertSent(RESPOND_BY_MS + 1L);
+        fall = incidentRepository.saveAndFlush(fall);
+        incidentRepository.resolve("inc-fall", IncidentOutcome.TRUE_EMERGENCY, OTHER_ID, RESPOND_BY_MS + 30_000L, null);
+
+        // when
+        int claimed = incidentRepository.claimSecondAlertIfDue(fall.getId(), RESPOND_BY_MS + 180_001L);
+        entityManager.clear();
+
+        // then
+        assertThat(claimed).isZero();
+        assertThat(incidentRepository.findById(fall.getId()).orElseThrow().getSecondAlertSentAtMs()).isNull();
     }
 
     @Test
@@ -672,26 +817,42 @@ class IncidentRepositoryTest {
     }
 
     @Test
-    @DisplayName("다른 시니어나 낙상 사건에 확인 화면 수신을 기록하면 아무것도 바꾸지 않는다")
-    void 다른_시니어나_낙상_사건에_확인_화면_수신을_기록하면_아무것도_바꾸지_않는다() {
+    @DisplayName("다른 시니어가 확인 화면 수신을 기록하면 아무것도 바꾸지 않는다")
+    void 다른_시니어가_확인_화면_수신을_기록하면_아무것도_바꾸지_않는다() {
         // given
         incidentRepository.saveAndFlush(checkingIncident());
-        Incident fall = Incident.builder().incidentRef("inc-fall").memberId(SENIOR_ID)
-                .kind(IncidentKind.FALL_SUSPECTED).openedAtMs(OPENED_AT_MS).respondByMs(RESPOND_BY_MS).build();
-        fall.markChecking();
-        incidentRepository.saveAndFlush(fall);
 
         // when
         int otherSenior = incidentRepository.markPromptDisplayed(INCIDENT_REF, OTHER_ID, ResponseVia.PHONE,
                 OPENED_AT_MS + 1_000L, OPENED_AT_MS + 61_000L);
-        int fallUpdated = incidentRepository.markPromptDisplayed("inc-fall", SENIOR_ID, ResponseVia.PHONE,
-                OPENED_AT_MS + 1_000L, OPENED_AT_MS + 61_000L);
 
         // then
         assertThat(otherSenior).isZero();
-        assertThat(fallUpdated).isZero();
-        assertThat(incidentRepository.findByIncidentRef("inc-fall").orElseThrow().getRespondByMs())
+        assertThat(incidentRepository.findByIncidentRef(INCIDENT_REF).orElseThrow().getRespondByMs())
                 .isEqualTo(RESPOND_BY_MS);
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건에 마감 전 첫 확인 화면 수신을 기록하면 심박처럼 마감을 수신 시각 + 60초로 옮긴다")
+    void 넘어짐_사건에_확인_화면_수신을_기록하면_마감을_수신_시각_기준으로_옮긴다() {
+        // given
+        Incident fall = incidentRepository.saveAndFlush(checkingFall("inc-fall"));
+        long displayedAtMs = OPENED_AT_MS + 40_000L;
+
+        // when
+        int updated = incidentRepository.markPromptDisplayed("inc-fall", SENIOR_ID, ResponseVia.PHONE,
+                displayedAtMs, displayedAtMs + 60_000L);
+        var atOldDeadline = incidentRepository.findDueIds(RESPOND_BY_MS + 1L, 0L, PageRequest.of(0, 10));
+        var afterNewDeadline = incidentRepository.findDueIds(displayedAtMs + 60_001L, 0L, PageRequest.of(0, 10));
+
+        // then
+        Incident stored = incidentRepository.findById(fall.getId()).orElseThrow();
+        assertThat(updated).isEqualTo(1);
+        assertThat(stored.getPromptDisplayedAtMs()).isEqualTo(displayedAtMs);
+        assertThat(stored.getPromptDisplayedVia()).isEqualTo(ResponseVia.PHONE);
+        assertThat(stored.getRespondByMs()).isEqualTo(displayedAtMs + 60_000L);
+        assertThat(atOldDeadline).doesNotContain(fall.getId());
+        assertThat(afterNewDeadline).containsExactly(fall.getId());
     }
 
     @Test
@@ -714,6 +875,15 @@ class IncidentRepositoryTest {
 
     private Incident checkingIncident() {
         Incident incident = incident(INCIDENT_REF, SENIOR_ID, "dec-01");
+        incident.markChecking();
+        return incident;
+    }
+
+    private Incident checkingFall(String incidentRef) {
+        Incident incident = Incident.builder()
+                .incidentRef(incidentRef).memberId(SENIOR_ID).decisionId("dec-" + incidentRef)
+                .kind(IncidentKind.FALL_SUSPECTED).level("ALERT")
+                .openedAtMs(OPENED_AT_MS).respondByMs(RESPOND_BY_MS).build();
         incident.markChecking();
         return incident;
     }

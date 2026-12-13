@@ -53,6 +53,24 @@ class IncidentStatusResponseTest {
     }
 
     @Test
+    @DisplayName("응답하지 않은 넘어짐 사건은 5분이 지나도 열린 상태를 반환한다")
+    void 응답하지_않은_넘어짐_사건은_오분_뒤에도_열린_상태를_반환한다() {
+        // given
+        Incident incident = Incident.builder().incidentRef("inc-fall").memberId(1L)
+                .kind(IncidentKind.FALL_SUSPECTED).openedAtMs(OPENED_AT_MS)
+                .respondByMs(OPENED_AT_MS + 90_000L).build();
+        ReflectionTestUtils.setField(incident, "state", IncidentState.ESCALATED);
+
+        // when
+        IncidentStatusResponse response = IncidentStatusResponse.from(incident,
+                OPENED_AT_MS + WINDOW_MS + 60_000L, WINDOW_MS, List.of());
+
+        // then
+        assertThat(response.status()).isEqualTo(IncidentStatusResponse.Status.OPEN);
+        assertThat(response.endedReason()).isNull();
+    }
+
+    @Test
     @DisplayName("마지막 감지 뒤 5분 미만에 상태를 조회하면 열린 상황을 반환한다")
     void 마지막_감지_뒤_오분_미만에_조회하면_열린_상황을_반환한다() {
         // given

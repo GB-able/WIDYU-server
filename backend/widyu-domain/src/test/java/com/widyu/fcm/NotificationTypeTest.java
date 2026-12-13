@@ -30,7 +30,7 @@ class NotificationTypeTest {
         NotificationType[] types = NotificationType.values();
 
         // then
-        assertThat(types).hasSize(40);
+        assertThat(types).hasSize(41);
         assertThat(Arrays.stream(types).map(NotificationType::deliveryMode).distinct())
                 .containsExactlyInAnyOrder(DeliveryMode.values());
         assertThat(Arrays.stream(types).map(NotificationType::name))
@@ -57,6 +57,13 @@ class NotificationTypeTest {
         assertThat(NotificationType.SELF_HELP_REQUESTED.priority()).isEqualTo(NotificationPriority.CRITICAL);
         assertThat(NotificationType.SELF_HELP_REQUESTED.foregroundPresentation()).isEqualTo("MODAL");
         assertThat(NotificationType.SELF_HELP_REQUESTED.settingGroup()).isEqualTo(PushSettingGroup.SAFETY);
+        assertThat(NotificationType.FALL_EMERGENCY.centerFilter()).isEqualTo("LOCATION");
+        assertThat(NotificationType.FALL_EMERGENCY.priority()).isEqualTo(NotificationPriority.CRITICAL);
+        assertThat(NotificationType.FALL_EMERGENCY.foregroundPresentation()).isEqualTo("MODAL");
+        assertThat(NotificationType.FALL_EMERGENCY.settingGroup()).isEqualTo(PushSettingGroup.SAFETY);
+        assertThat(NotificationType.FALL_EMERGENCY.retentionClass()).isEqualTo(RetentionClass.HEART_EMERGENCY_180D);
+        assertThat(NotificationType.FALL_EMERGENCY.deliveryMode()).isEqualTo(DeliveryMode.PUSH_AND_CENTER);
+        assertThat(NotificationType.FALL_EMERGENCY.deepLinkTemplate()).isEqualTo("/location?seniorId={seniorId}");
         assertThat(NotificationType.SELF_HELP_REQUEST_CANCELLED.priority())
                 .isEqualTo(NotificationPriority.INTERACTION);
         assertThat(NotificationType.SELF_HELP_REQUEST_CANCELLED.settingGroup())
@@ -199,7 +206,7 @@ class NotificationTypeTest {
                 NotificationIcon.LOCATION, List.of(NotificationType.SAFE_ZONE_EXITED, NotificationType.SAFE_ZONE_ENTERED,
                         NotificationType.LOCATION_ACCESS_NOTICE, NotificationType.LOCATION_ACCESS_DIGEST),
                 NotificationIcon.HEART_DANGER, List.of(NotificationType.HEART_RATE_EMERGENCY,
-                        NotificationType.SELF_HELP_REQUESTED, NotificationType.SELF_HELP_REQUEST_CANCELLED,
+                        NotificationType.FALL_EMERGENCY, NotificationType.SELF_HELP_REQUESTED, NotificationType.SELF_HELP_REQUEST_CANCELLED,
                         NotificationType.SAFETY_SENIOR_OK_NOTICE_HEART, NotificationType.SAFETY_SELF_CHECK,
                         NotificationType.FOLLOWUP_SURVEY_REQUESTED),
                 NotificationIcon.ALBUM, List.of(NotificationType.ALBUM_UPLOAD_COMPLETE, NotificationType.ALBUM_UNLOCKED,

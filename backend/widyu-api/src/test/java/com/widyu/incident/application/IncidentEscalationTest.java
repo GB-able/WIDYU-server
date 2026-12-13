@@ -411,6 +411,126 @@ class IncidentEscalationTest {
         assertThat(output).contains("보호자 최초 안전 알림 복수 방장: incidentRef=inc-1, familyId=10");
     }
 
+    @Test
+    @DisplayName("넘어짐 사건이 마감되면 방장에게 넘어짐 1차 알림을 예약한다")
+    void 넘어짐_사건이_마감되면_방장에게_넘어짐_1차_알림을_예약한다() {
+        // given
+        Incident incident = Incident.builder().incidentRef("inc-1").memberId(1L).decisionId("dec-fall")
+                .kind(IncidentKind.FALL_SUSPECTED).openedAtMs(1L).respondByMs(90_001L).build();
+        given(incidents.claimInitialAlertIfDue(3L, 90_002L)).willReturn(1);
+        given(incidents.findById(3L)).willReturn(Optional.of(incident));
+        givenHeartRecipients();
+
+        // when
+        boolean queued = escalation.escalateIfDue(3L, 90_002L);
+
+        // then
+        assertThat(queued).isTrue();
+        then(incidents).should().escalateTimedOutIfDue(3L, 90_002L);
+        ArgumentCaptor<FcmSendDto> message = ArgumentCaptor.forClass(FcmSendDto.class);
+        then(outbox).should().enqueue(eq(2L), message.capture());
+        FcmSendDto sent = message.getValue();
+        assertThat(sent.notificationType()).isEqualTo(NotificationType.FALL_EMERGENCY);
+        assertThat(sent.title()).isEqualTo("시니어 님이 넘어지셨을 수 있어요.");
+        assertThat(sent.content()).isEqualTo("큰 충격이 있었는데 어르신이 답하지 않으셨어요. 지금 상태와 위치를 확인해주세요.");
+        assertThat(sent.emergency()).isTrue();
+        assertThat(sent.decisionId()).isEqualTo("dec-fall");
+        assertThat(sent.dataForEnqueue("inc-1"))
+                .containsEntry("notificationType", "FALL_EMERGENCY")
+                .containsEntry("deliveryStage", "INITIAL_ALERT")
+                .containsEntry("safetyEventId", "inc-1")
+                .containsEntry("entityId", "inc-1")
+                .containsEntry("seniorId", "1")
+                .containsEntry("seniorName", "시니어")
+                .containsEntry("decisionId", "dec-fall")
+                .containsEntry("deepLink", "/location?seniorId=1");
+        assertThat(FcmContractAssertions.violations(sent, Recipient.GUARDIAN)).isEmpty();
+        assertThat(FcmContractAssertions.deepLinkMatches(sent, Recipient.GUARDIAN)).isTrue();
+    }
+
+    @Test
+    @DisplayName("넘어짐 사건의 2차 마감이 지나면 활성 보호자 전원에게 넘어짐 2차 알림을 예약한다")
+    void 넘어짐_사건의_2차_마감이_지나면_활성_보호자_전원에게_넘어짐_2차_알림을_예약한다() {
+        // given
+        long nowMs = System.currentTimeMillis();
+        Incident incident = Incident.builder().incidentRef("inc-1").memberId(1L).decisionId("dec-fall")
+                .kind(IncidentKind.FALL_SUSPECTED).openedAtMs(nowMs - 250_000L)
+                .respondByMs(nowMs - 190_000L).build();
+        incident.markChecking();
+        incident.markInitialAlertSent(nowMs - 181_000L);
+        org.springframework.test.util.ReflectionTestUtils.setField(incident, "id", 3L);
+        Member senior = Mockito.mock(Member.class);
+        Member active = Mockito.mock(Member.class);
+        Member inactive = Mockito.mock(Member.class);
+        FamilyMembership activeLink = Mockito.mock(FamilyMembership.class);
+        FamilyMembership inactiveLink = Mockito.mock(FamilyMembership.class);
+        given(sensorProperties.incident()).willReturn(new SensorProperties.Incident(60, 5000, true, 5, 90));
+        given(incidents.findByIdForUpdate(3L)).willReturn(Optional.of(incident));
+        given(incidents.claimSecondAlertIfDue(eq(3L), anyLong())).willReturn(1);
+        given(members.findById(1L)).willReturn(Optional.of(senior));
+        given(seniorProfiles.findFamilyIdByMemberId(1L)).willReturn(Optional.of(10L));
+        given(memberships.findAllByFamilyIdWithGuardian(10L)).willReturn(List.of(activeLink, inactiveLink));
+        given(senior.getName()).willReturn("시니어");
+        given(activeLink.getGuardian()).willReturn(active);
+        given(inactiveLink.getGuardian()).willReturn(inactive);
+        given(active.getStatus()).willReturn(Status.ACTIVE);
+        given(inactive.getStatus()).willReturn(Status.INACTIVE);
+        given(active.getId()).willReturn(2L);
+
+        // when
+        boolean sent = escalation.sendSecondAlertIfDue(3L);
+
+        // then
+        assertThat(sent).isTrue();
+        ArgumentCaptor<FcmSendDto> message = ArgumentCaptor.forClass(FcmSendDto.class);
+        then(outbox).should().enqueue(eq(2L), message.capture());
+        then(outbox).shouldHaveNoMoreInteractions();
+        assertThat(message.getValue().notificationType()).isEqualTo(NotificationType.FALL_EMERGENCY);
+        assertThat(message.getValue().title()).isEqualTo("아직 보호자 대응이 확인되지 않았어요.");
+        assertThat(message.getValue().content()).isEqualTo("시니어 님이 넘어지셨을 수 있어요. 상태와 위치를 바로 확인해주세요.");
+        assertThat(message.getValue().eventId()).isEqualTo("inc-1");
+        assertThat(message.getValue().dataForEnqueue("inc-1"))
+                .containsEntry("deliveryStage", "SECOND_ALERT")
+                .containsEntry("decisionId", "dec-fall");
+        assertThat(FcmContractAssertions.violations(message.getValue(), Recipient.GUARDIAN)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("확인 화면이 늦게 떠 넘어짐 2차 마감이 연 뒤 5분을 넘어도 2차 알림을 예약한다")
+    void 넘어짐_2차_마감이_연_뒤_오분을_넘어도_2차_알림을_예약한다() {
+        // given: 화면이 연 뒤 85초에 떠 마감 145초, 1차 146초, 2차 마감 326초다.
+        long nowMs = System.currentTimeMillis();
+        Incident incident = Incident.builder().incidentRef("inc-1").memberId(1L).decisionId("dec-fall")
+                .kind(IncidentKind.FALL_SUSPECTED).openedAtMs(nowMs - 330_000L)
+                .respondByMs(nowMs - 185_000L).build();
+        incident.markChecking();
+        incident.markInitialAlertSent(nowMs - 184_000L);
+        org.springframework.test.util.ReflectionTestUtils.setField(incident, "id", 3L);
+        Member senior = Mockito.mock(Member.class);
+        Member guardian = Mockito.mock(Member.class);
+        FamilyMembership membership = Mockito.mock(FamilyMembership.class);
+        given(incidents.findByIdForUpdate(3L)).willReturn(Optional.of(incident));
+        given(incidents.claimSecondAlertIfDue(eq(3L), anyLong())).willReturn(1);
+        given(sensorProperties.incident()).willReturn(new SensorProperties.Incident(60, 5000, true, 5, 90));
+        given(members.findById(1L)).willReturn(Optional.of(senior));
+        given(seniorProfiles.findFamilyIdByMemberId(1L)).willReturn(Optional.of(10L));
+        given(memberships.findAllByFamilyIdWithGuardian(10L)).willReturn(List.of(membership));
+        given(senior.getName()).willReturn("시니어");
+        given(membership.getGuardian()).willReturn(guardian);
+        given(guardian.getStatus()).willReturn(Status.ACTIVE);
+        given(guardian.getId()).willReturn(2L);
+
+        // when
+        boolean sent = escalation.sendSecondAlertIfDue(3L);
+
+        // then
+        assertThat(sent).isTrue();
+        ArgumentCaptor<FcmSendDto> message = ArgumentCaptor.forClass(FcmSendDto.class);
+        then(outbox).should().enqueue(eq(2L), message.capture());
+        assertThat(message.getValue().notificationType()).isEqualTo(NotificationType.FALL_EMERGENCY);
+        then(incidents).should(Mockito.never()).closeSecondAlertIfPending(anyLong(), anyLong());
+    }
+
     private Incident incident(String decisionId) {
         return Incident.builder().incidentRef("inc-1").memberId(1L).decisionId(decisionId)
                 .kind(IncidentKind.HR_ANOMALY).openedAtMs(1L).respondByMs(60_001L).build();

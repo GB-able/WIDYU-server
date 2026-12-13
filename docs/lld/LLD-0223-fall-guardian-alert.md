@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 상태 | Draft |
+| 상태 | Review (2026-12-13, 구현과 검증 완료. 보호자 앱 대응 배포 뒤 병합) |
 | Issue | #1271 |
 | 관련 ADR | [ADR-0039](../adr/ADR-0039-two-stage-guardian-alert-and-safe-zone-notice.md) 결정 9 개정 필요(8절), [ADR-0035](../adr/ADR-0035-alert-decision-and-incident.md), [ADR-0038](../adr/ADR-0038-self-check-first-safety-flow.md) |
 | 선행 LLD | [LLD-0054](LLD-0054-incident.md)(사건), [LLD-0077](LLD-0077-initial-alert-leader-only.md)(1차는 방장만), [LLD-0081](LLD-0081-second-alert-and-stop-records.md)(3분 뒤 2차와 보호자 대응), [LLD-0083](LLD-0083-watch-self-help-request.md)(새 위급 알림 종류를 더한 선례), [LLD-0085](LLD-0085-self-check-prompt-displayed.md)(확인 화면 수신), [LLD-0131](LLD-0131-alert-record-export.md)(알림 기록 CSV), [LLD-0198](LLD-0198-fcm-notification-contract.md)(FCM 계약) |
@@ -38,12 +38,12 @@ PM 답(2026-12-13, 「도움 요청」 정정): 「저희가 『도움 요청』
 종류 조건이 있지만 이 기능과 상관없어 그대로 두는 자리:
 
 - `IncidentRepository.respond`: `SELF_HELP_REQUEST`만 뺀다. 넘어짐 응답(OK, HELP)은 이미 받는다. HELP면 `ESCALATED`, 마감 안 OK면 `OK_CLOSED`다.
-- `IncidentRepository.markPromptDisplayed`: UPDATE 조건에 `kind = HR_ANOMALY`가 있다. 넘어짐 사건에 확인 화면 수신이 오면 API는 200으로 답하지만 갱신이 0건이라 `prompt_displayed_at_ms`도 남지 않고 마감도 그대로다(`extended=false`, 지금 `respond_by_ms`를 돌려준다). 넘어짐 마감은 `opened_at_ms + 60초` 고정이다(LLD-0085). 심박 규칙으로 맞출지는 9절 Q3이다.
-- `IncidentRepository.cancelSecondAlertIfPending`: 도움 요청이 아닌 사건은 시간 창 안에서만 2차를 취소한다. 넘어짐도 이 규칙을 그대로 받는다.
+- `IncidentRepository.markPromptDisplayed`: UPDATE 조건에 `kind = HR_ANOMALY`가 있다. 넘어짐 사건에 확인 화면 수신이 오면 API는 200으로 답하지만 갱신이 0건이라 `prompt_displayed_at_ms`도 남지 않고 마감도 그대로다(`extended=false`, 지금 `respond_by_ms`를 돌려준다). 넘어짐 마감은 `opened_at_ms + 60초` 고정이다(LLD-0085). 이 LLD에서 심박 규칙으로 맞춘다(사용자 결정 2026-12-13, 5.6절).
+- `IncidentRepository.cancelSecondAlertIfPending`: 도움 요청이 아닌 사건은 시간 창 안에서만 2차를 취소한다. 넘어짐은 도움 요청처럼 창 없이 취소하게 바꾼다(5.3절).
 - `IncidentRepository.cancelHelpRequest`, `IncidentService.openHelpRequest`, `findPending`: 도움 요청 전용. 그대로.
 - `IncidentService.applyRespond`: OK 안내(S08)와 상황 종료는 심박만이다. 넘어짐 OK는 보호자에게 아무것도 보내지 않는다(PM 답: 괜찮다고 답하지 않았을 때만 보낸다).
 - `IncidentService.resolve`: 상황 종료 기록은 심박과 도움 요청만이다. 넘어짐은 `RESOLVED` 상태가 2차 게이트(`state IN (OPEN, CHECKING, ESCALATED)`)를 막으므로 더할 필요가 없다.
-- `IncidentStatusResponse.isEnded`: 도움 요청이 아니면 마지막 감지 + 시간 창(기본 5분)에 끝난다. 넘어짐도 그대로 받는다.
+- `IncidentStatusResponse.isEnded`: 도움 요청이 아니면 마지막 감지 + 시간 창(기본 5분)에 끝난다. 넘어짐은 도움 요청처럼 창으로 끝나지 않게 바꾼다(5.3절). 위듀케어 `3b6dff3`은 이 상태 조회를 부르지 않는다(3.3절).
 - `IncidentAlertExportService.ALERT_KINDS`: 이미 `HR_ANOMALY`, `FALL_SUSPECTED`다.
 - `FollowupCardService.issueIfEnabled`: 이미 넘어짐(`FALL_V1`)을 받는다.
 - `DevIncidentService`: 심박 시험 전용. 넘어짐 시험 API는 범위 밖이다.
@@ -63,6 +63,7 @@ PM 답(2026-12-13, 「도움 요청」 정정): 「저희가 『도움 요청』
   - `IncidentRepository`: 1.1절 표의 1차, 2차 조건에 `FALL_SUSPECTED`를 더한다. `escalateFallTimedOut`을 지운다.
   - `IncidentEscalation`: `enqueueInitialAlert`, `sendSecondAlertIfDue`, `notificationFor`에 넘어짐을 더한다. `escalateFallTimedOut`을 지운다.
   - `IncidentTimeoutScheduler`: `escalateFallTimedOut` 호출을 지운다.
+  - 넘어짐 응답 마감을 심박 규칙으로: `IncidentService.openForAlert` 넘어짐 분기의 첫 마감, `IncidentRepository.markPromptDisplayed`의 종류 조건(5.6절).
   - `NotificationCopy`: 넘어짐 1차 `S04-FALL`, 2차 `S06-FALL` 문구와 종류별 허용 규칙(3.1절).
   - Flyway `V22__close_legacy_fall_incidents.sql`: 보호자 알림 없이 남은 옛 넘어짐 사건을 닫는다(4.2절).
 - 테스트, `docs/contracts/fcm-contract.json`(계약 내보내기 테스트가 다시 쓴다), `backend/CLAUDE.md`의 `incident` 절, ADR-0039 결정 9 개정.
@@ -70,7 +71,6 @@ PM 답(2026-12-13, 「도움 요청」 정정): 「저희가 『도움 요청』
 ### Out of scope
 
 - 넘어짐 판정을 부르는 조건, 충격 묶기, 사건 열기(#1264, LLD-0221). 이 LLD는 사건이 열린 뒤부터다.
-- 넘어짐 사건의 확인 화면 수신(`prompt-displayed`) 마감 규칙. 지금처럼 60초 고정으로 두고, 심박 규칙으로 맞출지는 사용자 결정(9절 Q3). 맞추기로 하면 변경은 5.6절이다.
 - 보호자 앱(위듀케어) 코드 수정. 서버는 앱이 지금 처리하는 키를 그대로 싣고, 앱이 고칠 내용은 3.5절에 적어 넘긴다.
 - 워치 도움 요청을 열린 넘어짐 사건에 붙이기. 지금처럼 별도 `SELF_HELP_REQUEST` 사건이 된다. 넘어짐 확인 중 워치 버튼을 누르면 보호자가 두 알림을 다 받는 것은 실증에서 받아들인다(PM 답 2026-12-13, 9절 Q4).
 - 넘어짐 보호자 알림을 따로 켜고 끄는 스위치. 만들지 않는다. 이 PR의 병합 시점이 켜는 시점이다(8.3절).
@@ -249,21 +249,22 @@ UPDATE `incident`
 
 ## 5. 처리 흐름
 
-### 5.1 시간 순서 (기본 설정: `self-check-sec` 60, `timeout-poll-ms` 5000, `situation-window-min` 5)
+### 5.1 시간 순서 (기본 설정: `prompt-wait-sec` 90, `self-check-sec` 60, `timeout-poll-ms` 5000, `situation-window-min` 5)
 
 | 시각 | 일 | 바뀌는 것 |
 | --- | --- | --- |
-| t0 | 판정 `ALERT` → `IncidentService.openForAlert(record, FALL_SUSPECTED)` | 사건 `CHECKING`, `respond_by_ms = t0 + 60초`, 어르신 확인 푸시(지금과 같음) |
-| t0 ~ t0+60초 | 어르신 OK | `OK_CLOSED`. 보호자 알림 없음. 후속 카드는 켜져 있으면 발급(지금과 같음) |
-| t0 ~ t0+60초 | `HELP` 응답이 들어옴(아래) | `ESCALATED`(지금과 같음). 보호자 알림은 무응답과 같이 마감 뒤 첫 폴링 |
-| t0+60초 뒤 첫 폴링 | 마감 안에 `OK`가 없음(무응답, `HELP`, 마감 뒤 `OK`) | `escalateTimedOutIfDue`가 `ESCALATED`로, 같은 트랜잭션의 1차 게이트가 방장에게 1차 |
-| 1차 + 180초 뒤 첫 폴링 | 보호자 대응 없음, 사후 판정 없음, 시간 창 안 | 활성 보호자 전원에게 2차 |
+| t0 | 판정 `ALERT` → `IncidentService.openForAlert(record, FALL_SUSPECTED)` | 사건 `CHECKING`, `respond_by_ms = t0 + 90초`(바뀜, 전에는 60초), 어르신 확인 푸시(지금과 같음) |
+| t1 (t0+90초 전) | 어르신 앱이 확인 화면을 띄우고 `prompt-displayed` | `respond_by_ms = t1 + 60초`, `prompt_displayed_at_ms = t1`(바뀜, 전에는 넘어짐에서 무시) |
+| 마감 전 | 어르신 OK | `OK_CLOSED`. 보호자 알림 없음. 후속 카드는 켜져 있으면 발급(지금과 같음) |
+| 마감 전 | `HELP` 응답이 들어옴(아래) | `ESCALATED`(지금과 같음). 보호자 알림은 무응답과 같이 마감 뒤 첫 폴링 |
+| 마감 뒤 첫 폴링 | 마감 안에 `OK`가 없음(무응답, `HELP`, 마감 뒤 `OK`) | `escalateTimedOutIfDue`가 `ESCALATED`로, 같은 트랜잭션의 1차 게이트가 방장에게 1차 |
+| 1차 + 180초 뒤 첫 폴링 | 보호자 대응 없음, 사후 판정 없음 | 활성 보호자 전원에게 2차 |
 | 1차 ~ 2차 전 | 보호자 대응(`guardian-response`) | 2차 취소(`second_alert_cancelled_at_ms`) |
 | 1차 ~ 2차 전 | 보호자 사후 판정(`outcome`) | `RESOLVED`. 2차 게이트가 닫는다 |
 
 **넘어짐 사건에 `HELP`가 들어오는 입구(코드로 확인).** 서버 입구는 있다. 본인 응답 `POST /api/v1/incidents/{incidentId}/response`는 `response`에 `OK`, `HELP`를 받고(`IncidentRespondRequest`, `IncidentResponseValue`), 조건부 UPDATE(`IncidentRepository.respond`)는 도움 요청 사건만 빼므로 넘어짐 사건의 `HELP`를 저장하고 `ESCALATED`로 둔다. 위듀 폰 앱(`163578c`)의 확인 화면은 `OK`만 보낸다(5.6절). 워치 앱이 이 API로 `HELP`를 보내는지는 읽지 않아 미확인이다. 워치 도움 요청 버튼(`POST /api/v1/incidents/help-requests`)은 열린 심박 사건에만 붙고 넘어짐 사건에는 붙지 않는다(별개 사건, PM 답). `HELP`가 들어와도 PM이 정한 조건(마감 안에 `OK` 없음)으로 본다. 심박은 `HELP`면 마감 전이라도 다음 폴링에 1차를 보내지만, 넘어짐에는 그 조건이 PM 답에 없어 만들지 않는다. 그래서 넘어짐 `HELP`의 보호자 알림 시각은 무응답과 같다.
 
-무응답 1차는 t0+60초~65초, 2차는 t0+240초~250초쯤이다. 시간 창(t0+300초) 안이라 2차가 창 만료로 닫히지 않는다. 폴링이 50초 넘게 밀리면 2차가 창 만료로 닫힌다. 심박과 같은 한계다.
+1차는 확인 화면이 t1에 떴으면 t1+60초~65초, 끝내 안 떴으면 t0+90초~95초다(60초 고정이던 설계보다 30초 늦다). 화면이 가장 늦게(t0+90초 직전) 뜨면 1차는 t0+150초 직전이다. 2차는 1차 + 180초라 t0+270초~335초 사이다.
 
 ### 5.2 1차 (방장)
 
@@ -284,11 +285,13 @@ UPDATE `incident`
 `IncidentTimeoutScheduler.pollSecondAlerts` → `IncidentEscalation.sendSecondAlertIfDue`(`REQUIRES_NEW`, 사건 행 잠금).
 
 1. `findSecondAlertDueIds`, `claimSecondAlertIfDue`: `kind IN (HR_ANOMALY, SELF_HELP_REQUEST, FALL_SUSPECTED)`.
-2. `sendSecondAlertIfDue`: `supportedKind`에 넘어짐을 더한다. 시간 창 만료 검사는 심박과 넘어짐에 같이 건다(도움 요청만 빼던 지금 `cancelSecondAlertIfPending`, `IncidentStatusResponse.isEnded`와 같은 기준). 그 밖의 게이트(상태, 상황 종료, 보호자 대응 있음)는 그대로다.
+2. `sendSecondAlertIfDue`: `supportedKind`에 넘어짐을 더한다. 시간 창 만료 검사(`expiredHeart`)는 심박만 그대로 둔다. 넘어짐은 도움 요청처럼 창이 없다. 그 밖의 게이트(상태, 상황 종료, 보호자 대응 있음)는 그대로다.
 3. `notificationFor(…, "SECOND_ALERT")`: `FALL_EMERGENCY`와 넘어짐 2차 문구 코드. `eventId`는 1차와 같은 사건 ref다.
 4. 활성 보호자 전원에게 한 건씩 enqueue(지금 코드 그대로).
 
-보호자 대응(`IncidentService.recordGuardianResponse`)은 종류를 보지 않는다. 넘어짐 사건에도 그대로 2차를 취소한다. 취소 조건(도움 요청이 아니면 마지막 감지 + 시간 창 안)도 그대로다.
+보호자 대응(`IncidentService.recordGuardianResponse`)은 종류를 보지 않는다. 넘어짐 사건에도 그대로 2차를 취소한다. 취소 조건은 도움 요청과 같이 넘어짐도 시간 창을 보지 않는다(`cancelSecondAlertIfPending`의 `kind IN (SELF_HELP_REQUEST, FALL_SUSPECTED) OR 창 안`).
+
+**넘어짐에 시간 창을 걸지 않는 이유(코드 근거).** 시간 창은 심박처럼 감지가 이어지는 사건을 위한 것이다(마지막 감지 + 5분, `attachDetection`이 감지마다 늘린다). 넘어짐은 감지가 붙지 않아 `last_detected_at_ms`가 연 시각에 머문다. 응답 마감을 심박 규칙으로 맞추면(5.6절) 1차가 t0+150초 직전까지 늦어질 수 있고 2차는 그 180초 뒤라 t0+300초를 넘을 수 있다. 창을 그대로 걸면 확인 화면이 t0+60초 넘어 뜬 사건은 2차가 창 만료로 닫히고(`sendSecondAlertIfDue`), 5분 뒤 보호자 대응은 2차를 취소하지 못한다(`cancelSecondAlertIfPending`). 그래서 넘어짐은 도움 요청과 같이 창 없이 다룬다. 같은 이유로 상태 조회(`IncidentStatusResponse.isEnded`)도 넘어짐을 창으로 끝내지 않는다. 넘어짐 사건은 어르신 `OK`(마감 안), 사후 판정, V22 정리로만 끝난다.
 
 ### 5.4 1차 후보 조회
 
@@ -307,7 +310,7 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 - 기기 도착(`device_received_at`, `alert_device_received_at_ms`): `CRITICAL`이라 `deliveryId`가 실린다. 앱이 도착 신호를 보내면 채워진다(위듀케어가 부르는지는 as-built 기준 미확인).
 - 알림 기록 CSV(LLD-0131): 넘어짐 행의 `guardian_alert_queued_at_ms`, `guardian_push_delivered`, `guardian_push_delivered_at_ms`가 채워진다. 코드 변경 없음.
 
-### 5.6 응답 마감 규칙 (9절 Q3, 결정 대기)
+### 5.6 응답 마감 규칙 (사용자 결정 2026-12-13: 심박 규칙으로 맞춘다)
 
 **심박의 지금 규칙(서버 코드로 확인).**
 
@@ -319,13 +322,13 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 | 두 번째 수신, 마감 뒤 수신, 응답 뒤 수신 | 바꾸지 않는다 |
 | 상한 | 수신은 90초 전에만 받으므로 마감은 늦어도 `opened_at_ms + 150초` 직전이다 |
 
-**넘어짐의 지금 규칙.** 열 때 `opened_at_ms + self-check-sec`(60초, `IncidentService.openForAlert`의 넘어짐 분기)이고 수신 신호로 바뀌지 않는다(1.1절).
+**넘어짐의 전 규칙(이 변경 전).** 열 때 `opened_at_ms + self-check-sec`(60초, `IncidentService.openForAlert`의 넘어짐 분기)이고 수신 신호로 바뀌지 않는다(1.1절).
 
 **어르신 앱 동작(위듀 `GB-able/WIDYU-widyu` 커밋 `163578c`, 앱 담당 답과 코드로 확인).** 확인 화면 ViewModel(`lib/feature/safety_check/safety_check_view_model.dart`)은 사건 종류를 가리지 않고 화면을 열면서 기본 60초 타이머를 걸고 `POST /api/v1/incidents/{incidentId}/prompt-displayed` `{"via":"PHONE"}`을 보낸다(`incident_remote_data_source_impl.dart`). 응답의 `respondByMs`가 오면 타이머를 그 시각으로 다시 건다. 화면을 연 뒤 보내려고 한다는 뜻이고, 푸시가 왔다고 화면 표시나 서버 접수가 확인되는 것은 아니다. 같은 파일 기준 폰 앱의 응답은 `OK`(「밀어서 취소」)뿐이고 `HELP`를 보내는 코드는 없다.
 
 **60초 고정에서 보호자 알림이 생기면 생기는 일(서버 코드의 마감 계산으로 확인).** 넘어짐 마감은 푸시가 언제 닿았는지와 상관없이 열린 뒤 60초다. 푸시가 40초에 닿아 화면이 뜨면 어르신에게 남는 시간은 20초다. 화면이 열린 뒤 60초 넘어 뜨면, 서버는 이미 무응답으로 올리고 방장에게 1차를 보낸 뒤다. 그때 온 수신 신호에 서버는 지난 마감을 돌려주고, 앱은 남은 시간이 0이라 바로 「응답 없음」 화면으로 넘어간다. 어르신이 화면을 보기도 전에 보호자 알림이 나간다. 지금까지는 넘어짐에서 보호자 알림이 없어 이 차이가 드러나지 않았다.
 
-**심박 규칙을 넘어짐에 맞추는 변경(채택 시).** 조건 두 개다.
+**심박 규칙을 넘어짐에 맞추는 변경(구현함).** 조건 두 개다. 설정 키는 심박과 같은 `sensor.incident.prompt-wait-sec`, `sensor.incident.self-check-sec`를 쓰고 넘어짐 전용 키는 만들지 않았다. 심박 쪽 규칙과 값은 그대로다.
 
 1. `IncidentService.openForAlert`의 넘어짐 분기: `respondByMs`를 `selfCheckSec` 대신 `promptWaitSec`로 연다(한 줄).
 2. `IncidentRepository.markPromptDisplayed`: `kind = HR_ANOMALY`를 `kind IN (HR_ANOMALY, FALL_SUSPECTED)`로(한 조건).
@@ -334,7 +337,9 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 
 위험: 화면이 끝내 안 뜨면(폰 꺼짐 등) 넘어짐 1차가 60초에서 90초로 30초 늦어진다. 화면이 늦게 뜨면 최대 150초 직전까지 늦어진다. 넘어진 사람에게 1차가 늦는 것은 심박보다 무거울 수 있다. 반대로 지금 60초 고정은 화면을 보지 못한 어르신의 「괜찮아요」를 받지 못하고 보호자를 부른다(오경보 쪽). 수신 기록이 남아 알림 기록 CSV의 `prompt_displayed_at_ms`가 넘어짐에도 채워지는 효과도 있다.
 
-권고: 심박 규칙으로 맞춘다. PM 답이 「심박과 같이」이고, 어르신 앱이 이미 넘어짐에도 수신 신호를 보내며, 변경이 조건 두 개라서다. 결정은 사용자 확인 항목으로 남기고 답 전에는 60초 고정으로 구현한다(9절 Q3).
+결정(2026-12-13, 사용자): 심박 규칙으로 맞춘다. 근거는 PM 답이 「심박과 같이」이고, 어르신 앱이 이미 넘어짐에도 수신 신호를 보내며, 변경이 조건 두 개라는 것이다. 위험(1차가 화면이 안 뜨면 30초, 늦게 뜨면 최대 90초 늦어짐)은 받아들인다.
+
+**어르신 앱(위듀)은 고치지 않아도 된다(`163578c` 코드로 확인).** 확인 화면은 `prompt-displayed` 응답의 `respondByMs`로 타이머를 다시 건다. 서버가 이제 넘어짐에도 옮긴 마감(수신 시각 + 60초)을 돌려주므로 앱 화면의 남은 시간과 서버 마감이 맞는다. 응답이 오기 전 앱의 기본 타이머는 60초인데 서버 첫 마감은 90초라, 수신 신호가 실패하면 앱 화면이 서버보다 먼저 닫힌다. 심박과 같은 동작이다.
 
 ## 6. 예외 / 에러 처리
 
@@ -353,23 +358,24 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 
 ## 7. 인수조건 (Acceptance Criteria)
 
-- [ ] AC1. 넘어짐 사건이 `CHECKING`으로 마감을 넘기면 스케줄러 한 번에 상태가 `ESCALATED`가 되고, `initial_alert_sent_at_ms`가 채워지고, `second_alert_due_at_ms = initial_alert_sent_at_ms + 180000`이며, 활성 방장 한 명에게 `FALL_EMERGENCY` outbox 행이 하나 생긴다(`emergency=true`, `decision_id` = 사건의 판정 ID, data `deliveryStage=INITIAL_ALERT`).
-- [ ] AC2. 넘어짐 사건에 마감 안 `HELP`를 저장하면 상태는 `ESCALATED`이고 마감 전 스케줄러 실행에서는 보호자 outbox 행이 0건이다. 마감이 지난 뒤 스케줄러 실행에서 AC1과 같은 1차가 방장에게 간다. 마감 뒤 늦은 `OK`도 같다.
-- [ ] AC3. 넘어짐 사건에 마감 안 OK를 저장하면 `OK_CLOSED`이고 보호자 outbox 행이 0건이다. 스케줄러를 돌려도 0건이다.
-- [ ] AC4. 1차 뒤 180초가 지나고 보호자 대응과 사후 판정이 없으면 활성 보호자 전원에게 `FALL_EMERGENCY` 행이 한 건씩 생긴다(`deliveryStage=SECOND_ALERT`, `eventId`는 1차와 같음). 비활성 보호자는 받지 않는다.
-- [ ] AC5. 2차 전에 보호자 한 명이 대응을 기록하면 `second_alert_cancelled_at_ms`가 채워지고 2차 행이 0건이다.
-- [ ] AC6. 2차 전에 사후 판정으로 `RESOLVED`가 되면 2차 행이 0건이다.
-- [ ] AC7. data에 3.2절의 여섯 키가 있고, 계약 검증기(`NotificationContracts`)가 접수 단계와 전송 단계에서 위반을 내지 않는다.
-- [ ] AC8. 넘어짐 1차의 FCM 전송이 성공하면 그 판정 기록의 `alert_delivered=true`, `alert_id`, `alert_at_ms`가 채워진다.
-- [ ] AC9. `NotificationCopy.of(FALL_EMERGENCY, "S04-FALL", {시니어 이름})`와 `"S06-FALL"`이 3.1절의 PM 문구 그대로 렌더링된다. 심박 코드(S04, S06)나 K01을 `FALL_EMERGENCY`로, `S04-FALL`을 `HEART_RATE_EMERGENCY`로 부르면 `IllegalArgumentException`이다.
-- [ ] AC10. `NotificationTypeTest`(종류 수, 아이콘 배정표), `NotificationContractsTest`(앱 필수 처리 목록에 `FALL_EMERGENCY`), `PushSettingGroupTest`, #1273이 먼저 머지됐으면 폰 도착을 재는 종류 단정(`FALL_EMERGENCY` 포함 넷)이 새 종류를 반영해 통과하고, `docs/contracts/fcm-contract.json`이 `NotificationContractExportTest` 출력과 같다.
-- [ ] AC11. 저하 경로 표식이 있는 시니어라도 `FALL_EMERGENCY` 행은 `DegradedAlertMarker.alreadyAlerted`가 false다.
-- [ ] AC12. `escalateFallTimedOut`이 코드에 없고, 넘어짐 사건의 무응답 전환은 `escalateIfDue` 한 경로로만 일어난다.
-- [ ] AC13. (Q3 답 전 기준) 넘어짐 사건에 확인 화면 수신을 보내도 마감이 바뀌지 않는다(`extended=false`, `respond_by_ms - opened_at_ms = 60000`). Q3에서 심박 규칙을 채택하면 이 조건 대신 다음으로 바꾼다: 넘어짐 사건을 열면 `respond_by_ms - opened_at_ms = 90000`이고, 마감 전 첫 수신이면 `respond_by_ms = 수신 시각 + 60000`, `prompt_displayed_at_ms`가 채워진다.
-- [ ] AC14. 심박 사건과 워치 도움 요청 사건의 1차, 2차, OK 안내, 취소 동작이 바뀌지 않는다(기존 `IncidentEscalationTest`, `IncidentRepositoryTest`, `IncidentServiceTest`, `IncidentTimeoutSchedulerTest` 통과. 넘어짐 전용 경로를 기대하던 테스트는 새 동작으로 고친다).
-- [ ] AC15. V22를 적용하면 `FALL_SUSPECTED`이고 1차 없음, 상황 종료 없음, 상태 `OPEN`/`CHECKING`/`ESCALATED`인 행만 `situation_ended_at_ms = COALESCE(last_detected_at_ms, opened_at_ms) + 300000`이 되고, 그 행은 `findDueIds` 후보가 아니며 보호자 outbox 행이 생기지 않는다. `OK_CLOSED`, `RESOLVED` 넘어짐 행과 심박 행은 그대로다. `FlywayMigrationMySqlTest`가 통과한다.
-- [ ] AC16. 알림 기록 CSV에서 보호자 알림이 나간 넘어짐 사건 행의 `guardian_alert_queued_at_ms`가 채워진다.
-- [ ] AC17. `./gradlew :backend:widyu-api:test`와 `bash scripts/harness/run-module-tests.sh domain`이 통과한다.
+- [x] AC1. 넘어짐 사건이 `CHECKING`으로 마감을 넘기면 스케줄러 한 번에 상태가 `ESCALATED`가 되고, `initial_alert_sent_at_ms`가 채워지고, `second_alert_due_at_ms = initial_alert_sent_at_ms + 180000`이며, 활성 방장 한 명에게 `FALL_EMERGENCY` outbox 행이 하나 생긴다(`emergency=true`, `decision_id` = 사건의 판정 ID, data `deliveryStage=INITIAL_ALERT`).
+- [x] AC2. 넘어짐 사건에 마감 안 `HELP`를 저장하면 상태는 `ESCALATED`이고 마감 전 스케줄러 실행에서는 보호자 outbox 행이 0건이다. 마감이 지난 뒤 스케줄러 실행에서 AC1과 같은 1차가 방장에게 간다. 마감 뒤 늦은 `OK`도 같다.
+- [x] AC3. 넘어짐 사건에 마감 안 OK를 저장하면 `OK_CLOSED`이고 보호자 outbox 행이 0건이다. 스케줄러를 돌려도 0건이다.
+- [x] AC4. 1차 뒤 180초가 지나고 보호자 대응과 사후 판정이 없으면 활성 보호자 전원에게 `FALL_EMERGENCY` 행이 한 건씩 생긴다(`deliveryStage=SECOND_ALERT`, `eventId`는 1차와 같음). 비활성 보호자는 받지 않는다.
+- [x] AC5. 2차 전에 보호자 한 명이 대응을 기록하면 `second_alert_cancelled_at_ms`가 채워지고 2차 행이 0건이다.
+- [x] AC6. 2차 전에 사후 판정으로 `RESOLVED`가 되면 2차 행이 0건이다.
+- [x] AC6a. 넘어짐 사건은 연 뒤 5분이 지나도 2차를 보내고(창 만료로 닫지 않음), 5분 뒤 보호자 대응도 미발송 2차를 취소한다. 상태 조회는 응답하지 않은 넘어짐 사건을 5분 뒤에도 `OPEN`으로 돌려준다. 심박은 지금처럼 창으로 닫힌다.
+- [x] AC7. data에 3.2절의 여섯 키가 있고, 계약 검증기(`NotificationContracts`)가 접수 단계와 전송 단계에서 위반을 내지 않는다.
+- [x] AC8. 넘어짐 1차의 FCM 전송이 성공하면 그 판정 기록의 `alert_delivered=true`, `alert_id`, `alert_at_ms`가 채워진다.
+- [x] AC9. `NotificationCopy.of(FALL_EMERGENCY, "S04-FALL", {시니어 이름})`와 `"S06-FALL"`이 3.1절의 PM 문구 그대로 렌더링된다. 심박 코드(S04, S06)나 K01을 `FALL_EMERGENCY`로, `S04-FALL`을 `HEART_RATE_EMERGENCY`로 부르면 `IllegalArgumentException`이다.
+- [x] AC10. `NotificationTypeTest`(종류 수, 아이콘 배정표), `NotificationContractsTest`(앱 필수 처리 목록에 `FALL_EMERGENCY`), `PushSettingGroupTest`, #1273이 먼저 머지됐으면 폰 도착을 재는 종류 단정(`FALL_EMERGENCY` 포함 넷)이 새 종류를 반영해 통과하고, `docs/contracts/fcm-contract.json`이 `NotificationContractExportTest` 출력과 같다.
+- [x] AC11. 저하 경로 표식이 있는 시니어라도 `FALL_EMERGENCY` 행은 `DegradedAlertMarker.alreadyAlerted`가 false다.
+- [x] AC12. `escalateFallTimedOut`이 코드에 없고, 넘어짐 사건의 무응답 전환은 `escalateIfDue` 한 경로로만 일어난다.
+- [x] AC13. 넘어짐 사건을 열면 `respond_by_ms - opened_at_ms = 90000`이다. 마감 전 첫 확인 화면 수신이면 `respond_by_ms = 수신 시각 + 60000`이고 `prompt_displayed_at_ms`, `prompt_displayed_via`가 채워지며, 옛 마감에는 1차 후보가 아니고 옮긴 마감이 지나야 후보가 된다. 수신이 없으면 90초 마감이 지난 뒤 후보가 된다. 심박 사건의 기존 마감 테스트는 그대로 통과한다.
+- [x] AC14. 심박 사건과 워치 도움 요청 사건의 1차, 2차, OK 안내, 취소 동작이 바뀌지 않는다(기존 `IncidentEscalationTest`, `IncidentRepositoryTest`, `IncidentServiceTest`, `IncidentTimeoutSchedulerTest` 통과. 넘어짐 전용 경로를 기대하던 테스트는 새 동작으로 고친다).
+- [x] AC15. V22를 적용하면 `FALL_SUSPECTED`이고 1차 없음, 상황 종료 없음, 상태 `OPEN`/`CHECKING`/`ESCALATED`인 행만 `situation_ended_at_ms = COALESCE(last_detected_at_ms, opened_at_ms) + 300000`이 되고, 그 행은 `findDueIds` 후보가 아니며 보호자 outbox 행이 생기지 않는다. `OK_CLOSED`, `RESOLVED` 넘어짐 행과 심박 행은 그대로다. `FlywayMigrationMySqlTest`가 통과한다.
+- [x] AC16. 알림 기록 CSV에서 보호자 알림이 나간 넘어짐 사건 행의 `guardian_alert_queued_at_ms`가 채워진다. (내보내기는 종류를 보지 않고 `initial_alert_sent_at_ms`를 싣는다. 기존 `IncidentAlertRecordRepositoryTest`가 이 칸을 확인하고 넘어짐 행도 대상 종류다. 새 테스트는 더하지 않았다.)
+- [x] AC17. `./gradlew :backend:widyu-api:test`와 `bash scripts/harness/run-module-tests.sh domain`이 통과한다.
 
 ## 8. 영향 범위 / 마이그레이션
 
@@ -380,16 +386,18 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 | widyu-domain | `fcm/NotificationType.java` | `FALL_EMERGENCY` 한 줄 |
 | widyu-domain | `fcm/NotificationContracts.java` | 새 종류의 data 키(3.2절) |
 | widyu-api | `fcm/dto/NotificationCopy.java` | 카탈로그 두 줄(`S04-FALL`, `S06-FALL`), `allowed`에 넘어짐 규칙 |
-| widyu-api | `incident/repository/IncidentRepository.java` | 1차, 2차 조건에 넘어짐, `escalateFallTimedOut` 삭제 |
+| widyu-api | `incident/repository/IncidentRepository.java` | 1차, 2차 조건에 넘어짐, 2차 취소의 창 예외에 넘어짐, 확인 화면 수신 종류에 넘어짐, `escalateFallTimedOut` 삭제 |
 | widyu-api | `incident/application/IncidentEscalation.java` | 종류 조건 세 곳, 알림 종류 선택, `escalateFallTimedOut` 삭제 |
 | widyu-api | `incident/application/IncidentTimeoutScheduler.java` | 호출 한 줄 삭제 |
+| widyu-api | `incident/application/IncidentService.java` | 넘어짐 첫 마감 `prompt-wait-sec`(5.6절) |
+| widyu-api | `incident/dto/response/IncidentStatusResponse.java` | 넘어짐은 시간 창으로 끝나지 않음(5.3절) |
 | widyu-api | `resources/db/migration/V22__close_legacy_fall_incidents.sql` | 신규(4.2절) |
 | docs | `docs/contracts/fcm-contract.json` | 테스트가 다시 쓴다 |
 | docs | `backend/CLAUDE.md` `incident` 절 | 「낙상은 `opened_at_ms + 60초` 그대로다 … 여기서 보호자에게 다시 알리지 않는다」를 새 동작으로 |
 | docs | ADR-0039 결정 9 | 「낙상은 지금 서버 동작을 바꾸지 않는다」에 2026-12-12 PM 결정과 이 LLD를 덧붙인다 |
 | 테스트 | `NotificationTypeTest`, `NotificationContractsTest`, `NotificationCopyTest`, `IncidentEscalationTest`, `IncidentRepositoryTest`, `IncidentTimeoutSchedulerTest` | 새 동작. `IncidentRepositoryTest`의 「낙상 사건이 마감을 넘기면 상태만 올라가고…」와 스케줄러 테스트의 `escalateFallTimedOut` 검증은 지운 경로라 고친다 |
 
-`IncidentService`, `FallAssessmentService`, `FollowupCardService`, `IncidentAlertExportService`, 앱 API, Swagger는 바뀌지 않는다. Q3에서 심박 마감 규칙을 채택하면 `IncidentService.openForAlert` 한 줄과 `IncidentRepository.markPromptDisplayed` 한 조건이 더해진다(5.6절).
+`FallAssessmentService`, `FollowupCardService`, `IncidentAlertExportService`, 앱 API 경로, Swagger는 바뀌지 않는다. 넘어짐 마감을 심박 규칙으로 맞추려고 `IncidentService.openForAlert` 넘어짐 분기 한 줄과 `IncidentRepository.markPromptDisplayed` 한 조건을 바꿨다(5.6절). `prompt-displayed` API의 응답 형식은 그대로이고 넘어짐 사건에서 `deadlineExtended`가 `true`일 수 있게 된다.
 
 **#1272(PR #1273)와의 관계.** #1273은 `NotificationType.tracksDeviceReceipt()`(긴급이고 `DATA_ONLY`가 아닌 종류)를 더하고, 그 종류의 실증 참가자 발송 행을 30일 보관 정리에서 뺀다(LLD-0224). `FALL_EMERGENCY`는 `CRITICAL`이고 `PUSH_AND_CENTER`라 자동으로 폰 도착 집계와 참가자 보관 대상에 들어간다. 넘어짐 위급도 심박 위급과 같이 도착을 재고 보관해야 하므로 의도한 동작이다. #1273이 먼저 머지되면 그 PR의 `NotificationTypeTest`「폰 도착을 재는 종류는 셋」 단정(`SAFETY_SELF_CHECK`, `HEART_RATE_EMERGENCY`, `SELF_HELP_REQUESTED`)에 `FALL_EMERGENCY`를 더해 넷으로 고친다. 이 이슈가 먼저 머지되면 #1273 쪽이 넷으로 맞춘다.
 
@@ -415,9 +423,7 @@ PM 답(2026-12-13): 「보호자 앱을 고치기 전에는 넘어짐 보호자 
 - [x] **Q1. 넘어짐 보호자 알림 문구.** 닫음(PM 답 2026-12-13). 문구는 3.1절, 코드 `S04-FALL`, `S06-FALL`은 PM이 주지 않아 카탈로그 규칙으로 정했다(3.1절 근거).
 - [x] **Q2. 보호자 앱이 새 알림 종류를 받으면 어떻게 처리하는지(앱 담당 답 2026-12-13, 위듀케어 `3b6dff3` 코드로 확인).** 닫음. 결론: 모르는 종류는 무시하지 않고 일반 알림으로 뜨며, 탭하면 `deepLink`(`/location?seniorId=`)로 그 어르신 위치 화면이 열린다. 위급 화면과 보호자 대응 기록은 `notificationType == HEART_RATE_EMERGENCY`에만 묶여 있어 `FALL_EMERGENCY`에는 나가지 않고, 2차가 늘 전원에게 간다(3.3, 3.4절). 서버 계약은 새 종류 `FALL_EMERGENCY`, `deepLink` `/location?seniorId={seniorId}`, data는 3.2절로 확정한다. 앱 수정 내용은 3.5절이다.
   - 남은 것: 앱 대응(3.5절) 배포 일정(답할 사람: 앱 담당, PM이 따로 알려 준다고 함). 배포된 앱이 `3b6dff3`과 같은지는 미확인. 답 전 동작: 이 PR을 병합하지 않는다(8.3절).
-- [ ] **Q3. 넘어짐 응답 마감을 심박처럼 「확인 화면이 뜬 시각 기준」으로 맞출지(답할 사람: 사용자).** 앱 질문은 닫혔다. 어르신 앱(`163578c`)은 사건 종류를 가리지 않고 확인 화면을 열면서 `prompt-displayed`를 `via: PHONE`으로 보내고, 서버가 돌려준 `respondByMs`로 남은 시간을 다시 그린다(5.6절). 화면을 연 뒤 보내려고 한다는 뜻이고 서버 접수까지 확인된 것은 아니다. 서버는 넘어짐 사건의 이 신호를 기록하지도 마감에 쓰지도 않는다(`markPromptDisplayed`가 심박만).
-  - 권고: 심박 규칙(처음 90초, 화면이 뜨면 그때부터 60초, 상한 150초 직전)으로 맞춘다. 근거는 5.6절: 60초 고정에서는 푸시가 늦게 닿은 어르신이 화면을 보기 전에 방장에게 1차가 나가고 앱 화면은 열리자마자 「응답 없음」이 된다. 변경은 조건 두 개다. 대가는 화면이 안 뜨면 1차가 30초, 늦게 뜨면 최대 90초 늦어지는 것이다.
-  - 답 전 동작: 지금처럼 60초 고정으로 구현한다(AC13 앞 문장).
+- [x] **Q3. 넘어짐 응답 마감을 심박처럼 「확인 화면이 뜬 시각 기준」으로 맞출지.** 결정(2026-12-13, 사용자): 심박 규칙으로 맞춘다. 처음 90초, 화면이 뜨면 그때부터 60초, 상한 150초 직전. 구현과 근거는 5.6절, 인수조건은 AC13이다. 어르신 앱은 고치지 않아도 된다(5.6절).
 - [x] **Q4. 「도움 요청」의 뜻과 워치 도움 요청.** 닫음(PM 답 2026-12-13). 알림 조건은 「제한 시간 안에 괜찮다고 답하지 않음」 하나다. 확인 화면은 그대로, 워치 도움 요청 버튼은 지금처럼 별개 사건이고, 넘어짐 확인 중 워치 버튼을 누르면 보호자가 두 알림을 다 받는 것을 실증에서 받아들인다. 넘어짐 사건에 `HELP`가 들어오는 서버 입구와 그때의 동작은 5.1절이다(알림 시각은 무응답과 같다). 워치 앱이 사건 응답 API로 `HELP`를 보내는지는 미확인으로 남는다.
 - [ ] **Q5. 위듀 확인 화면 문구(답할 사람: 앱 담당, PM).** 어르신 앱(`163578c`) 확인 화면 본문은 `lib/feature/safety_check/widget/safety_check_content.dart`에 「평소와 다른 심박이 감지됐어요.」, 「괜찮으시다면 정해진 시간 안에 버튼을 눌러주세요. 응답이 없을 경우 보호자분께 안부를 전해드려요.」로 박혀 있고 사건 종류를 보지 않는다(코드로 확인). 넘어짐 사건에도 이 심박 문구가 뜬다. 서버 푸시 문구는 넘어짐용(「괜찮으세요?」)이다. 서버 변경은 없다.
   - 답 전 동작(제안): 서버는 그대로. 앱이 사건 종류로 문구를 고르려면 서버가 확인 푸시 data에 사건 종류를 실어야 하는데 지금은 싣지 않는다(`selfCheckMessage`). 앱 담당이 필요하다고 하면 후속 이슈로 `kind` 키를 더한다.

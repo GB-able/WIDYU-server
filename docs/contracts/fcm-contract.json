@@ -237,6 +237,43 @@
         }
       }
     },
+    "FALL_EMERGENCY" : {
+      "recipients" : [ "GUARDIAN" ],
+      "delivery" : "PUSH_AND_CENTER",
+      "priority" : "CRITICAL",
+      "presentation" : "MODAL",
+      "channel" : "widyu_safety_channel",
+      "appMustHandle" : true,
+      "deepLinks" : {
+        "GUARDIAN" : [ "/location?seniorId={seniorId}" ]
+      },
+      "keys" : {
+        "decisionId" : {
+          "idKind" : "DECISION_ID",
+          "presence" : "REQUIRED"
+        },
+        "deliveryStage" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        },
+        "entityId" : {
+          "idKind" : "INCIDENT_REF",
+          "presence" : "REQUIRED"
+        },
+        "safetyEventId" : {
+          "idKind" : "INCIDENT_REF",
+          "presence" : "REQUIRED"
+        },
+        "seniorId" : {
+          "idKind" : "MEMBER_ID",
+          "presence" : "REQUIRED"
+        },
+        "seniorName" : {
+          "idKind" : "NONE",
+          "presence" : "REQUIRED"
+        }
+      }
+    },
     "FAMILY_LEADER_CHANGED" : {
       "recipients" : [ "SENIOR", "GUARDIAN" ],
       "delivery" : "PUSH_AND_CENTER",

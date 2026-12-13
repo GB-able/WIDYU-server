@@ -119,7 +119,8 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
                    i.respondByMs = :newRespondByMs
              WHERE i.incidentRef = :incidentRef
                AND i.memberId = :memberId
-               AND i.kind = com.widyu.incident.IncidentKind.HR_ANOMALY
+               AND i.kind IN (com.widyu.incident.IncidentKind.HR_ANOMALY,
+                              com.widyu.incident.IncidentKind.FALL_SUSPECTED)
                AND i.promptDisplayedAtMs IS NULL
                AND i.response IS NULL
                AND i.state = com.widyu.incident.IncidentState.CHECKING
@@ -173,6 +174,13 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
                         AND i.state = com.widyu.incident.IncidentState.OPEN
                         AND i.situationEndedAtMs IS NULL
                         AND i.initialAlertSentAtMs IS NULL
+                        AND i.respondByMs < :nowMs)
+                    OR (i.kind = com.widyu.incident.IncidentKind.FALL_SUSPECTED
+                        AND i.state IN (com.widyu.incident.IncidentState.OPEN,
+                                        com.widyu.incident.IncidentState.CHECKING,
+                                        com.widyu.incident.IncidentState.ESCALATED)
+                        AND i.situationEndedAtMs IS NULL
+                        AND i.initialAlertSentAtMs IS NULL
                         AND i.respondByMs < :nowMs))
              ORDER BY i.id
             """)
@@ -184,7 +192,8 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
             UPDATE Incident i
                SET i.state = com.widyu.incident.IncidentState.ESCALATED
              WHERE i.id = :id
-               AND i.kind = com.widyu.incident.IncidentKind.HR_ANOMALY
+               AND i.kind IN (com.widyu.incident.IncidentKind.HR_ANOMALY,
+                              com.widyu.incident.IncidentKind.FALL_SUSPECTED)
                AND i.state IN (com.widyu.incident.IncidentState.OPEN,
                                com.widyu.incident.IncidentState.CHECKING)
                AND i.respondByMs < :nowMs
@@ -199,8 +208,9 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
                    i.secondAlertDueAtMs = :nowMs + 180000
              WHERE i.id = :id
                AND i.initialAlertSentAtMs IS NULL
-               AND (i.kind = com.widyu.incident.IncidentKind.HR_ANOMALY
-                    OR i.kind = com.widyu.incident.IncidentKind.SELF_HELP_REQUEST)
+               AND i.kind IN (com.widyu.incident.IncidentKind.HR_ANOMALY,
+                              com.widyu.incident.IncidentKind.SELF_HELP_REQUEST,
+                              com.widyu.incident.IncidentKind.FALL_SUSPECTED)
                AND i.state IN (com.widyu.incident.IncidentState.OPEN,
                                com.widyu.incident.IncidentState.CHECKING,
                                com.widyu.incident.IncidentState.ESCALATED)
@@ -215,7 +225,8 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
             SELECT i.id FROM Incident i
              WHERE i.id > :afterId
                AND i.kind IN (com.widyu.incident.IncidentKind.HR_ANOMALY,
-                              com.widyu.incident.IncidentKind.SELF_HELP_REQUEST)
+                              com.widyu.incident.IncidentKind.SELF_HELP_REQUEST,
+                              com.widyu.incident.IncidentKind.FALL_SUSPECTED)
                AND i.secondAlertDueAtMs <= :nowMs
                AND i.secondAlertSentAtMs IS NULL
                AND i.secondAlertCancelledAtMs IS NULL
@@ -228,7 +239,8 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
             UPDATE Incident i SET i.secondAlertSentAtMs = :nowMs
              WHERE i.id = :id
                AND i.kind IN (com.widyu.incident.IncidentKind.HR_ANOMALY,
-                              com.widyu.incident.IncidentKind.SELF_HELP_REQUEST)
+                              com.widyu.incident.IncidentKind.SELF_HELP_REQUEST,
+                              com.widyu.incident.IncidentKind.FALL_SUSPECTED)
                AND i.state IN (com.widyu.incident.IncidentState.OPEN,
                                com.widyu.incident.IncidentState.CHECKING,
                                com.widyu.incident.IncidentState.ESCALATED)
@@ -249,7 +261,8 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
                AND i.state IN (com.widyu.incident.IncidentState.OPEN,
                                com.widyu.incident.IncidentState.CHECKING,
                                com.widyu.incident.IncidentState.ESCALATED)
-               AND (i.kind = com.widyu.incident.IncidentKind.SELF_HELP_REQUEST
+               AND (i.kind IN (com.widyu.incident.IncidentKind.SELF_HELP_REQUEST,
+                               com.widyu.incident.IncidentKind.FALL_SUSPECTED)
                     OR COALESCE(i.lastDetectedAtMs, i.openedAtMs) + :windowMs > :nowMs)
             """)
     int cancelSecondAlertIfPending(@Param("id") Long id, @Param("nowMs") long nowMs,
@@ -278,16 +291,4 @@ public interface IncidentRepository extends JpaRepository<Incident, Long> {
             """)
     int cancelHelpRequest(@Param("incidentRef") String incidentRef, @Param("memberId") Long memberId,
             @Param("nowMs") long nowMs);
-
-    /** 낙상 판정 경로는 이 PR에서 보호자 알림 순서를 바꾸지 않는다. */
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("""
-            UPDATE Incident i
-               SET i.state = com.widyu.incident.IncidentState.ESCALATED
-             WHERE i.kind = com.widyu.incident.IncidentKind.FALL_SUSPECTED
-               AND i.state IN (com.widyu.incident.IncidentState.OPEN,
-                               com.widyu.incident.IncidentState.CHECKING)
-               AND i.respondByMs < :nowMs
-            """)
-    int escalateFallTimedOut(@Param("nowMs") long nowMs);
 }

@@ -2,6 +2,7 @@ package com.widyu.fcm.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -69,6 +70,22 @@ class FcmOutboxTransactionsTest {
         then(decisions).should().markDeliveredIfFirst(
                 eq(DECISION_ID), eq("fcm-7"), alertAtMs.capture());
         assertThat(alertAtMs.getValue()).isPositive();
+    }
+
+    @Test
+    @DisplayName("넘어짐 위급 알림 전송이 성공하면 그 넘어짐 판정에 알림 도달 사실이 채워진다")
+    void 넘어짐_위급_알림_전송이_성공하면_그_넘어짐_판정에_알림_도달_사실이_채워진다() {
+        // given
+        FcmOutbox row = row("dec-fall");
+        ReflectionTestUtils.setField(row, "notificationType", NotificationType.FALL_EMERGENCY);
+        given(outbox.lockById(ROW_ID)).willReturn(Optional.of(row));
+
+        // when
+        transactions().finish(delivery(), FcmTransport.Result.delivered());
+
+        // then
+        assertThat(row.getState()).isEqualTo(FcmOutbox.State.SENT);
+        then(decisions).should().markDeliveredIfFirst(eq("dec-fall"), eq("fcm-7"), anyLong());
     }
 
     @Test
@@ -360,6 +377,25 @@ class FcmOutboxTransactionsTest {
         assertThat(selfHelpDelivery).isNotNull();
         assertThat(general.getState()).isEqualTo(FcmOutbox.State.CLAIMED);
         assertThat(selfHelp.getState()).isEqualTo(FcmOutbox.State.CLAIMED);
+        then(redis).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("넘어짐 위급 행은 저하 경로 표식을 보지 않고 선점한다")
+    void 넘어짐위급_행은_저하경로_표식을_보지_않고_선점한다() {
+        // given
+        FcmOutbox fall = pendingEmergency(NotificationType.FALL_EMERGENCY);
+        given(outbox.lockById(ROW_ID)).willReturn(Optional.of(fall));
+        given(eligibility.eligible(fall)).willReturn(true);
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+
+        // when
+        FcmDelivery delivery = transactions(meterRegistry).claim(ROW_ID);
+
+        // then
+        assertThat(delivery).isNotNull();
+        assertThat(fall.getState()).isEqualTo(FcmOutbox.State.CLAIMED);
+        assertThat(meterRegistry.counter("fcm.degraded.deduped").count()).isZero();
         then(redis).shouldHaveNoInteractions();
     }
 
