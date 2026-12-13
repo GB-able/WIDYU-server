@@ -45,8 +45,9 @@ public class Stage0SampleBuffer {
     static final long MIN_MS = 1_577_836_800_000L;
     /** ver3 STAGE0_MAX_FUTURE_S 기본값. */
     static final long MAX_FUTURE_MS = 600_000L;
+    /** 한 요청이 싣는 구간 상한(AI 담당 답: 요청당 60초 이하). ver3가 멈췄다 돌아오면 밀린 표본을 60초씩 따라잡는다. */
+    static final long MAX_REQUEST_SPAN_MICROS = 60_000_000L;
     private static final String NO_CONTACT = "NO_CONTACT";
-    private static final String UNRELIABLE = "UNRELIABLE";
     private static final double MG_PER_G = 1000.0;
     private static final double MICROS_PER_SECOND = 1_000_000.0;
     private static final long NANOS_PER_MICRO = 1_000L;
@@ -89,7 +90,7 @@ public class Stage0SampleBuffer {
      * @param batchStartMs 저장에 쓴 묶음 측정 시작 시각. 착용 행의 시각이다
      */
     public void addWatchImu(Long memberId, SensorBatchRequest.Clock deviceClock, SensorBatchRequest.Axis acc,
-                            long batchStartMs, Boolean onBody) {
+                            long batchStartMs, Boolean onBody, String wearState) {
         if (!configured) {
             return;
         }
@@ -98,7 +99,7 @@ public class Stage0SampleBuffer {
             if (acc != null) {
                 addAcc(pending, deviceClock, acc);
             }
-            addWorn(pending, batchStartMs, onBody);
+            addWorn(pending, batchStartMs, onBody, wearState);
             apply(memberId, pending);
         } catch (Exception e) {
             warn(memberId, e);
@@ -106,17 +107,18 @@ public class Stage0SampleBuffer {
     }
 
     /** 저장된 심박 묶음의 모든 표본({@code NO_CONTACT} 포함)과 착용 한 행(LLD-0220 4.3, 4.4). */
-    public void addHeartRate(Long memberId, List<HeartRateBatchRequest.Sample> samples, Boolean onBody) {
+    public void addHeartRate(Long memberId, List<HeartRateBatchRequest.Sample> samples, Boolean onBody,
+                             String wearState) {
         if (!configured) {
             return;
         }
         try {
             Pending pending = new Pending(clock.millis());
             for (HeartRateBatchRequest.Sample sample : samples) {
-                pending.addMillis(Stream.HR, sample.tsMs(), bpmOf(sample), contactOf(sample), sample.accuracy());
+                pending.addMillis(Stream.HR, sample.tsMs(), sample.bpm(), contactOf(sample), sample.accuracy());
             }
             if (!samples.isEmpty()) {
-                addWorn(pending, samples.get(0).tsMs(), onBody);
+                addWorn(pending, samples.get(0).tsMs(), onBody, wearState);
             }
             apply(memberId, pending);
         } catch (Exception e) {
@@ -146,13 +148,18 @@ public class Stage0SampleBuffer {
     }
 
     /**
-     * {@code max(보낸 until, cutoffCandidateMicros)}보다 이른 표본을 복사한다. 표본은 버퍼에 남는다.
-     * 회원 항목이 없으면 null이다.
+     * cutoff보다 이른 표본을 복사한다. 표본은 버퍼에 남는다. 회원 항목이 없으면 null이다.
+     * cutoff는 {@code cutoffCandidateMicros}(지금 − wait)이되, 한 요청이 60초를 넘지 않게 「버퍼에서 가장 이른 표본 + 60초」로
+     * 줄이고, 보낸 until보다 내려가지 않게 한다.
      */
     Snapshot snapshot(Long memberId, long cutoffCandidateMicros) {
         Snapshot[] taken = new Snapshot[1];
         members.computeIfPresent(memberId, (id, buffer) -> {
             long cutoff = cutoffCandidateMicros;
+            Long earliest = buffer.earliestMicros();
+            if (earliest != null && earliest + MAX_REQUEST_SPAN_MICROS < cutoff) {
+                cutoff = earliest + MAX_REQUEST_SPAN_MICROS;
+            }
             if (buffer.sentUntilMicros != null && buffer.sentUntilMicros > cutoff) {
                 cutoff = buffer.sentUntilMicros;
             }
@@ -296,24 +303,35 @@ public class Stage0SampleBuffer {
         }
     }
 
-    /** 제안: 착용은 묶음의 {@code on_body}만 본다. {@code wear_state}는 AI 담당 답이 오면 반영한다(LLD-0220 9절 1번). */
-    private static void addWorn(Pending pending, long batchStartMs, Boolean onBody) {
-        if (onBody == null) {
+    /** 묶음마다 착용 한 행. 값이 정해지지 않으면(UNKNOWN 등) 행을 넣지 않는다(LLD-0220 4.4). */
+    private static void addWorn(Pending pending, long batchStartMs, Boolean onBody, String wearState) {
+        Integer worn = wornOf(onBody, wearState);
+        if (worn == null) {
             return;
-        }
-        int worn = 0;
-        if (onBody) {
-            worn = 1;
         }
         pending.addMillis(Stream.WORN, batchStartMs, worn);
     }
 
-    /** 제안: {@code UNRELIABLE}은 ver2처럼 유효 심박으로 보지 않게 bpm을 비운다(LLD-0220 9절 3번). */
-    private static Integer bpmOf(HeartRateBatchRequest.Sample sample) {
-        if (UNRELIABLE.equals(sample.accuracy())) {
-            return null;
+    /**
+     * AI 담당 답(2026-12-12): {@code wear_state}가 있으면 WORN_VALID, WORN_INVALID는 1, ACTUAL_NOT_WORN, PLANNED_NOT_WORN은 0,
+     * UNKNOWN은 행을 보내지 않는다. 없으면 {@code on_body} 그대로다. 검증기는 이 다섯 값과 null만 받지만, 그 밖의 값이 오면
+     * 추측해 0이나 1로 보내지 않고 행을 뺀다. 착용 행이 없으면 ver3는 착용으로 보아 판정을 끄지 않는다.
+     */
+    static Integer wornOf(Boolean onBody, String wearState) {
+        if (wearState == null) {
+            if (onBody == null) {
+                return null;
+            }
+            if (onBody) {
+                return 1;
+            }
+            return 0;
         }
-        return sample.bpm();
+        return switch (wearState) {
+            case "WORN_VALID", "WORN_INVALID" -> 1;
+            case "ACTUAL_NOT_WORN", "PLANNED_NOT_WORN" -> 0;
+            default -> null;
+        };
     }
 
     private static int contactOf(HeartRateBatchRequest.Sample sample) {
@@ -413,6 +431,16 @@ public class Stage0SampleBuffer {
             for (Stream stream : Stream.values()) {
                 rows.put(stream, new TreeMap<>());
             }
+        }
+
+        private Long earliestMicros() {
+            Long earliest = null;
+            for (TreeMap<Long, List<Object>> streamRows : rows.values()) {
+                if (!streamRows.isEmpty() && (earliest == null || streamRows.firstKey() < earliest)) {
+                    earliest = streamRows.firstKey();
+                }
+            }
+            return earliest;
         }
 
         private boolean isEmpty() {

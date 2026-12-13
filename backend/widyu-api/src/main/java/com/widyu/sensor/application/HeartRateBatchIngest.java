@@ -114,7 +114,7 @@ final class HeartRateBatchIngest {
             return duplicateOrRejectHeartRate(memberId, request, payloadSha256, concurrentlyStored.get());
         }
         // ver3로 보낼 심박(NO_CONTACT 포함, DB에 없는 표본도 여기서는 있다)과 착용. 예외를 던지지 않는다(LLD-0220 5.1).
-        stage0SampleBuffer.addHeartRate(memberId, samples, request.onBody());
+        stage0SampleBuffer.addHeartRate(memberId, samples, request.onBody(), request.wearState());
         return loggedHeartRate(memberId, request, outcome.aiSkipped(), SensorBatchResult.STORED);
     }
 

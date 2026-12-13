@@ -39,8 +39,8 @@ class Stage0SampleBufferTest {
 
         // when
         buffer.addWatchImu(MEMBER_ID, deviceClock(NOW_MS), acc("1000000000", List.of(), List.of(List.of(0, 0, 1000))),
-                NOW_MS, true);
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS, "HIGH")), true);
+                NOW_MS, true, null);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS, "HIGH")), true, null);
         buffer.addLocation(MEMBER_ID, NOW_MS, 1.0, 5.0);
 
         // then
@@ -59,7 +59,7 @@ class Stage0SampleBufferTest {
         // when
         buffer.addWatchImu(MEMBER_ID, deviceClock(anchorEpochMs),
                 acc("1001500000", List.of(20_000_000L), List.of(List.of(0, 0, 1000), List.of(12, -998, 31))),
-                batchStartMs, true);
+                batchStartMs, true, null);
 
         // then
         Snapshot snapshot = buffer.snapshot(MEMBER_ID, CUTOFF_ALL);
@@ -72,18 +72,19 @@ class Stage0SampleBufferTest {
     }
 
     @Test
-    @DisplayName("심박을 넣으면 NO_CONTACT만 contact 0이고 UNRELIABLE은 bpm을 비운다")
-    void 심박을_넣으면_NO_CONTACT만_contact_0이고_UNRELIABLE은_bpm을_비운다() {
+    @DisplayName("심박을 넣으면 NO_CONTACT만 contact 0이고 UNRELIABLE과 심박 0도 받은 bpm 그대로 싣는다")
+    void 심박을_넣으면_NO_CONTACT만_contact_0이고_bpm은_그대로_싣는다() {
         // given
         Stage0SampleBuffer buffer = buffer(new MutableClock(NOW_MS));
         List<HeartRateBatchRequest.Sample> samples = List.of(
                 hr(72, NOW_MS, "HIGH"),
                 hr(0, NOW_MS + 1_000L, "NO_CONTACT"),
                 hr(0, NOW_MS + 2_000L, "UNRELIABLE"),
-                hr(65, NOW_MS + 3_000L, "UNKNOWN"));
+                hr(65, NOW_MS + 3_000L, "UNKNOWN"),
+                hr(93, NOW_MS + 4_000L, "UNRELIABLE"));
 
         // when
-        buffer.addHeartRate(MEMBER_ID, samples, false);
+        buffer.addHeartRate(MEMBER_ID, samples, false, null);
 
         // then
         Snapshot snapshot = buffer.snapshot(MEMBER_ID, CUTOFF_ALL);
@@ -91,8 +92,9 @@ class Stage0SampleBufferTest {
         assertThat(snapshot.rows(Stream.HR)).containsExactly(
                 Arrays.asList(t0, 72, 1, "HIGH"),
                 Arrays.asList(t0 + 1, 0, 0, "NO_CONTACT"),
-                Arrays.asList(t0 + 2, null, 1, "UNRELIABLE"),
-                Arrays.asList(t0 + 3, 65, 1, "UNKNOWN"));
+                Arrays.asList(t0 + 2, 0, 1, "UNRELIABLE"),
+                Arrays.asList(t0 + 3, 65, 1, "UNKNOWN"),
+                Arrays.asList(t0 + 4, 93, 1, "UNRELIABLE"));
         assertThat(snapshot.rows(Stream.WORN)).containsExactly(Arrays.asList(t0, 0));
     }
 
@@ -122,9 +124,9 @@ class Stage0SampleBufferTest {
 
         // when & then
         assertThatCode(() -> buffer.addWatchImu(MEMBER_ID, deviceClock(NOW_MS),
-                acc("1000000000", List.of(), List.of(List.of(0, 0, 1000), List.of(0, 0, 1000))), NOW_MS, true))
+                acc("1000000000", List.of(), List.of(List.of(0, 0, 1000), List.of(0, 0, 1000))), NOW_MS, true, null))
                 .doesNotThrowAnyException();
-        assertThatCode(() -> buffer.addHeartRate(MEMBER_ID, null, true)).doesNotThrowAnyException();
+        assertThatCode(() -> buffer.addHeartRate(MEMBER_ID, null, true, null)).doesNotThrowAnyException();
     }
 
     @Test
@@ -138,7 +140,7 @@ class Stage0SampleBufferTest {
         buffer.addHeartRate(MEMBER_ID, List.of(
                 hr(70, 1_500_000_000_000L, "HIGH"),
                 hr(71, NOW_MS, "HIGH"),
-                hr(72, NOW_MS + 601_000L, "HIGH")), true);
+                hr(72, NOW_MS + 601_000L, "HIGH")), true, null);
 
         // then
         assertThat(buffer.snapshot(MEMBER_ID, micros(NOW_MS + 700_000L)).rows(Stream.HR))
@@ -175,7 +177,7 @@ class Stage0SampleBufferTest {
         buffer.acknowledge(MEMBER_ID, buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L)));
 
         // when
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS - 16_000L, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS - 16_000L, "HIGH")), true, null);
 
         // then
         assertThat(buffer.snapshot(MEMBER_ID, CUTOFF_ALL).rows(Stream.HR)).isEmpty();
@@ -223,7 +225,7 @@ class Stage0SampleBufferTest {
         // given
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         Stage0SampleBuffer buffer = new Stage0SampleBuffer(properties(URL), registry, new MutableClock(NOW_MS));
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS - 20_000L, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS - 20_000L, "HIGH")), true, null);
 
         // when
         buffer.reject(MEMBER_ID, buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L)));
@@ -240,14 +242,14 @@ class Stage0SampleBufferTest {
         // given
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         Stage0SampleBuffer buffer = new Stage0SampleBuffer(properties(URL), registry, new MutableClock(NOW_MS));
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS - 20_000L, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS - 20_000L, "HIGH")), true, null);
         Snapshot rejected = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L));
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(71, NOW_MS - 18_000L, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(71, NOW_MS - 18_000L, "HIGH")), true, null);
 
         // when
         buffer.reject(MEMBER_ID, rejected);
         // ver3는 400이면 until을 옮기지 않으므로 거절된 구간 안의 표본도 아직 보낼 수 있다
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS - 17_000L, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS - 17_000L, "HIGH")), true, null);
 
         // then
         Snapshot next = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 10_000L));
@@ -271,7 +273,7 @@ class Stage0SampleBufferTest {
         }
 
         // when
-        buffer.addHeartRate(MEMBER_ID, samples, true);
+        buffer.addHeartRate(MEMBER_ID, samples, true, null);
 
         // then
         List<List<Object>> rows = buffer.snapshot(MEMBER_ID, CUTOFF_ALL).rows(Stream.HR);
@@ -287,8 +289,8 @@ class Stage0SampleBufferTest {
         Stage0SampleBuffer buffer = buffer(new MutableClock(NOW_MS));
 
         // when
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS, "HIGH")), true);
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS, "HIGH")), true, null);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, NOW_MS, "HIGH")), true, null);
 
         // then
         assertThat(buffer.snapshot(MEMBER_ID, CUTOFF_ALL).rows(Stream.HR)).hasSize(1);
@@ -345,7 +347,7 @@ class Stage0SampleBufferTest {
 
         // when: 첫 표본(착용 행 시각)은 보낸 until 뒤, 둘째 표본은 앞이라 late다
         buffer.addHeartRate(MEMBER_ID, List.of(hr(70, sentUntilMs + 1_000L, "HIGH"),
-                hr(71, sentUntilMs - 1_000L, "HIGH")), true);
+                hr(71, sentUntilMs - 1_000L, "HIGH")), true, null);
 
         // then
         assertThat(count(registry, "hr", "sent")).isEqualTo(1.0);
@@ -363,13 +365,13 @@ class Stage0SampleBufferTest {
 
         // when
         buffer.addLocation(MEMBER_ID, overflowing, 1.0, 5.0);
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, overflowing, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(70, overflowing, "HIGH")), true, null);
         buffer.addWatchImu(MEMBER_ID, deviceClock(overflowing),
                 acc("1000000000", List.of(20_000_000L), List.of(List.of(0, 0, 1000), List.of(0, 0, 1000))),
-                NOW_MS, true);
+                NOW_MS, true, null);
         buffer.addWatchImu(MEMBER_ID, deviceClock(NOW_MS),
                 acc(String.valueOf(Long.MAX_VALUE), List.of(20_000_000L), List.of(List.of(0, 0, 1000),
-                        List.of(0, 0, 1000))), NOW_MS, true);
+                        List.of(0, 0, 1000))), NOW_MS, true, null);
 
         // then
         Snapshot snapshot = buffer.snapshot(MEMBER_ID, CUTOFF_ALL);
@@ -393,9 +395,10 @@ class Stage0SampleBufferTest {
         for (int i = 0; i < Stage0SampleBuffer.MAX_PER_STREAM; i++) {
             full.add(hr(70, start + i, "HIGH"));
         }
-        buffer.addHeartRate(MEMBER_ID, full, true);
+        buffer.addHeartRate(MEMBER_ID, full, true, null);
+        // cutoff는 가장 이른 표본 + 60초로 줄어든다. 보내는 동안 그 앞에 표본 하나가 들어온다
         Snapshot inFlight = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L));
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(71, NOW_MS - 16_000L, "HIGH")), true);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(71, start + 9_500L, "HIGH")), true, null);
 
         // when
         buffer.acknowledge(MEMBER_ID, inFlight);
@@ -404,6 +407,82 @@ class Stage0SampleBufferTest {
         assertThat(count(registry, "hr", "sent")).isEqualTo(Stage0SampleBuffer.MAX_PER_STREAM);
         assertThat(count(registry, "hr", "overflow")).isEqualTo(1.0);
         assertThat(count(registry, "hr", "late")).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("착용 값은 wear_state가 있으면 그 값으로, 없으면 on_body로 정하고 UNKNOWN이나 모르는 값은 정하지 않는다")
+    void 착용_값을_wear_state와_on_body로_정한다() {
+        // when & then
+        assertThat(Stage0SampleBuffer.wornOf(false, "WORN_VALID")).isEqualTo(1);
+        assertThat(Stage0SampleBuffer.wornOf(false, "WORN_INVALID")).isEqualTo(1);
+        assertThat(Stage0SampleBuffer.wornOf(true, "ACTUAL_NOT_WORN")).isEqualTo(0);
+        assertThat(Stage0SampleBuffer.wornOf(true, "PLANNED_NOT_WORN")).isEqualTo(0);
+        assertThat(Stage0SampleBuffer.wornOf(true, "UNKNOWN")).isNull();
+        assertThat(Stage0SampleBuffer.wornOf(true, "SOMETHING_NEW")).isNull();
+        assertThat(Stage0SampleBuffer.wornOf(true, null)).isEqualTo(1);
+        assertThat(Stage0SampleBuffer.wornOf(false, null)).isEqualTo(0);
+        assertThat(Stage0SampleBuffer.wornOf(null, null)).isNull();
+    }
+
+    @Test
+    @DisplayName("wear_state가 UNKNOWN인 묶음은 측정 행만 넣고 착용 행은 넣지 않는다")
+    void wear_state가_UNKNOWN인_묶음은_착용_행을_넣지_않는다() {
+        // given
+        Stage0SampleBuffer buffer = buffer(new MutableClock(NOW_MS));
+
+        // when
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS, "HIGH")), true, "UNKNOWN");
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(73, NOW_MS + 1_000L, "HIGH")), true, "ACTUAL_NOT_WORN");
+        buffer.addWatchImu(MEMBER_ID, deviceClock(NOW_MS + 2_000L),
+                acc("1000000000", List.of(), List.of(List.of(0, 0, 1000))), NOW_MS + 2_000L, false, "WORN_VALID");
+
+        // then
+        Snapshot snapshot = buffer.snapshot(MEMBER_ID, CUTOFF_ALL);
+        double t0 = NOW_MS / 1_000.0;
+        assertThat(snapshot.rows(Stream.HR)).hasSize(2);
+        assertThat(snapshot.rows(Stream.WORN)).containsExactly(
+                Arrays.asList(t0 + 1, 0),
+                Arrays.asList(t0 + 2, 1));
+    }
+
+    @Test
+    @DisplayName("밀린 표본이 60초를 넘으면 한 요청에 가장 이른 표본부터 60초만 싣고 다음 요청이 이어서 싣는다")
+    void 밀린_표본은_한_요청에_60초씩_싣는다() {
+        // given: ver3가 멈췄다 돌아와 3분 치가 밀렸다
+        Stage0SampleBuffer buffer = buffer(new MutableClock(NOW_MS));
+        long start = NOW_MS - 200_000L;
+        for (int second = 0; second < 180; second++) {
+            buffer.addLocation(MEMBER_ID, start + second * 1_000L, 1.0, 5.0);
+        }
+
+        // when
+        Snapshot first = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L));
+        buffer.acknowledge(MEMBER_ID, first);
+        Snapshot second = buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L));
+
+        // then
+        assertThat(first.cutoffMicros()).isEqualTo(micros(start + 60_000L));
+        assertThat(first.rows(Stream.GPS)).hasSize(60);
+        assertThat(second.cutoffMicros()).isEqualTo(micros(start + 120_000L));
+        assertThat(second.rows(Stream.GPS)).hasSize(60);
+        assertThat(second.rows(Stream.GPS).get(0).get(0)).isEqualTo((start + 60_000L) / 1_000.0);
+    }
+
+    @Test
+    @DisplayName("60초 상한으로 줄인 cutoff도 보낸 until보다 내려가지 않는다")
+    void 줄인_cutoff도_보낸_until보다_내려가지_않는다() {
+        // given: until은 지금 − 15초까지 갔는데 그보다 이른 표본이 버퍼에 남을 수는 없다. 표본이 없으면 until을 지킨다
+        Stage0SampleBuffer buffer = buffer(new MutableClock(NOW_MS));
+        buffer.addLocation(MEMBER_ID, NOW_MS - 20_000L, 1.0, 5.0);
+        buffer.acknowledge(MEMBER_ID, buffer.snapshot(MEMBER_ID, micros(NOW_MS - 15_000L)));
+        buffer.addLocation(MEMBER_ID, NOW_MS - 14_000L, 1.0, 5.0);
+
+        // when
+        Snapshot next = buffer.snapshot(MEMBER_ID, micros(NOW_MS + 100_000L));
+
+        // then: 가장 이른 표본(지금 − 14초) + 60초
+        assertThat(next.cutoffMicros()).isEqualTo(micros(NOW_MS + 46_000L));
+        assertThat(next.cutoffMicros()).isGreaterThan(micros(NOW_MS - 15_000L));
     }
 
     private static Stage0SampleBuffer buffer(MutableClock clock) {

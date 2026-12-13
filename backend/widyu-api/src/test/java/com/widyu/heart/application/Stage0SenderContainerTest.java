@@ -63,8 +63,8 @@ class Stage0SenderContainerTest {
         for (int second = 0; second < SECONDS; second++) {
             long batchStartMs = startMs + second * 1_000L;
             clock.set(batchStartMs + 1_000L);
-            buffer.addWatchImu(memberId, deviceClock(batchStartMs), oneSecondOfAcc(second), batchStartMs, true);
-            buffer.addHeartRate(memberId, List.of(hr(70 + (second % 5), batchStartMs + 500L, "HIGH")), true);
+            buffer.addWatchImu(memberId, deviceClock(batchStartMs), oneSecondOfAcc(second), batchStartMs, true, null);
+            buffer.addHeartRate(memberId, List.of(hr(70 + (second % 5), batchStartMs + 500L, "HIGH")), true, null);
             buffer.addLocation(memberId, batchStartMs + 200L, 0.8, 12.0);
             if ((second + 1) % (CYCLE_MS / 1_000L) == 0) {
                 sender.sendCycle();
@@ -72,7 +72,7 @@ class Stage0SenderContainerTest {
         }
         double judgedBeforeLate = judgedUntil(restTemplate, objectMapper, url, memberId);
         // 이미 보낸 구간(시작 직후)의 심박을 늦게 넣는다
-        buffer.addHeartRate(memberId, List.of(hr(80, startMs + 3_000L, "HIGH")), true);
+        buffer.addHeartRate(memberId, List.of(hr(80, startMs + 3_000L, "HIGH")), true, null);
         clock.set(startMs + (SECONDS + 20) * 1_000L);
         sender.sendCycle();
         double judgedAfter = judgedUntil(restTemplate, objectMapper, url, memberId);

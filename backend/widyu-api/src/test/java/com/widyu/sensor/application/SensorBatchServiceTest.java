@@ -308,7 +308,7 @@ class SensorBatchServiceTest {
         ArgumentCaptor<SensorBatchRequest.Axis> acc = ArgumentCaptor.forClass(SensorBatchRequest.Axis.class);
         ArgumentCaptor<Long> startMs = ArgumentCaptor.forClass(Long.class);
         then(stage0SampleBuffer).should().addWatchImu(eq(MEMBER_ID), any(SensorBatchRequest.Clock.class),
-                acc.capture(), startMs.capture(), eq(true));
+                acc.capture(), startMs.capture(), eq(true), isNull());
         assertThat(acc.getValue().n()).isEqualTo(3);
         assertThat(startMs.getValue()).isEqualTo(savedBatch().getMeasuredAtStartMs());
     }
@@ -334,7 +334,7 @@ class SensorBatchServiceTest {
         // then
         assertThat(phoneResponse.result()).isEqualTo(SensorBatchResult.STORED);
         assertThat(duplicateResponse.result()).isEqualTo(SensorBatchResult.DUPLICATE);
-        then(stage0SampleBuffer).should(never()).addWatchImu(any(), any(), any(), anyLong(), any());
+        then(stage0SampleBuffer).should(never()).addWatchImu(any(), any(), any(), anyLong(), any(), any());
     }
 
     @Test
@@ -1549,7 +1549,7 @@ class SensorBatchServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<java.util.List<com.widyu.sensor.dto.request.HeartRateBatchRequest.Sample>> sent =
                 ArgumentCaptor.forClass(java.util.List.class);
-        then(stage0SampleBuffer).should().addHeartRate(eq(MEMBER_ID), sent.capture(), eq(true));
+        then(stage0SampleBuffer).should().addHeartRate(eq(MEMBER_ID), sent.capture(), eq(true), isNull());
         assertThat(sent.getValue()).extracting(com.widyu.sensor.dto.request.HeartRateBatchRequest.Sample::accuracy)
                 .containsExactly("HIGH", "NO_CONTACT");
     }
@@ -1568,7 +1568,7 @@ class SensorBatchServiceTest {
 
         // then
         assertThat(response.result()).isEqualTo(SensorBatchResult.DUPLICATE);
-        then(stage0SampleBuffer).should(never()).addHeartRate(any(), any(), any());
+        then(stage0SampleBuffer).should(never()).addHeartRate(any(), any(), any(), any());
     }
 
     private SensorBatchService service() {

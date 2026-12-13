@@ -71,9 +71,9 @@ class Stage0SenderTest {
         Stage0SampleBuffer buffer = buffer(clock, new SimpleMeterRegistry());
         long anchorEpochMs = NOW_MS - 20_000L;
         buffer.addWatchImu(MEMBER_ID, deviceClock(anchorEpochMs),
-                acc("1000000000", List.of(), List.of(List.of(0, 0, 1000))), anchorEpochMs, true);
+                acc("1000000000", List.of(), List.of(List.of(0, 0, 1000))), anchorEpochMs, true, null);
         buffer.addHeartRate(MEMBER_ID, List.of(hr(72, NOW_MS - 19_000L, "HIGH"), hr(73, NOW_MS - 1_000L, "HIGH")),
-                true);
+                true, null);
         buffer.addLocation(MEMBER_ID, NOW_MS - 18_000L, 1.2, 8.0);
         given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(OK_BODY));
 
@@ -332,8 +332,8 @@ class Stage0SenderTest {
         Stage0SampleBuffer buffer = buffer(clock, new SimpleMeterRegistry());
         long anchorEpochMs = NOW_MS - 20_000L;
         buffer.addWatchImu(MEMBER_ID, deviceClock(anchorEpochMs),
-                acc("1000000000", List.of(), List.of(List.of(1234, 0, 0))), anchorEpochMs, true);
-        buffer.addHeartRate(MEMBER_ID, List.of(hr(187, NOW_MS - 19_000L, "HIGH")), true);
+                acc("1000000000", List.of(), List.of(List.of(1234, 0, 0))), anchorEpochMs, true, null);
+        buffer.addHeartRate(MEMBER_ID, List.of(hr(187, NOW_MS - 19_000L, "HIGH")), true, null);
         buffer.addLocation(MEMBER_ID, NOW_MS - 18_000L, 9.87, 6.54);
         given(restTemplate.postForEntity(eq(INGEST_URL), any(HttpEntity.class), eq(String.class))).willReturn(ResponseEntity.ok(OK_BODY));
 

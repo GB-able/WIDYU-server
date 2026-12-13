@@ -318,7 +318,7 @@ public class SensorBatchService {
             // ver3로 보낼 워치 가속과 착용. 예외를 던지지 않는다(LLD-0220 5.1).
             if (STREAM_WATCH.equals(request.stream())) {
                 stage0SampleBuffer.addWatchImu(memberId, request.clock(), request.acc(),
-                        validatedBatch.measuredTimeRange().startMs(), request.onBody());
+                        validatedBatch.measuredTimeRange().startMs(), request.onBody(), request.wearState());
             }
         } catch (DataIntegrityViolationException e) {
             // UK 경합이면 같은 batch_id 행이 이미 있다. FK 오류나 스키마 불일치까지 DUPLICATE로

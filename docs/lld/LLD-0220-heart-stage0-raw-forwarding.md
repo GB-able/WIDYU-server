@@ -62,7 +62,7 @@ AI 저장소 `HearRate_ver3/app.py`, `stage0_engine.py`, `README.md`(2026-12-12 
   "fs_nominal": 50.0,
   "local_offset_s": 32400,
   "acc":  [[1795999985.012345, 0.012, -0.998, 0.031], [1795999985.032345, 0.010, -1.001, 0.029]],
-  "hr":   [[1795999986.0, 72, 1, "HIGH"], [1795999987.0, 0, 0, "NO_CONTACT"], [1795999988.0, null, 1, "UNRELIABLE"]],
+  "hr":   [[1795999986.0, 72, 1, "HIGH"], [1795999987.0, 0, 0, "NO_CONTACT"], [1795999988.0, 0, 1, "UNRELIABLE"]],
   "worn": [[1795999985.0, 1]],
   "gps":  [[1795999990.5, 1.2, 8.0]]
 }
@@ -75,8 +75,8 @@ AI 저장소 `HearRate_ver3/app.py`, `stage0_engine.py`, `README.md`(2026-12-12 
 | `fs_nominal` | number | `SensorProperties.config().accFsHz()`(기본 50). 매 요청 싣는다. ver3는 처음 값만 쓰고 다르면 `fs_nominal_differs` 경고만 낸다 |
 | `local_offset_s` | 32400 | 상수. 회원 시간대 칸이 없고 서버는 심박 시각을 `Asia/Seoul`로 환산한다(`HeartRateAnomalyDetector.HEART_RATE_ZONE`). 한국 표준시는 일광 절약 시간이 없다 |
 | `acc` | `[t, x, y, z]` | `imu_watch` 묶음의 `acc.mg` 각 축 ÷ 1000(g). `t`는 4.2절 |
-| `hr` | `[t, bpm, contact, accuracy]` | 심박 묶음 표본. `t = ts_ms / 1000`. `contact`, `bpm`은 4.3절(제안) |
-| `worn` | `[t, worn]` | 워치 묶음(`imu_watch`, `hr`)마다 한 행. 4.4절(제안) |
+| `hr` | `[t, bpm, contact, accuracy]` | 심박 묶음 표본. `t = ts_ms / 1000`. `contact`, `bpm`은 4.3절 |
+| `worn` | `[t, worn]` | 워치 묶음(`imu_watch`, `hr`)마다 한 행(값이 정해지지 않으면 없음). 4.4절 |
 | `gps` | `[t, speed_mps, acc_m]` | v2 위치의 `ts_ms / 1000`, `speed_mps`, `accuracy_m`. 좌표는 싣지 않는다. 4.5절 |
 
 빈 스트림은 빈 배열이다. 행은 스트림마다 시각 오름차순이고 같은 시각은 하나다.
@@ -147,20 +147,29 @@ x, y, z   = mg[i][0..2] / 1000.0
 
 `ActivityStateService.sumByWindow`가 같은 식을 밀리초로 쓴다. 50Hz 표본 간격(20ms)보다 충분히 작은 단위면 되므로 마이크로초로 둔다.
 
-### 4.3 심박 행(제안, 9절 3번 답이 오면 고친다)
+### 4.3 심박 행(결정, 2026-12-12 AI 담당 답)
 
 | 표본 정확도 | `bpm` | `contact` | `accuracy` |
 | --- | --- | --- | --- |
 | `NO_CONTACT` | 받은 값(검사상 0) | 0 | `"NO_CONTACT"` |
-| `UNRELIABLE` | null | 1 | `"UNRELIABLE"` |
+| `UNRELIABLE` | 받은 값(0 포함) | 1 | `"UNRELIABLE"` |
 | `HIGH`, `MEDIUM`, `LOW`, `UNKNOWN` | 받은 값 | 1 | 받은 값 |
 
-`UNRELIABLE`을 null로 보내는 이유: ver2 경로는 이 표본을 판정에 넣지 않는다(`HeartRateBatchService.isAiTarget`). 값을 그대로 보내면 ver3가 유효 심박으로 센다. null이면 ver3는 「닿아 있는데 유효 심박 없음」으로 본다. `NO_CONTACT` 표본은 DB(`heart_rate_event`)에 없고 수신 중 메모리와 S3 원문에만 있으므로(LLD-0200) 저장 직후 훅이 아니면 보낼 수 없다.
+`NO_CONTACT` 표본만 `contact` 0이고 나머지는 1이다. `UNRELIABLE`과 심박 0 표본도 받은 bpm 그대로 보낸다. ver3는 bpm 0을 「유효 심박 없음」으로 본다. 넷째 칸에 정확도 문자열을 늘 싣는다(9절 3번). ver2 경로는 `UNRELIABLE`을 판정에 넣지 않지만(`HeartRateBatchService.isAiTarget`) ver3에서 이 값을 어떻게 쓸지는 ver3가 정한다. `NO_CONTACT` 표본은 DB(`heart_rate_event`)에 없고 수신 중 메모리와 S3 원문에만 있으므로(LLD-0200) 저장 직후 훅이 아니면 보낼 수 없다.
 
-### 4.4 착용 행(제안, 9절 1번 답이 오면 고친다)
+### 4.4 착용 행(결정, 2026-12-12 AI 담당 답)
 
-워치 묶음(`imu_watch`, `hr`)마다 `[묶음 측정 시작 시각, on_body ? 1 : 0]` 한 행을 넣는다. `wear_state`는 쓰지 않는다. 바뀐 시각만 고르지 않고 묶음마다 넣는다. ver3는 같은 값이 이어져도 마지막 값만 쓰고 오래된 행을 정리한다(`_worn_at`, `_prune_worn`).
+워치 묶음(`imu_watch`, `hr`)마다 그 묶음의 `on_body`, `wear_state`로 `[묶음 측정 시작 시각, worn]` 한 행을 넣는다. `device_event`의 `WEAR_CHANGED`는 쓰지 않는다. 바뀐 시각만 고르지 않고 묶음마다 넣는다. ver3는 같은 값이 이어져도 마지막 값만 쓰고 오래된 행을 정리한다(`_worn_at`, `_prune_worn`).
 
+| 묶음의 `wear_state` | `worn` |
+| --- | --- |
+| `WORN_VALID`, `WORN_INVALID` | 1 |
+| `ACTUAL_NOT_WORN`, `PLANNED_NOT_WORN` | 0 |
+| `UNKNOWN` | 행을 넣지 않는다 |
+| 없음(null) | `on_body` 그대로(true면 1, false면 0) |
+| 그 밖의 값 | 행을 넣지 않는다 |
+
+- 검증기는 `wear_state`를 `@Pattern("WORN_VALID|WORN_INVALID|PLANNED_NOT_WORN|ACTUAL_NOT_WORN|UNKNOWN")`로 받고 두 묶음 형식 모두 Bean Validation을 거치므로(`SensorBatchValidator.validate`, `validateHeartRate`) 지금은 다섯 값과 null만 들어온다. 그 밖의 값이 들어오게 바뀌어도 추측해 0이나 1로 보내지 않고 행을 뺀다. 착용 행이 없으면 ver3는 착용으로 보아 판정을 끄지 않는다(`Stage0SampleBuffer.wornOf`).
 - 묶음 측정 시작 시각: `imu_watch`는 저장에 쓴 `measured_at_start_ms`(검증기 환산), `hr`는 첫 표본 `ts_ms`.
 - `on_body`는 두 묶음 형식에서 필수 필드라 늘 있다. `wear_state`는 선택 필드라 옛 워치 앱은 비워 보낸다(LLD-0126).
 
@@ -212,7 +221,7 @@ x, y, z   = mg[i][0..2] / 1000.0
 
 회원 항목마다 차례로:
 
-1. `cutoff = max(sentUntilMicros, 지금 − wait)`. `until`은 내려가지 않는다. 서버 시계가 뒤로 가도 같다.
+1. `cutoff = max(sentUntilMicros, min(지금 − wait, 버퍼에서 가장 이른 표본 + 60초))`. 한 요청은 60초 이하다(AI 담당 답, 코드 상수 `MAX_REQUEST_SPAN_MICROS`, 설정 키 없음). ver3가 멈췄다 돌아오면 버퍼 상한(가속 180초 치)이 한 요청에 실리지 않고 다음 주기들에 60초씩 따라잡는다. `until`은 내려가지 않는다. 서버 시계가 뒤로 가도 같다.
 2. 잠금 안에서 스트림마다 `headMap(cutoff)`(cutoff보다 이른 표본)을 복사한다. cutoff 이후 표본은 버퍼에 남는다.
 3. 잠금 밖에서 요청을 만들어 보낸다. 표본이 없어도 `until`만 실어 보낸다. ver3가 판정 시각을 앞으로 옮기고(가속이 끊긴 구간은 「모름」), ②의 마지막 대기 표본을 닫는다.
 4. 결과에 따라(5.4절) 지우거나 남긴다.
@@ -290,7 +299,8 @@ x, y, z   = mg[i][0..2] / 1000.0
 변환과 요청 형식
 - [x] `mg` 정수가 1000으로 나눈 g로, 경과 나노초가 4.2절 식의 UTC 초로 바뀐다(알려진 시계 값으로 기대 시각을 계산해 비교).
 - [x] 요청 JSON이 3.1절 형식이다: `member_id` 문자열, `until`, `fs_nominal`, `local_offset_s` 32400, 스트림별 행 배열, 시각 오름차순, 같은 시각 하나.
-- [x] 심박 행의 `contact`, `bpm`이 4.3절 표와 같다. 착용 행이 4.4절과 같다.
+- [x] 심박 행의 `contact`, `bpm`이 4.3절 표와 같다(`UNRELIABLE`, 심박 0도 받은 bpm 그대로). 착용 행이 4.4절 표와 같다(`UNKNOWN`과 모르는 값은 행 없음).
+- [x] 한 요청은 60초 이하다. 밀린 표본은 가장 이른 표본부터 60초씩 다음 요청들이 이어서 싣고, 줄인 cutoff도 보낸 `until`보다 내려가지 않는다.
 - [x] 위치 속도, 정확도가 무한대면 null로 나간다.
 
 `until`과 동시성
@@ -359,8 +369,9 @@ ver3 컨테이너 쪽 설정은 AI 저장소 `Dockerfile`이 정한다: `STAGE0_
 
 1. `AI_STAGE0_URL` 없이 배포한다(동작 변화 없음).
 2. #1265로 ver3 컨테이너와 `/data` 볼륨을 띄운다.
-3. 개발 서버에 `AI_STAGE0_URL`을 준다.
+3. 개발 서버에 `AI_STAGE0_URL`을 준다. 개발 서버는 워치 묶음을 올리는 모든 회원을 보낸다(9절 4번).
 4. `heart.stage0.request`, `heart.stage0.samples{result=late}`, `heart.stage0.ai.dropped`, ver3 `GET /health`의 `lag_s`를 하루 본다. 늦은 비율이 크면 `AI_STAGE0_WAIT`를 고친다.
+5. **운영 서버에 `AI_STAGE0_URL`을 주기 전 선행 조건 두 가지(후속 이슈).** (1) 전송 대상을 실증 참여 등록 회원으로 한정한다(9절 4번). (2) 탈퇴 30일 삭제(`WithdrawnMemberPurgeStep`)에서 ver3 `POST /api/stage0/forget {member_id}`를 부른다. AI 쪽 입구가 생긴 뒤에 구현한다(9절 5번).
 
 ### 8.5 감수하는 한계와 올릴 조건
 
@@ -368,38 +379,20 @@ ver3 컨테이너 쪽 설정은 AI 저장소 `Dockerfile`이 정한다: `STAGE0_
 - **단일 인스턴스 전제.** 버퍼와 `sentUntil`이 프로세스 메모리에 있다. 인스턴스가 둘이면 같은 회원의 표본이 나뉘고 `until`이 서로 앞서 ver3가 상대 표본을 버린다. `MemberLocationSequencer`, `MemberLocationMailbox`와 같은 전제다. 수평 확장 때 회원별 송신 담당을 한 인스턴스로 모으거나 Redis로 옮긴다.
 - **재시작 때 버퍼 유실.** 약 `wait + interval`(20초) 치를 잃는다. 기록만 하는 단계라 감수한다. ver3 응답을 알림에 잇는 단계에서 다시 본다.
 - **송신 스레드 하나.** ver3가 응답하지 않으면 한 주기가 회원 수 × 10초까지 걸린다. 그동안 버퍼는 상한까지 쌓인다. 회원 수 × 평균 응답 시간이 `interval`을 넘으면(`heart.stage0.request` 합으로 확인) 시간 초과 뒤 남은 회원 건너뛰기와 시작 회원 돌리기를 넣는다. ver3가 전역 잠금이라 스레드를 늘려도 빨라지지 않는다.
-- **회원 수 상한 없음.** 회원당 최대 약 1MB(추정)다. 전송 대상이 모든 회원으로 정해지고(9절 4번) 회원 수가 수백을 넘으면 전체 상한을 둔다.
+- **회원 수 상한 없음.** 회원당 최대 약 1MB(추정)다. 개발 서버는 모든 회원을 보낸다(9절 4번). 회원 수가 수백을 넘으면 전체 상한을 둔다.
+- **운영 전 미구현 두 가지.** 운영 서버의 참가자 한정과 탈퇴 때 ver3 `forget` 호출은 결정됐지만 이번에 구현하지 않았다(운영 서버가 아직 없고 AI 쪽 `forget` 입구도 아직 없다). 운영에서 `AI_STAGE0_URL`을 주기 전에 후속 이슈로 구현한다(8.4절 5번).
 
 ## 9. 미결정 사항 (Open Questions)
 
-각 항목의 「답이 오기 전 동작」은 **서버 제안**이다. 구현은 이 제안대로 하고 답이 오면 4.3절, 4.4절, 설정만 고친다.
+1~5번과 5-1번은 2026-12-12 AI 담당과 PM의 답으로 결정했다. 6번만 미결정이다.
 
-1. **착용(`worn`)의 원천과 값 (AI 담당).**
-   ver3는 착용 아님인 시각의 유효 심박을 ①고정 안전선, ②본인 기준에 넣지 않고 ⑤신호 없음도 세지 않는다. 착용 행이 하나도 없으면 늘 착용으로 본다. 그래서 0을 잘못 보내면 그 시간의 판정이 모두 꺼진다.
-   - 원천은 무엇인가: (a) 워치 묶음마다 오는 `on_body`(앱 판정, `imu_watch`, `hr` 둘 다 필수), (b) 묶음의 `wear_state`(선택, 옛 앱은 없음), (c) 연구 모드에서만 오는 `device_event`의 `WEAR_CHANGED`(`on_body`, `sensor_raw`).
-   - `wear_state` 다섯 값 `WORN_VALID`, `WORN_INVALID`, `PLANNED_NOT_WORN`, `ACTUAL_NOT_WORN`, `UNKNOWN`을 각각 0과 1 중 무엇으로 보내는가. 특히 `UNKNOWN`과 `WORN_INVALID`를 0으로 보내면 그 시간 판정이 꺼지는데 그것이 의도인가.
-   - 「바뀐 시각」만 보내야 하는가, 묶음마다 같은 값을 다시 보내도 되는가(지금 코드로는 결과가 같다).
-   - 답이 오기 전 동작(제안): 워치 묶음마다 `[묶음 측정 시작, on_body ? 1 : 0]`. `wear_state`는 쓰지 않는다. 근거: `on_body`는 두 형식에서 늘 있고, 서버의 착용 게이트(`wear_state`까지 보는 더 엄격한 해석, LLD-0126)도 아직 꺼져 있다.
-2. **늦게 온 값 (AI 담당).**
-   오프라인이었다가 한참 뒤 올라온 묶음은 이미 보낸 `until`보다 이르므로 서버가 `late`로 버린다(보내도 ver3가 버린다).
-   - 대기 시간(`AI_STAGE0_WAIT`)을 얼마로 둘지. 길수록 판정이 늦고, 짧을수록 늦은 묶음을 잃는다.
-   - 오프라인 구간이 빠져 본인 기준(서로 다른 3일 + 12시간, 7일 창)이 늦게 서거나 비어도 되는지. 안 되면 늦은 값을 위한 별도 경로(나중에 따로 보내는 재생)가 ver3에 필요하다.
-   - 답이 오기 전 동작(제안): 15초. 근거는 3.3절의 심박 묶음 p99 9.8초. `late` 비율을 지표로 남겨 답의 근거로 쓴다.
-3. **심박 `contact`와 `bpm` (AI 담당).**
-   - `NO_CONTACT`만 `contact` 0인가.
-   - `UNRELIABLE`은 `bpm`을 그대로 보내는가, null(유효 심박 없음)로 보내는가. 그대로 보내면 ver3가 유효 심박으로 센다. ver2는 이 표본을 판정하지 않는다.
-   - 정확도 `UNKNOWN`의 bpm은 유효 심박으로 봐도 되는가.
-   - bpm 0(`UNRELIABLE`, `NO_CONTACT`일 때만 온다)은 0 그대로 보내도 되는가.
-   - 답이 오기 전 동작(제안): 4.3절 표. `NO_CONTACT`만 0, `UNRELIABLE`은 bpm null과 `contact` 1, 나머지는 그대로. 넷째 칸에 원래 정확도를 늘 싣는다.
-4. **전송 대상 (PM).**
-   워치 묶음을 올리는 모든 회원인가, 실증 참가자(`study_participation` ACTIVE)만인가.
-   - 답이 오기 전 동작(제안): ver3 주소를 준 서버의 모든 회원. 근거: ver2 `/api/hr`도 모든 회원의 심박을 받는다. 참가자만으로 줄이면 묶음마다 참여 기록 조회나 캐시가 필요하다. 운영 서버에서 켜기 전에 답이 필요하다.
-5. **탈퇴 30일 삭제 때 ver3 볼륨의 자료 (PM, AI 담당).**
-   ver3 볼륨에는 회원 ID로 된 상태 파일(본인 기준, 최근 속도 포함)과 판정 기록 CSV(`alerts.csv`, `suppressed.csv`, `baseline_updates.csv`, `state_daily.csv`, `server_events.csv`)가 쌓인다. 서버의 탈퇴 삭제(`WithdrawnMemberPurgeStep`, LLD-0187)는 이 볼륨을 모른다.
-   - 누가 어떻게 지우는가. ver3의 `POST /api/stage0/close`는 그 회원의 상태 파일을 지우지만 CSV 줄은 남긴다(그리고 남은 표본을 판정해 CSV에 더 쓴다).
-   - 보관 기간 정리(LLD-0136)처럼 기간이 지난 CSV 줄도 지워야 하는가.
-   - 답이 오기 전 동작(제안): 서버는 아무것도 하지 않는다. ver3 주소는 개발 서버에만 준다. 운영에서 켜기 전에 답과 구현(예: 탈퇴 삭제가 `close`를 부르고, ver3가 회원 줄 삭제 입구를 제공)이 필요하다.
-6. **다른 시계 기준으로 온 재전송의 가속 중복 (AI 담당 확인).**
+1. **착용(`worn`)의 원천과 값: 결정(2026-12-12, AI 담당 답).** 「worn은 묶음마다 그 묶음의 on_body, wear_state로 한 줄씩 보내 주세요(WEAR_CHANGED는 안 써도 됩니다). WORN_VALID, WORN_INVALID → 1, ACTUAL_NOT_WORN, PLANNED_NOT_WORN → 0, UNKNOWN은 그 줄을 보내지 않음, wear_state가 없는 묶음은 on_body 그대로.」 → 4.4절로 구현했다.
+2. **늦게 온 값: 결정(2026-12-12, AI 담당 답).** 「until = 지금 − 15초로 해 주세요. 오프라인 뒤 늦게 올린 묶음이 실시간 판정에서 빠지는 것은 받아들입니다(첫 단계는 기록만). 응답의 dropped_now를 로그나 지표로 남겨 주세요.」 → `AI_STAGE0_WAIT` 기본 15초, `heart.stage0.ai.dropped` 지표(이미 구현).
+3. **심박 `contact`와 `bpm`: 결정(2026-12-12, AI 담당 답).** 「정확도 NO_CONTACT 표본만 contact 0, 나머지 1. UNRELIABLE, 심박 0 표본도 그대로 보내 주세요. 네 번째 칸에 정확도 문자열을 실어 주세요([t, bpm, contact, accuracy]).」 → 4.3절로 구현했다. `UNRELIABLE`의 bpm을 비우던 제안은 버렸다.
+4. **전송 대상: 결정(2026-12-12, PM 답).** 「개발 서버는 워치 묶음을 올리는 모든 회원, 운영 서버는 실증 참여 등록된 회원만 보내 주세요.」 → 개발 서버 동작은 지금 구현 그대로다. 운영 서버의 참가자 한정은 이번에 구현하지 않는다. 운영 서버가 아직 없고 ver3 주소는 개발 서버에만 준다. 운영에서 `AI_STAGE0_URL`을 주기 전에 후속 이슈로 구현한다(8.4절 5번).
+5. **탈퇴 30일 삭제 때 ver3 볼륨의 자료: 결정(2026-12-12, AI 담당과 PM 답).** 「판정 서버에 회원 삭제 입구(POST /api/stage0/forget {member_id}: 상태 파일과 판정 기록의 그 회원 줄을 지움)를 만들겠습니다. 탈퇴 30일 삭제 때 함께 불러 주세요. 만들면 알려 드립니다. 평소 심박 기준은 기록만 하는 동안 판정 서버 볼륨(/data)에 둡니다.」 → 이번에 구현하지 않는다. AI 쪽 입구가 생기면 탈퇴 30일 삭제(`WithdrawnMemberPurgeStep`)에서 부르는 후속 이슈로 한다(8.4절 5번).
+   - 5-1. **크기와 주기: 결정(2026-12-12, AI 담당 답).** 「크기 상한은 따로 없습니다. 요청당 60초 이하, 5초마다 보내면 좋습니다. 가속은 g(정수 mg ÷ 1000), 시각은 UTC 초(부팅 뒤 경과 ns를 실제 시각으로 바꿔서), fs_nominal 50, local_offset_s 32400으로 맞춰 주세요.」 → 한 요청 60초 이하는 5.3절 1번으로 구현했다. 주기 5초(`AI_STAGE0_INTERVAL` 기본), `fs_nominal`(`sensor.config.acc-fs-hz` 기본 50), `local_offset_s` 32400, 가속 단위와 시각 환산(4.2절)은 이미 답과 같다.
+6. **다른 시계 기준으로 온 재전송의 가속 중복 (AI 담당 확인, 미결정).**
    재전송 묶음이 원 묶음과 다른 `clock_mapping_id`로 오면 같은 표본의 환산 시각이 조금 달라져 가속이 두 번 들어갈 수 있다. ver3는 정확히 같은 시각만 하나로 합친다. 실제로 이런 재전송이 오는지와 판정 영향(5초 창 표본 수가 늘어남)이 문제가 되는지 확인이 필요하다. 답이 오기 전 동작(제안): 감수한다.
 
 ## 10. 참고
