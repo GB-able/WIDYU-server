@@ -46,6 +46,8 @@ POST  /api/v1/admin/studies/participations/{participationId}/withdrawal
 POST  /api/v1/admin/studies/participations/{participationId}/deletion-processed
 ```
 
+참여 종료일을 넣는 `PUT /api/v1/admin/studies/participations/{participationId}/end`와 `ended_on` 칸은 LLD-0226(#1276)이 더했다. 종료하면 상태가 `ENDED`가 되고, 보관 정리는 종료일에서 1년이 지난 참여를 참가자로 보지 않는다.
+
 등록 요청에서 `participationId`는 받지 않는다. 서버가 `part-` + UUID(하이픈 제거)를 발급한다.
 
 ```json
