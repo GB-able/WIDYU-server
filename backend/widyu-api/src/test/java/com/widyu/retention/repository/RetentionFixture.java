@@ -51,6 +51,14 @@ final class RetentionFixture {
                 LocalDate.of(2026, 9, 20), Map.of(), null, null, null, null);
     }
 
+    /** 그 날 끝낸 참여. 서명일은 종료일 반년 전으로 둔다(종료일은 서명일보다 앞설 수 없다). */
+    static StudyParticipation endedParticipation(Member member, String participationId, LocalDate endedOn) {
+        StudyParticipation participation = StudyParticipation.of("STUDY-2026", participationId, member, "IRB-v1",
+                endedOn.minusMonths(6), Map.of(), null, null, null, null);
+        participation.end(endedOn, endedOn);
+        return participation;
+    }
+
     static StudyParticipation deletionProcessedParticipation(Member member, String participationId) {
         StudyParticipation participation = activeParticipation(member, participationId);
         participation.withdraw(WithdrawalScope.ALL, null, LocalDateTime.of(2026, 10, 1, 0, 0));

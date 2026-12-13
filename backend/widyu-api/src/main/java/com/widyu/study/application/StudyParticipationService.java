@@ -11,12 +11,15 @@ import com.widyu.study.StudyParticipationHistory;
 import com.widyu.study.StudyParticipationHistoryType;
 import com.widyu.study.StudyParticipationStatus;
 import com.widyu.study.dto.request.StudyParticipationCreateRequest;
+import com.widyu.study.dto.request.StudyParticipationEndRequest;
 import com.widyu.study.dto.request.StudyRetentionChangeRequest;
 import com.widyu.study.dto.request.StudyWithdrawalRequest;
 import com.widyu.study.dto.response.StudyParticipationResponse;
 import com.widyu.study.repository.StudyParticipationHistoryRepository;
 import com.widyu.study.repository.StudyParticipationRepository;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -35,6 +38,7 @@ public class StudyParticipationService {
 
     private static final String PARTICIPATION_ID_PREFIX = "part-";
     private static final String TARGET_TYPE = "StudyParticipation";
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final StudyParticipationRepository studyParticipationRepository;
     private final StudyParticipationHistoryRepository studyParticipationHistoryRepository;
@@ -90,6 +94,17 @@ public class StudyParticipationService {
         participation.withdraw(request.scope(), request.consentKeys(), LocalDateTime.now());
         return record(participation, StudyParticipationHistoryType.WITHDRAWN,
                 AdminAction.STUDY_PARTICIPATION_WITHDRAW);
+    }
+
+    /**
+     * 참여 종료일을 넣는다(LLD-0226 5.1). ACTIVE면 ENDED로 바꾸고 ENDED면 날짜만 고친다. 매번 이력을 남긴다.
+     * 열린 연구 회차는 닫지 않는다. 종료일은 한국 날짜라 오늘도 한국 날짜로 비교한다.
+     */
+    @Transactional
+    public StudyParticipationResponse end(String participationId, StudyParticipationEndRequest request) {
+        StudyParticipation participation = findForUpdate(participationId);
+        participation.end(request.endedOn(), LocalDate.now(KST));
+        return record(participation, StudyParticipationHistoryType.ENDED, AdminAction.STUDY_PARTICIPATION_END);
     }
 
     @Transactional

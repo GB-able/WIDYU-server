@@ -133,6 +133,7 @@
 - 등록·보관 계획 수정·철회·삭제 처리는 **같은 트랜잭션에서 `study_participation_history` snapshot**을 남긴다. 현행 행을 덮어써도 과거 보관 계획과 철회 범위가 사라지지 않는다
 - 변경마다 **관리자 감사 로그**(`AdminAction.STUDY_PARTICIPATION_*`)도 남긴다. snapshot이 "무엇이 바뀌었나", 감사 로그가 "누가 바꿨나"를 답한다. detail에는 식별자만 담는다
 - 철회는 **상태만 바꾼다**. 센서 원문·심박·위치의 실제 삭제는 서버가 하지 않으며, 운영자가 수동 삭제를 마치면 `deletion-processed`로 시각만 기록한다
+- **종료는 `PUT .../{participationId}/end`로 종료일(`ended_on`, 한국 날짜)을 넣는다**. `ACTIVE`는 `ENDED`가 되고, `ENDED`에 다시 보내면 날짜만 고친다. 철회한 참여는 400, 날짜는 서명일부터 오늘(KST)까지. 열린 회차는 닫지 않는다 → LLD-0226
 
 ### `run` — 측정회차·기기 배정·마커 (연구 운영)
 - 실증은 기기를 여러 참가자가 돌려 쓴다. 회차가 「누가·어떤 기기를·어디에 차고·언제부터 언제까지」를 묶어 자료 귀속의 다리를 놓는다 → LLD-0045, 지시서 B8
@@ -199,6 +200,7 @@
 ### `retention` — 처리방침 보관 기간 정리
 - 매일 03:30 `RetentionPurgeScheduler`가 대상 11개 테이블의 기간 지난 행을 세고 테이블별 대상 건수·참가자 제외 건수를 `data_purge_log`에 남긴다. **`retention.purge.dry-run`(기본 `true`)이 켜져 있으면 아무것도 지우지 않는다.** 끄면 1,000건 묶음마다 트랜잭션 하나로 지우고 `deleted_rows`·`capped`를 남긴다(테이블당 하룻밤 `max-rows-per-table`, 기본 30만) → ADR-0043, LLD-0136
 - 지울 PK는 세는 조건(`RetentionTarget.targetCondition()`)으로 고르고 지울 때 다시 건다. 참가자를 빼는 표는 묶음마다 `study_participation`을 잠가 참가 등록과 줄 세운다. `incident` 앞에 딸린 표 6개를 같은 트랜잭션에서 먼저 지운다(`RetentionTarget`의 딸린 문장, 탈퇴 삭제와 같은 순서). 발송 대기 행이 가리키는 `fcm_notification`은 미룬다. **`sensor_batch`는 S3 원문을 먼저 지운다**: 행이 원문의 유일한 목록이라, 묶음마다 `DeleteObjects` 한 번(동기, 삭제 작업 큐를 쓰지 않음)으로 원문을 지우고 성공한 키의 행만 지운다. 실패한 키의 행은 남아 다음 날 다시 고르고 `failed_objects`로 센다. 호출이 예외로 끝나면 묶음이 롤백되어 행이 그대로다. 참가 기록 잠금을 S3 호출 동안 쥔다(`RetentionTarget.objectKeyColumn()`, LLD-0136 5.5)
+- **참가자 기준**은 `RetentionTarget.Refs.PARTICIPANTS` 한 문자열이다: 삭제 처리 전이고 종료일이 없거나 종료일에서 1년이 지나지 않은 참여(`:keepEndedFrom` = KST 오늘 − 1년)의 회원. 참여가 여럿이면 하나만 맞아도 남는다. 연구 자료 표와 `fcm_outbox` 긴급 알림 조건이 함께 쓴다 → LLD-0226
 - 테이블별 기준 시각 칸·보관 기간·추가 조건·참가자 제외는 `RetentionTarget` 한 곳에 둔다. 건수와 삭제가 같은 조건을 써야 하므로 다른 곳에 조건을 복제하지 않는다
 - **`fcm_outbox`도 실증 참가자 어르신의 긴급 알림 행은 남긴다**: 폰 도착을 재는 종류(`NotificationType.tracksDeviceReceipt()`, 본인확인, 심박 위급, 도움 요청)이면서 받는 사람이나 관련 회원(사건의 어르신)이 참가자인 행이다. 보호자별 폰 도착 시각이 이 표에만 있어서다. 일반 알림 발송 행은 참가자여도 30일에 지운다. 참가자 조건은 `NOT`으로 뒤집으므로 NULL을 내면 안 된다(종류, 관련 회원 칸은 `IS NOT NULL`로 감싼다). 남은 발송 행이 가리키는 알림센터 항목도 함께 남는다 → LLD-0224
 - 기준 시각 인덱스가 없다. 기준 시각이 PK와 함께 늘어나는 점을 써서 PK 이분 탐색으로 경계를 찾고 `pk < 경계` 범위만 읽는다. 새 대상 테이블도 서버가 채우는 생성 시각 칸이어야 한다

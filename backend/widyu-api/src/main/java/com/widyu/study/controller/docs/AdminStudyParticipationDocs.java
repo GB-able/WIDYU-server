@@ -2,6 +2,7 @@ package com.widyu.study.controller.docs;
 
 import com.widyu.global.response.ApiResponseTemplate;
 import com.widyu.study.dto.request.StudyParticipationCreateRequest;
+import com.widyu.study.dto.request.StudyParticipationEndRequest;
 import com.widyu.study.dto.request.StudyRetentionChangeRequest;
 import com.widyu.study.dto.request.StudyWithdrawalRequest;
 import com.widyu.study.dto.response.StudyParticipationResponse;
@@ -80,6 +81,36 @@ public interface AdminStudyParticipationDocs {
     @ApiResponse(responseCode = "200", description = "철회 처리 성공")
     ApiResponseTemplate<StudyParticipationResponse> withdraw(
             String participationId, StudyWithdrawalRequest request);
+
+    @Operation(
+            summary = "실증 참여 종료",
+            description = """
+                    실증을 마친 참가자의 참여 종료일(한국 날짜, `yyyy-MM-dd`)을 넣습니다. 진행 중(`ACTIVE`)인 참여는
+                    `ENDED`로 바뀌고, 이미 끝난(`ENDED`) 참여에 다시 보내면 종료일만 고칩니다. 매번 변경 이력이 남습니다.
+
+                    **보관 정리**: 종료일에서 1년이 되는 날까지 이 참가자의 연구 자료(심박, 센서, 위치, 판정, 사건,
+                    긴급 알림 발송 기록)를 지우지 않고, 그다음 날부터 보관 기간이 지난 자료를 정리 대상에 넣습니다.
+                    같은 회원에게 진행 중이거나 1년이 안 지난 다른 참여가 있으면 계속 남깁니다.
+
+                    종료일은 서명일부터 오늘까지만 받습니다. 철회한(`WITHDRAWN`) 참여에는 넣을 수 없습니다.
+                    종료한 참여로는 연구 회차를 열 수 없습니다. 열린 회차는 닫지 않으니 회차 닫기를 따로 호출합니다.
+                    종료일을 지우는 기능은 없습니다.
+                    """
+    )
+    @ApiResponse(responseCode = "200", description = "종료일 기록 성공")
+    @ApiResponse(
+            responseCode = "400",
+            description = "서명일보다 앞이거나 오늘보다 뒤인 종료일, 철회한 참여, 종료일 누락",
+            content = @Content(examples = {
+                    @ExampleObject(name = "종료일 범위", value = """
+                            {"code": "STUDY_4003", "message": "참여 종료일은 서명일부터 오늘까지만 넣을 수 있습니다.", "data": null}
+                            """),
+                    @ExampleObject(name = "철회한 참여", value = """
+                            {"code": "STUDY_4001", "message": "활성 상태의 연구 참여가 아닙니다.", "data": null}
+                            """)
+            })
+    )
+    ApiResponseTemplate<StudyParticipationResponse> end(String participationId, StudyParticipationEndRequest request);
 
     @Operation(
             summary = "수동 삭제 처리 완료 기록",

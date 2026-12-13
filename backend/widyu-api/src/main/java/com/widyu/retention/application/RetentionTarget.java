@@ -1,8 +1,10 @@
 package com.widyu.retention.application;
 
 import com.widyu.fcm.NotificationType;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -61,6 +63,8 @@ public enum RetentionTarget {
     LOCATION_ACCESS_LOG("location_access_log", "location_access_log_id", "accessed_at", Period.ofYears(1),
             null, null);
 
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
     private final String table;
     private final String pkColumn;
     private final String timeColumn;
@@ -85,9 +89,13 @@ public enum RetentionTarget {
     /** 상수 인자에서 쓰는 하위 질의. 상수 인자는 그 뒤에 선언된 enum의 static 필드를 이름으로 읽지 못한다. */
     private static final class Refs {
         private static final String INCIDENT_REFS = "(SELECT incident_ref FROM incident WHERE incident_id IN (:ids))";
-        /** 연구 자료 수동 삭제를 마치지 않은 실증 참가자(ADR-0043 결정 4). */
+        /**
+         * 연구 자료 수동 삭제를 마치지 않았고, 끝나지 않았거나 끝난 지 1년이 지나지 않은 실증 참여의 회원
+         * (ADR-0043 결정 4, LLD-0226 4.3). 참여가 여럿이면 하나만 맞아도 그 회원의 자료가 남는다.
+         */
         private static final String PARTICIPANTS =
-                "(SELECT member_id FROM study_participation WHERE deletion_processed_at IS NULL)";
+                "(SELECT member_id FROM study_participation WHERE deletion_processed_at IS NULL"
+                        + " AND (ended_on IS NULL OR ended_on >= :keepEndedFrom))";
         private static final String MEMBER_IS_PARTICIPANT = "member_id IN " + PARTICIPANTS;
         /**
          * 실증 참가자 어르신의 긴급 알림 발송 행(LLD-0224 4.2). 본인확인은 받는 사람이, 보호자 위급 알림은 관련 회원이
@@ -124,6 +132,18 @@ public enum RetentionTarget {
         return now.minus(retention);
     }
 
+    /**
+     * 이 날(한국 날짜) 이후에 끝난 참여는 아직 참가자로 본다. 종료일 + 1년이 되는 날까지 남고 그다음 날부터
+     * 대상이다(LLD-0226 4.3). {@code now}는 JVM 기본 시간대 시각이라 한국 날짜로 바꾼 뒤 1년을 뺀다.
+     */
+    public static LocalDate keepEndedFrom(LocalDateTime now) {
+        return keepEndedFrom(now, ZoneId.systemDefault());
+    }
+
+    static LocalDate keepEndedFrom(LocalDateTime now, ZoneId serverZone) {
+        return now.atZone(serverZone).withZoneSameInstant(KST).toLocalDate().minusYears(1);
+    }
+
     public boolean exemptsParticipants() {
         return participantCondition != null;
     }
@@ -143,7 +163,7 @@ public enum RetentionTarget {
         return dependentDeletes;
     }
 
-    /** 지울 대상. 파라미터 :bound(경계 PK, 미포함), :cutoff, :now. */
+    /** 지울 대상. 파라미터 :bound(경계 PK, 미포함), :cutoff, :now, :keepEndedFrom(참가자 표만). */
     public String targetCondition() {
         return expiredCondition() + participantFilter("NOT ");
     }

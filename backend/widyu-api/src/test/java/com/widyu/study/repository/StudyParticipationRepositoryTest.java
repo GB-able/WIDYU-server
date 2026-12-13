@@ -64,6 +64,23 @@ class StudyParticipationRepositoryTest {
     }
 
     @Test
+    @DisplayName("앞선 참여를 종료하면 같은 연구와 회원에 새 참여를 저장할 수 있다")
+    void 앞선_참여를_종료하면_같은_연구_회원에_새_참여를_저장할_수_있다() {
+        // given
+        Member member = persistSenior("01033334444");
+        StudyParticipation ended =
+                studyParticipationRepository.saveAndFlush(participation(member, "part-0007"));
+        ended.end(CONSENTED_AT.plusDays(30), CONSENTED_AT.plusDays(30));
+        studyParticipationRepository.saveAndFlush(ended);
+
+        // when & then
+        assertThat(ended.getActiveKey()).isNull();
+        assertThatCode(() ->
+                studyParticipationRepository.saveAndFlush(participation(member, "part-0008")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
     @DisplayName("다른 연구의 ACTIVE 참여는 같은 회원에게도 저장할 수 있다")
     void 다른_연구의_ACTIVE_참여는_같은_회원에게도_저장할_수_있다() {
         // given

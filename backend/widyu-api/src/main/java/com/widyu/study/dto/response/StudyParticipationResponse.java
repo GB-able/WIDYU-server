@@ -25,7 +25,8 @@ public record StudyParticipationResponse(
         LocalDateTime withdrawnAt,
         WithdrawalScope withdrawalScope,
         Set<String> withdrawalConsentKeys,
-        LocalDateTime deletionProcessedAt
+        LocalDateTime deletionProcessedAt,
+        LocalDate endedOn
 ) {
 
     public static StudyParticipationResponse from(StudyParticipation participation) {
@@ -45,6 +46,7 @@ public record StudyParticipationResponse(
                 participation.getWithdrawnAt(),
                 participation.getWithdrawalScope(),
                 Set.copyOf(participation.getWithdrawalConsentKeys()),
-                participation.getDeletionProcessedAt());
+                participation.getDeletionProcessedAt(),
+                participation.getEndedOn());
     }
 }
