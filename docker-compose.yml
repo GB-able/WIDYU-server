@@ -181,7 +181,9 @@ services:
 
   # AI Server (심박수 이상치 판별)
   widyu-ai:
-    image: ryuchanghoon/widyu-ai-ver7:latest
+    # 판정 서버 이미지는 서버 .env의 WIDYU_AI_IMAGE로 바꾼다(새 판은 커밋 번호 태그로 올린다). 값이 없으면 지금 이미지다.
+    # 되돌릴 때는 WIDYU_AI_IMAGE 줄을 지우거나 옛 이미지를 digest로 적는다(ryuchanghoon/widyu-ai-ver7@sha256:...).
+    image: ${WIDYU_AI_IMAGE:-ryuchanghoon/widyu-ai-ver7:latest}
     container_name: widyu-ai
     restart: unless-stopped
     networks:
