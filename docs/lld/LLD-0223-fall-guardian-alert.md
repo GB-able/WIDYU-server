@@ -65,7 +65,7 @@ PM 답(2026-12-13, 「도움 요청」 정정): 「저희가 『도움 요청』
   - `IncidentTimeoutScheduler`: `escalateFallTimedOut` 호출을 지운다.
   - 넘어짐 응답 마감을 심박 규칙으로: `IncidentService.openForAlert` 넘어짐 분기의 첫 마감, `IncidentRepository.markPromptDisplayed`의 종류 조건(5.6절).
   - `NotificationCopy`: 넘어짐 1차 `S04-FALL`, 2차 `S06-FALL` 문구와 종류별 허용 규칙(3.1절).
-  - Flyway `V22__close_legacy_fall_incidents.sql`: 보호자 알림 없이 남은 옛 넘어짐 사건을 닫는다(4.2절).
+  - Flyway `V23__close_legacy_fall_incidents.sql`: 보호자 알림 없이 남은 옛 넘어짐 사건을 닫는다(4.2절).
 - 테스트, `docs/contracts/fcm-contract.json`(계약 내보내기 테스트가 다시 쓴다), `backend/CLAUDE.md`의 `incident` 절, ADR-0039 결정 9 개정.
 
 ### Out of scope
@@ -84,7 +84,7 @@ PM 답(2026-12-13, 「도움 요청」 정정): 「저희가 『도움 요청』
 | --- | --- | --- | --- |
 | `SensorBatchService`, `FallAssessmentService`, `FallAssessmentClient` | 고친다 | 고치지 않는다 | 없음 |
 | `IncidentService.openForAlert` | 그대로 부른다 | 그대로 둔다 | 없음 |
-| Flyway | `V21__fall_impact.sql` | `V22__close_legacy_fall_incidents.sql` | 번호만. **#1264를 먼저 머지한다.** V22가 먼저 들어가면 뒤에 온 V21을 Flyway가 순서 밖으로 보고 기동 검증에서 멈춘다(`outOfOrder` 기본 false). 순서가 뒤집히면 머지 전에 번호를 바꾼다 |
+| Flyway | `V21__fall_impact.sql` | `V23__close_legacy_fall_incidents.sql` | 번호만. V22는 #1276(참여 종료일)이 쓴다. **#1264(V21)와 #1276(V22)이 먼저 병합돼야 한다.** V23이 먼저 들어가면 뒤에 온 낮은 번호를 Flyway가 순서 밖으로 보고 기동 검증에서 멈춘다(`outOfOrder` 기본 false). 순서가 뒤집히면 병합 전에 번호를 바꾼다 |
 | `backend/CLAUDE.md` `incident`, `sensor` 절 | 판정 호출 서술을 고칠 수 있다 | 116행 무응답 서술을 고친다 | 같은 파일의 다른 줄. 늦게 머지하는 쪽이 다시 맞춘다 |
 | ADR | ADR-0033 결정 1 개정 | ADR-0039 결정 9 개정 | 없음 |
 
@@ -225,7 +225,7 @@ iOS는 심박과 같은 한계가 남는다. 백그라운드 푸시를 탭하면
 - 새 enum 값 `FALL_EMERGENCY`가 들어가는 칸은 `fcm_outbox.notification_type`, `fcm_notification.type`이다. 둘 다 V1부터 `VARCHAR(48)`이고 CHECK 제약이 없다(V1 기준 스키마 375~440행에서 확인). 이름 길이 14자. **스키마 변경이 필요 없다.** `fcm_category`는 기존 값 `HEART_MESSAGE`를 쓰고 V2에서 이미 `VARCHAR(32)`다.
 - `IncidentKind`, `IncidentState`, `GuardianResponseType`에는 값을 더하지 않는다.
 
-### 4.2 Flyway `V22__close_legacy_fall_incidents.sql` (데이터만)
+### 4.2 Flyway `V23__close_legacy_fall_incidents.sql` (데이터만)
 
 **필요한 이유.** 1차 후보 조회(`findDueIds`)의 심박 조건에는 `state = ESCALATED AND initial_alert_sent_at_ms IS NULL`이 있고 시각 제한이 없다. 넘어짐을 이 조건에 더하면, 지금까지 넘어짐 전용 경로가 `ESCALATED`로만 올려 두고 보호자 알림 없이 남긴 옛 넘어짐 사건이 배포 직후 첫 폴링에서 한꺼번에 방장에게 간다. 며칠 전 사건의 위급 알림이 지금 가는 것이다.
 
@@ -236,7 +236,8 @@ iOS는 심박과 같은 한계가 남는다. 백그라운드 푸시를 탭하면
 -- 배포 직후 한꺼번에 알리지 않도록 상황을 닫는다. 닫는 시각은 지금 상태 조회가 계산해 보여 주는
 -- 종료 시각(마지막 감지 + 기본 시간 창 5분)과 같다.
 UPDATE `incident`
-   SET `situation_ended_at_ms` = COALESCE(`last_detected_at_ms`, `opened_at_ms`) + 300000
+   SET `situation_ended_at_ms` = COALESCE(`last_detected_at_ms`, `opened_at_ms`) + 300000,
+       `state` = 'ESCALATED'
  WHERE `kind` = 'FALL_SUSPECTED'
    AND `initial_alert_sent_at_ms` IS NULL
    AND `situation_ended_at_ms` IS NULL
@@ -246,6 +247,7 @@ UPDATE `incident`
 - `situation_ended_at_ms`를 고른 이유: 1차 게이트(`claimInitialAlertIfDue`)와 2차 게이트가 이미 `situation_ended_at_ms IS NULL`을 요구한다. `initial_alert_sent_at_ms`를 채우면 「보호자 알림을 접수했다」는 거짓 기록이 되고 알림 기록 CSV의 `guardian_alert_queued_at_ms`에 나온다.
 - `OK_CLOSED`, `RESOLVED`는 건드리지 않는다. 상태 조회의 종료 시각이 응답 시각, 판정 시각에서 바뀌지 않게 한다.
 - 닫은 행이 매 폴링 후보로 계속 나오지 않도록 `findDueIds`의 넘어짐 조건에 `situation_ended_at_ms IS NULL`을 둔다(5.4절).
+- `OPEN`, `CHECKING`이던 행은 상태도 `ESCALATED`로 옮긴다(Codex 검수 BLOCKER, 2026-12-13). 닫은 행은 폴링에서 빠지는데, 이번 변경으로 넘어짐 전용 상태 전환(`escalateFallTimedOut`)이 없어져 마감이 지나도 `CHECKING`으로 영영 남았다. 또 확인 화면 수신(`markPromptDisplayed`)은 상황 종료를 보지 않고 `CHECKING`만 보므로, 마감 전에 닫힌 행이면 닫힌 사건의 응답 기한을 다시 정했다. `ESCALATED`는 옛 넘어짐 전용 경로가 마감 뒤 만들던 끝 상태와 같고, 그 경로도 상태만 바꿨으므로 함께 채울 칸이 없다. 이렇게 옮기면 무응답 전환(`OPEN`, `CHECKING`만)과 확인 화면 수신(`CHECKING`만)이 그 행을 잡지 않고, 1차 후보 조회는 상황 종료로 뺀다. 코드 조건은 더하지 않았다. 배포 직전 열려 마감 전이던 행도 `ESCALATED`가 되지만, 넘어짐 판정이 꺼져 있어 그런 행은 없을 것으로 본다(미확인).
 
 ## 5. 처리 흐름
 
@@ -291,7 +293,7 @@ UPDATE `incident`
 
 보호자 대응(`IncidentService.recordGuardianResponse`)은 종류를 보지 않는다. 넘어짐 사건에도 그대로 2차를 취소한다. 취소 조건은 도움 요청과 같이 넘어짐도 시간 창을 보지 않는다(`cancelSecondAlertIfPending`의 `kind IN (SELF_HELP_REQUEST, FALL_SUSPECTED) OR 창 안`).
 
-**넘어짐에 시간 창을 걸지 않는 이유(코드 근거).** 시간 창은 심박처럼 감지가 이어지는 사건을 위한 것이다(마지막 감지 + 5분, `attachDetection`이 감지마다 늘린다). 넘어짐은 감지가 붙지 않아 `last_detected_at_ms`가 연 시각에 머문다. 응답 마감을 심박 규칙으로 맞추면(5.6절) 1차가 t0+150초 직전까지 늦어질 수 있고 2차는 그 180초 뒤라 t0+300초를 넘을 수 있다. 창을 그대로 걸면 확인 화면이 t0+60초 넘어 뜬 사건은 2차가 창 만료로 닫히고(`sendSecondAlertIfDue`), 5분 뒤 보호자 대응은 2차를 취소하지 못한다(`cancelSecondAlertIfPending`). 그래서 넘어짐은 도움 요청과 같이 창 없이 다룬다. 같은 이유로 상태 조회(`IncidentStatusResponse.isEnded`)도 넘어짐을 창으로 끝내지 않는다. 넘어짐 사건은 어르신 `OK`(마감 안), 사후 판정, V22 정리로만 끝난다.
+**넘어짐에 시간 창을 걸지 않는 이유(코드 근거).** 시간 창은 심박처럼 감지가 이어지는 사건을 위한 것이다(마지막 감지 + 5분, `attachDetection`이 감지마다 늘린다). 넘어짐은 감지가 붙지 않아 `last_detected_at_ms`가 연 시각에 머문다. 응답 마감을 심박 규칙으로 맞추면(5.6절) 1차가 t0+150초 직전까지 늦어질 수 있고 2차는 그 180초 뒤라 t0+300초를 넘을 수 있다. 창을 그대로 걸면 확인 화면이 t0+60초 넘어 뜬 사건은 2차가 창 만료로 닫히고(`sendSecondAlertIfDue`), 5분 뒤 보호자 대응은 2차를 취소하지 못한다(`cancelSecondAlertIfPending`). 그래서 넘어짐은 도움 요청과 같이 창 없이 다룬다. 같은 이유로 상태 조회(`IncidentStatusResponse.isEnded`)도 넘어짐을 창으로 끝내지 않는다. 넘어짐 사건은 어르신 `OK`(마감 안), 사후 판정, V23 정리로만 끝난다.
 
 ### 5.4 1차 후보 조회
 
@@ -373,7 +375,7 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 - [x] AC12. `escalateFallTimedOut`이 코드에 없고, 넘어짐 사건의 무응답 전환은 `escalateIfDue` 한 경로로만 일어난다.
 - [x] AC13. 넘어짐 사건을 열면 `respond_by_ms - opened_at_ms = 90000`이다. 마감 전 첫 확인 화면 수신이면 `respond_by_ms = 수신 시각 + 60000`이고 `prompt_displayed_at_ms`, `prompt_displayed_via`가 채워지며, 옛 마감에는 1차 후보가 아니고 옮긴 마감이 지나야 후보가 된다. 수신이 없으면 90초 마감이 지난 뒤 후보가 된다. 심박 사건의 기존 마감 테스트는 그대로 통과한다.
 - [x] AC14. 심박 사건과 워치 도움 요청 사건의 1차, 2차, OK 안내, 취소 동작이 바뀌지 않는다(기존 `IncidentEscalationTest`, `IncidentRepositoryTest`, `IncidentServiceTest`, `IncidentTimeoutSchedulerTest` 통과. 넘어짐 전용 경로를 기대하던 테스트는 새 동작으로 고친다).
-- [x] AC15. V22를 적용하면 `FALL_SUSPECTED`이고 1차 없음, 상황 종료 없음, 상태 `OPEN`/`CHECKING`/`ESCALATED`인 행만 `situation_ended_at_ms = COALESCE(last_detected_at_ms, opened_at_ms) + 300000`이 되고, 그 행은 `findDueIds` 후보가 아니며 보호자 outbox 행이 생기지 않는다. `OK_CLOSED`, `RESOLVED` 넘어짐 행과 심박 행은 그대로다. `FlywayMigrationMySqlTest`가 통과한다.
+- [x] AC15. V23을 적용하면 `FALL_SUSPECTED`이고 1차 없음, 상황 종료 없음, 상태 `OPEN`, `CHECKING`, `ESCALATED`인 행만 `situation_ended_at_ms = COALESCE(last_detected_at_ms, opened_at_ms) + 300000`, `state = ESCALATED`가 되고, 그 행은 `findDueIds` 후보가 아니며 확인 화면 수신이 와도 응답 기한이 바뀌지 않고 보호자 outbox 행이 생기지 않는다. `OK_CLOSED`, `RESOLVED` 넘어짐 행, 1차를 보낸 행, 이미 닫힌 행, 심박과 도움 요청 행은 그대로다. `FlywayMigrationMySqlTest`가 통과한다.
 - [x] AC16. 알림 기록 CSV에서 보호자 알림이 나간 넘어짐 사건 행의 `guardian_alert_queued_at_ms`가 채워진다. (내보내기는 종류를 보지 않고 `initial_alert_sent_at_ms`를 싣는다. 기존 `IncidentAlertRecordRepositoryTest`가 이 칸을 확인하고 넘어짐 행도 대상 종류다. 새 테스트는 더하지 않았다.)
 - [x] AC17. `./gradlew :backend:widyu-api:test`와 `bash scripts/harness/run-module-tests.sh domain`이 통과한다.
 
@@ -391,7 +393,7 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 | widyu-api | `incident/application/IncidentTimeoutScheduler.java` | 호출 한 줄 삭제 |
 | widyu-api | `incident/application/IncidentService.java` | 넘어짐 첫 마감 `prompt-wait-sec`(5.6절) |
 | widyu-api | `incident/dto/response/IncidentStatusResponse.java` | 넘어짐은 시간 창으로 끝나지 않음(5.3절) |
-| widyu-api | `resources/db/migration/V22__close_legacy_fall_incidents.sql` | 신규(4.2절) |
+| widyu-api | `resources/db/migration/V23__close_legacy_fall_incidents.sql` | 신규(4.2절) |
 | docs | `docs/contracts/fcm-contract.json` | 테스트가 다시 쓴다 |
 | docs | `backend/CLAUDE.md` `incident` 절 | 「낙상은 `opened_at_ms + 60초` 그대로다 … 여기서 보호자에게 다시 알리지 않는다」를 새 동작으로 |
 | docs | ADR-0039 결정 9 | 「낙상은 지금 서버 동작을 바꾸지 않는다」에 2026-12-12 PM 결정과 이 LLD를 덧붙인다 |
@@ -403,20 +405,20 @@ OR (kind = SELF_HELP_REQUEST AND …지금 그대로…)
 
 ### 8.2 데이터
 
-- V22는 데이터 UPDATE 한 문장이다. 테이블 잠금이 짧다(넘어짐 행만, `kind`에 인덱스가 없어 `incident` 전체를 훑는다. 행 수가 적어 문제 없다고 보지만 개발 서버 행 수는 미확인).
+- V23은 데이터 UPDATE 한 문장이다. 테이블 잠금이 짧다(넘어짐 행만, `kind`에 인덱스가 없어 `incident` 전체를 훑는다. 행 수가 적어 문제 없다고 보지만 개발 서버 행 수는 미확인).
 - `ddl-auto: validate`와 엔티티가 어긋날 일이 없다(칸 변경 없음).
 
 ### 8.3 켜는 순서
 
 PM 답(2026-12-13): 「보호자 앱을 고치기 전에는 넘어짐 보호자 알림을 켜지 않습니다. 앱 수정 일정은 따로 알려 드리겠습니다.」 별도 켜고 끄는 스위치는 만들지 않는다. **이 PR의 병합 시점이 곧 넘어짐 보호자 알림을 켜는 시점이다.**
 
-1. #1264(넘어짐 판정 호출, V21)를 먼저 병합한다. 팀원 시험으로 넘어짐 판정(`sensor.fall-ai.enabled`)이 개발 서버에서 먼저 켜질 수 있다. 이 PR이 병합되기 전에는 넘어짐 사건이 지금처럼 보호자 알림 없이 상태만 바뀐다. 이 동작은 이 PR이 건드리지 않는다.
+1. #1264(넘어짐 판정 호출, V21)와 #1276(참여 종료일, V22)이 먼저 병합돼야 한다. 팀원 시험으로 넘어짐 판정(`sensor.fall-ai.enabled`)이 개발 서버에서 먼저 켜질 수 있다. 이 PR이 병합되기 전에는 넘어짐 사건이 지금처럼 보호자 알림 없이 상태만 바뀐다. 이 동작은 이 PR이 건드리지 않는다.
 2. 보호자 앱 대응(3.5절)이 배포된 것을 확인한다.
-3. 그 뒤 이 PR을 병합한다. 개발 서버 배포와 함께 V22가 돌고 넘어짐 보호자 알림이 켜진다.
+3. 그 뒤 이 PR을 병합한다. 개발 서버 배포와 함께 V23이 돌고 넘어짐 보호자 알림이 켜진다.
 
 앱 대응 전에 이 PR이 병합되면 3.4절대로 위급 화면 없이 일반 알림만 뜨고 2차가 늘 전원에게 간다. 12-16 미팅과 하루 현장 체험에서는 보호자 알림이 들어가기 전이면 넘어짐 판정을 켜지 않는다(PM 답 2026-12-12). 운영 서버는 아직 없다. 개발 서버 기준이다.
 
-**V21 없이 V22만 있는 이 브랜치.** 이 브랜치는 develop(V20까지) 기준이라 V21이 없다. Flyway는 버전 사이 빈 번호를 허용하므로 V20 다음 V22를 그대로 적용한다. 테스트 프로필은 Flyway를 끄고(`application-test.yml`) `FlywayMigrationMySqlTest`만 일회용 MySQL로 돌린다. 문제는 병합 순서다. V22가 먼저 개발 서버에 적용된 뒤 V21이 들어오면, `out-of-order`가 기본 false라 V21은 적용되지 않고 「적용 안 된 낮은 버전」으로 검증(`validate-on-migrate`)에 걸려 기동이 멈춘다. 그래서 #1264를 먼저 병합한다(1번). V22 내용은 `incident` 표만 쓰고 V21의 `fall_impact`에 기대지 않는다.
+**V21, V22 없이 V23만 있는 이 브랜치.** 이 브랜치는 develop(V20까지) 기준이라 V21, V22가 없다. Flyway는 버전 사이 빈 번호를 허용하므로 V20 다음 V23을 그대로 적용한다. 테스트 프로필은 Flyway를 끄고(`application-test.yml`) `FlywayMigrationMySqlTest`만 일회용 MySQL로 돌린다. 문제는 병합 순서다. V23이 먼저 개발 서버에 적용된 뒤 V21이나 V22가 들어오면, `out-of-order`가 기본 false라 그 파일은 적용되지 않고 「적용 안 된 낮은 버전」으로 검증(`validate-on-migrate`)에 걸려 기동이 멈춘다(먼저 적용된 높은 번호 뒤에 낮은 번호를 넣는 경우를 실제 MySQL에서 재현했다). 이 PR은 앱 대응 배포를 기다려 가장 늦게 들어가므로 가장 큰 번호를 쓴다(1번). V23 내용은 `incident` 표만 쓰고 V21의 `fall_impact`에 기대지 않는다.
 
 ## 9. 미결정 사항 (Open Questions)
 

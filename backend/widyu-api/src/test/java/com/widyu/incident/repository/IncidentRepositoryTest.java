@@ -645,6 +645,33 @@ class IncidentRepositoryTest {
     }
 
     @Test
+    @DisplayName("V23으로 닫힌 옛 넘어짐 사건에 마감 전 확인 화면 수신이 와도 응답 기한을 바꾸지 않고 후보가 되지 않는다")
+    void V23으로_닫힌_옛_넘어짐_사건은_확인_화면_수신과_폴링에서_빠진다() {
+        // given: 배포 때 CHECKING이던 사건을 V23이 ESCALATED와 상황 종료 시각으로 닫은 모양
+        Incident legacy = Incident.builder().incidentRef("inc-fall-legacy").memberId(SENIOR_ID)
+                .decisionId("dec-legacy").kind(IncidentKind.FALL_SUSPECTED)
+                .openedAtMs(OPENED_AT_MS).respondByMs(OPENED_AT_MS + 60_000L).build();
+        ReflectionTestUtils.setField(legacy, "state", IncidentState.ESCALATED);
+        legacy.endSituation(OPENED_AT_MS + 300_000L);
+        legacy = incidentRepository.saveAndFlush(legacy);
+
+        // when
+        int displayed = incidentRepository.markPromptDisplayed("inc-fall-legacy", SENIOR_ID, ResponseVia.PHONE,
+                OPENED_AT_MS + 10_000L, OPENED_AT_MS + 70_000L);
+        var due = incidentRepository.findDueIds(OPENED_AT_MS + 900_000L, 0L, PageRequest.of(0, 10));
+        int escalated = incidentRepository.escalateTimedOutIfDue(legacy.getId(), OPENED_AT_MS + 900_000L);
+
+        // then
+        Incident stored = incidentRepository.findById(legacy.getId()).orElseThrow();
+        assertThat(displayed).isZero();
+        assertThat(due).isEmpty();
+        assertThat(escalated).isZero();
+        assertThat(stored.getRespondByMs()).isEqualTo(OPENED_AT_MS + 60_000L);
+        assertThat(stored.getPromptDisplayedAtMs()).isNull();
+        assertThat(stored.getState()).isEqualTo(IncidentState.ESCALATED);
+    }
+
+    @Test
     @DisplayName("넘어짐 사건의 2차 마감이 지나면 2차 후보로 조회되고 게이트를 한 번 연다")
     void 넘어짐_사건의_2차_마감이_지나면_2차_후보로_조회되고_게이트를_한번_연다() {
         // given
