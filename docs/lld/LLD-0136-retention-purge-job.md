@@ -107,7 +107,7 @@
 <회원 칸> NOT IN (SELECT member_id FROM study_participation WHERE deletion_processed_at IS NULL)
 ```
 
-`ACTIVE`, `ENDED`, 철회했지만 수동 삭제를 마치지 않은 `WITHDRAWN`이 모두 여기에 든다. 수동 삭제가 끝나 `deletion_processed_at`이 찍히면 그 회원은 다음 실행부터 대상이 된다. `member_id`는 `NOT NULL`이라 `NOT IN`이 NULL 때문에 0건이 되는 일이 없다. 알림센터, 발송 대기, 위치 열람 기록은 연구 자료가 아니므로 참가자도 대상이다(ADR-0043 결정 4).
+`ACTIVE`, `ENDED`, 철회했지만 수동 삭제를 마치지 않은 `WITHDRAWN`이 모두 여기에 든다. 수동 삭제가 끝나 `deletion_processed_at`이 찍히면 그 회원은 다음 실행부터 대상이 된다. `member_id`는 `NOT NULL`이라 `NOT IN`이 NULL 때문에 0건이 되는 일이 없다. 알림센터, 발송 대기, 위치 열람 기록은 연구 자료가 아니므로 참가자도 대상이다(ADR-0043 결정 4). 2026-12-12 기획자 답변으로 발송 대기 중 참가자 어르신의 긴급 알림 행은 빼는 설계를 LLD-0224(#1272)가 다룬다. 구현되면 4.1 표 1번 행과 2단계 인수조건을 함께 고친다.
 
 ### 4.2 「알림에 붙은 좌표」
 
