@@ -72,14 +72,34 @@ public record SensorProperties(
         ) {}
     }
 
-    /** 낙상 모델 입구. 모델 배포 전에는 기본값 false로 어떤 호출도 하지 않는다. */
+    /**
+     * 낙상 판정 입구(LLD-0221 3.3). 기본값 false면 충격을 찾지도 판정 스레드를 만들지도 않는다.
+     *
+     * <p>{@code url}이 비어 있으면 심박 판정과 같은 {@code ai.server.url}로 부른다. 넘어짐 판정을 ver3 서버로 옮길 때 이 값만 준다.
+     * 창은 {@code [충격 첫 초 - windowBeforeSec, 가장 센 초 + windowAfterSec]}이고, 가장 센 초 + {@code windowAfterSec} 뒤에
+     * 충격 뒤 10초 가속이 저장돼 있으면 바로, 아니면 가장 센 초 + {@code waitMaxSec}에 부른다. 가장 센 초 + {@code lateSec}을
+     * 넘겨서야 부를 수 있는 사건은 부르지 않는다. 세 값의 순서가 어긋나면 모든 사건이 기다림 없이 불리거나 늦음 처리되므로 기동하지 않는다.
+     */
     public record FallAi(
             boolean enabled,
+            String url,
             String path,
             int windowBeforeSec,
+            int windowAfterSec,
+            int waitMaxSec,
+            int lateSec,
             String serverDeciderId,
             String serverDeciderVersion
-    ) {}
+    ) {
+
+        public FallAi {
+            if (windowBeforeSec < 0 || windowAfterSec < 0 || windowAfterSec > waitMaxSec || waitMaxSec >= lateSec) {
+                throw new IllegalArgumentException(
+                        "sensor.fall-ai는 0 <= window-after-sec <= wait-max-sec < late-sec, window-before-sec >= 0이어야 합니다: "
+                                + windowAfterSec + ", " + waitMaxSec + ", " + lateSec + ", " + windowBeforeSec);
+            }
+        }
+    }
 
     /**
      * 심박 판정기의 이름과 판. AI 응답에 판정기 식별자가 없어 설정값으로 적는다(ADR-0035 부정 1).

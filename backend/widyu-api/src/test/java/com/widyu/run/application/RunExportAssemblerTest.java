@@ -331,6 +331,44 @@ class RunExportAssemblerTest {
     }
 
     @Test
+    @DisplayName("서버가 찾은 충격으로 부른 낙상 판정 줄은 evidence에 가장 센 초와 충격 뒤 10초 가속 도착 여부가 붙는다")
+    void 서버가_찾은_충격으로_부른_낙상_판정_줄은_evidence에_가장_센_초가_붙는다() throws IOException {
+        // given
+        CollectionRun run = givenSyntheticRun();
+        DecisionRecord fall = DecisionRecord.builder()
+                .decisionId("dec-fall")
+                .memberId(RunExportFixture.MEMBER_ID)
+                .runId(RUN_ID)
+                .streamIdsUsed("[\"01j8zimu000000000000000001\"]")
+                .decisionAtMs(STARTED_AT_MS + 60_000L)
+                .decisionOutput("NO_ALERT")
+                .deciderId("widyu-ai-fall")
+                .deciderVersion("emerg-v2")
+                .inputCutoffMs(STARTED_AT_MS + 60_000L)
+                .featureSupportEndMs(STARTED_AT_MS + 15_000L)
+                .modelAvailableAtServerMaxMs(STARTED_AT_MS + 14_000L)
+                .windowStartMs(STARTED_AT_MS - 300_000L)
+                .windowEndMs(STARTED_AT_MS + 15_000L)
+                .triggerBatchId("01j8zimu000000000000000001")
+                .fallPeakMs(STARTED_AT_MS)
+                .fallPostReady(false)
+                .build();
+        given(decisionRecordRepository.findByRunIdOrderByDecisionAtMsAsc(RUN_ID)).willReturn(List.of(fall));
+
+        // when
+        assembler().build(run, workDir);
+
+        // then
+        JsonNode line = readLines(workDir.resolve("decisions.jsonl")).get(0);
+        JsonNode evidence = line.get("evidence");
+        assertThat(evidence.get("fall_peak_ms").asLong()).isEqualTo(STARTED_AT_MS);
+        assertThat(evidence.get("fall_post_ready").asBoolean()).isFalse();
+        assertThat(line.get("input_cutoff_ms").asLong() - evidence.get("fall_peak_ms").asLong()).isEqualTo(60_000L);
+        assertThat(evidence.has("hr_bpm")).isFalse();
+        assertThat(evidence.has("reason")).isFalse();
+    }
+
+    @Test
     @DisplayName("착용이 불확실해 판단하지 않은 심박 줄은 evidence에 사유만 붙는다")
     void 착용이_불확실해_판단하지_않은_심박_줄은_evidence에_사유만_붙는다() throws IOException {
         // given

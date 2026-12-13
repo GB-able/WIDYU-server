@@ -914,6 +914,8 @@ erDiagram
 | `decision_record` | `idx_decision_record_run_time` | `(run_id, decision_at_ms)` | 회차 내보내기 판정 시각순 조회 |
 | `decision_record` | `idx_decision_record_member_time` | `(member_id, decision_at_ms)` | 회원별 판정 이력 조회 |
 | `decision_record` | `idx_decision_record_trigger_batch` | `(trigger_batch_id)` | 충격 배치 근거 추적 |
+| `fall_impact` | `idx_fall_impact_member_time` | `(member_id, first_over_ms)` | 같은 회원의 60초 안 충격을 한 사건으로 묶을 때 겹치는 사건 찾기 (LLD-0221) |
+| `fall_impact` | `idx_fall_impact_status_peak` | `(status, peak_ms)` | 넘어짐 판정 폴링: 가장 센 초 + 15초가 지난 대기 사건 (LLD-0221) |
 | `incident` | UK `uk_incident_incident_ref` | `(incident_ref)` | 외부 식별자 |
 | `followup_card` | UK `uk_followup_card_incident` | `(incident_ref)` | 사건당 카드 한 건 |
 | `followup_card` | UK `uk_followup_card_visit` | `(senior_id, visit_key)` | 방문당 카드 한 건; NULL 중복 허용 |
@@ -978,6 +980,7 @@ erDiagram
 
 | 날짜 | 테이블 | 변경 내용 | DDL |
 |------|--------|-----------|-----|
+| 2026-12-13 | `fall_impact`, `decision_record` | `fall_impact` 신규 테이블 (LLD-0221). 서버가 워치 가속에서 찾은 충격 한 사건(충격 초 범위, 가장 센 초와 크기, `status` VARCHAR `PENDING`/`CALLED`/`LATE`, 부른 시각, 충격 뒤 10초 가속 도착 여부). `decision_record`에 낙상 행 근거 `fall_peak_ms`, `fall_post_ready` 추가(심박 행과 기존 행은 NULL) | `db/migration/V21__fall_impact.sql` |
 | 2026-11-30 | `heart_baseline` | 신규 테이블 (LLD-0208). 회원별 낮, 밤(`period` VARCHAR) 평소 심박(`usual_bpm`), 변동 폭(`spread_bpm`), 기준이 선 날짜(`established_on`, 서기 전 NULL). AI가 계산해 응답으로 준 값을 저장한다 | `db/migration/V17__heart_baseline.sql` |
 | 2026-11-13 | `senior_stay_state` | 신규 테이블 (LLD-0141). 체류, 안전구역 판정 상태와 30분 알림 묶음. `alert_state` VARCHAR. 배포 때 서버가 예전 Redis 체류 키를 한 번 옮긴다(`location.stay-state.import-legacy-redis`) | `scripts/mysql/create_senior_stay_state.sql` |
 | 2026-11-23 | `member_withdrawal_request` | 표 삭제 (LLD-0186). 어르신 탈퇴가 본인 즉시 탈퇴로 바뀌어 운영자 처리 요청을 기록하지 않는다 | `db/migration/V10__drop_member_withdrawal_request.sql` |

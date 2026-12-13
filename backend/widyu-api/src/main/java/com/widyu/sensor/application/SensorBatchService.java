@@ -311,7 +311,7 @@ public class SensorBatchService {
                     attribution, configMismatch, serverReceivedAtMs, acceptedAtMs, persistedAtMs, validatedBatch,
                     channel);
             sensorBatchRepository.save(savedBatch);
-            assessImpact(savedBatch);
+            detectImpact(savedBatch, request);
             // 실패해도 예외를 던지지 않는다. 묶음 저장과 응답은 그대로다(LLD-0138 6절).
             activityStateService.record(memberId, request.batchId(), request.stream(), request.clock(), request.acc(),
                     request.resend());
@@ -332,12 +332,13 @@ public class SensorBatchService {
         return logged(memberId, request, SensorBatchResult.STORED);
     }
 
-    private void assessImpact(SensorBatch savedBatch) {
-        if (savedBatch.getTriggerKind() == null) {
-            return;
-        }
+    /**
+     * 워치 가속에서 충격을 찾아 넘어짐 판정 대기 사건에 더한다(LLD-0221 5.1). 판정 서버 호출은 여기서 하지 않는다.
+     * 옛 워치 앱의 충격 표시({@code trigger})는 저장만 하고 보지 않는다. 실패해도 묶음 저장과 응답은 그대로다.
+     */
+    private void detectImpact(SensorBatch savedBatch, SensorBatchRequest request) {
         try {
-            fallAssessmentService.assessAfterImpact(savedBatch);
+            fallAssessmentService.detect(savedBatch, request.clock(), request.acc());
         } catch (Exception e) {
             log.warn("낙상 판정 훅 실패: memberId={}, batchId={}, errorType={}",
                     savedBatch.getMember().getId(), savedBatch.getBatchId(), e.getClass().getSimpleName());

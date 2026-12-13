@@ -51,10 +51,15 @@ public interface SensorBatchRepository extends JpaRepository<SensorBatch, Long> 
             @Param("startMs") long startMs,
             @Param("endMs") long endMs);
 
+    /**
+     * 낙상 판정 창과 겹치고 입력 마감까지 저장된 묶음(LLD-0051 5.2, LLD-0221 5.4). 측정 시작에 하한({@code minStartMs})을
+     * 둬 인덱스 {@code (member_id, stream, measured_at_start_ms)}를 범위로 탄다. 하한이 없으면 그 회원의 첫 묶음부터 훑는다.
+     */
     @Query("""
             SELECT batch FROM SensorBatch batch
              WHERE batch.member.id = :memberId
                AND batch.stream IN :streams
+               AND batch.measuredAtStartMs >= :minStartMs
                AND batch.measuredAtEndMs >= :windowStartMs
                AND batch.measuredAtStartMs <= :windowEndMs
                AND batch.persistedAtMs <= :inputCutoffMs
@@ -63,7 +68,15 @@ public interface SensorBatchRepository extends JpaRepository<SensorBatch, Long> 
     java.util.List<SensorBatch> findFallInputBatches(
             @Param("memberId") Long memberId,
             @Param("streams") Collection<String> streams,
+            @Param("minStartMs") long minStartMs,
             @Param("windowStartMs") long windowStartMs,
             @Param("windowEndMs") long windowEndMs,
             @Param("inputCutoffMs") long inputCutoffMs);
+
+    /**
+     * 낙상 판정의 충격 뒤 자료 도착 확인(LLD-0221 5.3): 측정 시작이 {@code minStartMs} 이후이고 측정 끝이 {@code endMs}
+     * 이상인 묶음이 저장됐는지.
+     */
+    boolean existsByMemberIdAndStreamAndMeasuredAtStartMsGreaterThanEqualAndMeasuredAtEndMsGreaterThanEqual(
+            Long memberId, String stream, long minStartMs, long endMs);
 }

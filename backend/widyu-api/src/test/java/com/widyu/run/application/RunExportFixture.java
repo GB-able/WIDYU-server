@@ -327,8 +327,7 @@ final class RunExportFixture {
                                 "DEVICE_MONOTONIC", "UTC_EPOCH_MS", "ANCHOR_PAIR", "APP_REPORTED_ANCHOR"),
                         "NO_DEVICE_ASSIGNED",
                         "NO_DATA_IN_THIS_RUN"),
-                new com.widyu.global.properties.SensorProperties.FallAi(
-                        false, "/api/fall", 2, "widyu-server", "abstain-v1"),
+                new com.widyu.global.properties.SensorProperties.FallAi(false, "", "/api/fall", 300, 15, 60, 300, "widyu-server", "abstain-v1"),
                 new com.widyu.global.properties.SensorProperties.HeartAi("widyu-ai-hr", "ver7", false, false),
                 new com.widyu.global.properties.SensorProperties.Incident(60, 5000L, false, 5, 90),
                 new com.widyu.global.properties.SensorProperties.Followup(false, false, false),

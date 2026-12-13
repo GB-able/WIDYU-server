@@ -45,7 +45,7 @@ final class SensorConfigFixture {
     }
 
     static SensorProperties.FallAi fallAi() {
-        return new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1");
+        return new SensorProperties.FallAi(false, "", "/api/fall", 300, 15, 60, 300, "widyu-server", "abstain-v1");
     }
 
     static SensorProperties.HeartAi heartAi() {

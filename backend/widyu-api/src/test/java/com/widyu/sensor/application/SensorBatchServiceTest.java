@@ -338,24 +338,37 @@ class SensorBatchServiceTest {
     }
 
     @Test
-    @DisplayName("충격 배치의 판정 훅이 실패해도 배치 저장 결과는 STORED다")
-    void 충격_배치의_판정_훅이_실패해도_배치_저장_결과는_STORED다() {
+    @DisplayName("넘어짐 충격 찾기가 실패해도 배치 저장 결과는 STORED다")
+    void 넘어짐_충격_찾기가_실패해도_배치_저장_결과는_STORED다() {
         // given
         givenMemberExists();
-        String trigger = """
-                {"kind":"impact","smv_g":3.0,"event_elapsed_ns":"993847112340001","ts_ms":1760000000012}
-                """;
-        willThrow(new IllegalStateException("AI unavailable"))
-                .given(fallAssessmentService).assessAfterImpact(any(SensorBatch.class));
+        willThrow(new IllegalStateException("lock timeout"))
+                .given(fallAssessmentService).detect(any(SensorBatch.class), any(SensorBatchRequest.Clock.class),
+                        any(SensorBatchRequest.Axis.class));
 
         // when
-        SensorBatchResultResponse response = service().ingest(
-                MEMBER_ID, batch(ACC, "null", trigger, "false", "null", "null").getBytes(UTF_8), SensorIngestChannel.REST);
+        SensorBatchResultResponse response = service().ingest(MEMBER_ID, batch(ACC, "null").getBytes(UTF_8),
+                SensorIngestChannel.REST);
 
         // then
         assertThat(response).isEqualTo(SensorBatchResultResponse.of(BATCH_ID, SEQ, SensorBatchResult.STORED));
         then(sensorBatchRepository).should().save(any(SensorBatch.class));
-        then(fallAssessmentService).should().assessAfterImpact(any(SensorBatch.class));
+    }
+
+    @Test
+    @DisplayName("충격 표시가 없는 워치 묶음도 저장 직후 수신 가속으로 넘어짐 충격 찾기에 넘긴다")
+    void 충격_표시가_없는_워치_묶음도_충격_찾기에_넘긴다() {
+        // given
+        givenMemberExists();
+        ArgumentCaptor<SensorBatchRequest.Axis> acc = ArgumentCaptor.forClass(SensorBatchRequest.Axis.class);
+
+        // when
+        service().ingest(MEMBER_ID, batch(ACC, "null").getBytes(UTF_8), SensorIngestChannel.REST);
+
+        // then
+        then(fallAssessmentService).should().detect(any(SensorBatch.class), any(SensorBatchRequest.Clock.class),
+                acc.capture());
+        assertThat(acc.getValue().n()).isEqualTo(3);
     }
 
     @Test

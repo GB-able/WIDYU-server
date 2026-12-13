@@ -18,6 +18,7 @@ import lombok.NoArgsConstructor;
  * 판정의 입력 근거와 결과(LLD-0051 4절, LLD-0053 4절).
  *
  * <p>낙상과 심박이 같은 표를 쓴다. 심박 행만 {@code hr_*}·{@code reason}을 채우고 낙상 행은 비운다.
+ * 낙상 행만 {@code fall_*}를 채운다(LLD-0221 4.2).
  * 판정 사유와 그때의 심박 값은 <b>이 행에만</b> 둔다. 어떤 로그 레벨에도, 어떤 응답 DTO에도 싣지 않는다
  * (ADR-0035 결정 2, 정책 1.5.5·1.5.11).
  */
@@ -113,13 +114,22 @@ public class DecisionRecord extends BaseTimeEntity {
     @Column(name = "reason", columnDefinition = "TEXT")
     private String reason;
 
+    /** 낙상 판정한 사건의 가장 센 1초 칸 시작. 기다린 시간은 {@code input_cutoff_ms - fall_peak_ms}다(LLD-0221 4.2). 심박 행은 null. */
+    @Column(name = "fall_peak_ms")
+    private Long fallPeakMs;
+
+    /** 낙상 판정을 부를 때 충격 뒤 10초 가속이 저장돼 있었는지. 심박 행은 null. */
+    @Column(name = "fall_post_ready")
+    private Boolean fallPostReady;
+
     @Builder
     private DecisionRecord(
             String decisionId, Long memberId, String runId, String streamIdsUsed, Long decisionAtMs,
             String decisionOutput, String deciderId, String deciderVersion, Long inputCutoffMs,
             Long featureSupportEndMs, Long modelAvailableAtServerMaxMs, Long windowStartMs, Long windowEndMs,
             String severity, String triggerPath, String triggerBatchId,
-            Integer hrBpm, Long hrMeasuredAtMs, String hrAccuracy, String reason) {
+            Integer hrBpm, Long hrMeasuredAtMs, String hrAccuracy, String reason,
+            Long fallPeakMs, Boolean fallPostReady) {
         this.decisionId = decisionId;
         this.memberId = memberId;
         this.runId = runId;
@@ -141,6 +151,8 @@ public class DecisionRecord extends BaseTimeEntity {
         this.hrMeasuredAtMs = hrMeasuredAtMs;
         this.hrAccuracy = hrAccuracy;
         this.reason = reason;
+        this.fallPeakMs = fallPeakMs;
+        this.fallPostReady = fallPostReady;
     }
 
     /**

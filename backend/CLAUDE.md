@@ -85,7 +85,7 @@
 - **멱등 키는 앱이 붙인 불변 `batch_id`(ULID)**. UK는 `batch_id`, S3 키는 `batch_id`와 원문 SHA-256을 함께 사용. 같은 `batch_id`와 같은 해시면 PUT 없이 `DUPLICATE`, 해시가 다르면 거부. 내용이 달라지는 재전송은 새 `batch_id` + `resend` 계보 6필드
 - **불변식**: 나노초 시각(`anchor_elapsed_ns`·`t0_elapsed_ns`)은 **JSON 문자열**로 받는다(number면 `SENSOR_PAYLOAD_INVALID`). `dt_ns`는 길이 n−1·`0 < dt ≤ 4294967295`, 값 배열은 n행 3열. 시계 다섯 값은 원본 그대로 두고 `measured_at_start/end_ms`만 서버가 환산
 - 가속도·자이로는 **한 배치에 오되 시간축이 독립**. `gyro: null`은 null로 저장(0 배열 금지 — AI가 정지로 읽는다). 생략인지 결측인지는 `collection_mode`로 가린다
-- 기압은 같은 IMU 배치의 선택 축 `baro`(`t0_elapsed_ns`, `dt_ns`, `hpa` 소수)다. 원문에만 남고 `sensor_batch` 칸이 없다. 회차 내보내기는 원문 그대로, 기간 내보내기 `imu.csv`는 `sensor=baro` 행이다. 판정에 쓰지 않는다 → LLD-0212
+- 기압은 같은 IMU 배치의 선택 축 `baro`(`t0_elapsed_ns`, `dt_ns`, `hpa` 소수)다. 원문에만 남고 `sensor_batch` 칸이 없다. 회차 내보내기는 원문 그대로, 기간 내보내기 `imu.csv`는 `sensor=baro` 행이다. 넘어짐 판정 요청에 창 안 기압을 싣는다(LLD-0221) → LLD-0212
 - 시각을 단계별로 남긴다: `server_received` → `accepted` → `persisted` = `model_available_at_server`. 하나로 합치지 않고 소급하지 않는다(정책 1.1.5)
 - S3 PUT은 처리 스레드에서 동기(`apiCallTimeout` 5s), 인덱스 INSERT는 그 뒤. WebSocket 경로의 처리 스레드는 센서 전용 실행기다(LLD-0091). 서비스에 `@Transactional` 없음. 무결성 예외는 `findByBatchId` 재조회 후 원문 해시까지 같을 때만 `DUPLICATE`
 - **원시 센서값을 어떤 로그 레벨에도 남기지 않는다** (정책 1.6.7). memberId·stream·seq·accN·gyroN·result만
@@ -103,6 +103,7 @@
 - **실증 회차에 귀속된 배치에서 알림이 나간 건과 판정 못 한 건만 남긴다**. `run_id`가 없으면 연구 판정 행을 만들지 않는다. 위급(`ALERT`) 샘플마다 한 줄, 배치 안에 AI에 넘길 샘플이 하나도 없으면(`ABSTAIN_INSUFFICIENT_INPUT`) 배치당 한 줄. 정상·주의 판정은 행을 만들지 않고 `heart.decision{output=NO_ALERT}` 메트릭으로 건수만 센다. AI 호출 실패는 입력 부족이 아니라 판정기 장애라 기록하지 않는다
 - **판정 사유(`reason`)와 그때의 심박 값(`hr_*`)은 이 행에만 둔다**. 로그·응답 DTO에 넣지 않는다(정책 1.5.5·1.5.11)
 - **「알림」은 FCM 전송 성공으로 잰다**. 위급 판정의 outbox 행에 `decision_id`를 싣고 완료 지점(`FcmOutboxTransactions.finish`)에서 첫 성공을 `alert_id`·`alert_at_ms`에 적는다. 보호자가 여럿이어도 첫 성공만 남고 실패·만료면 `alert_delivered=false`로 남는다. 「구글이 받았다」는 「가족 단말에 떴다」의 근사다. 실제 폰 도착은 앱이 긴급 알림(data `deliveryId`)을 받는 즉시 `POST /api/v1/fcm/deliveries/{id}/received`로 알리고, 첫 값이 `fcm_outbox.device_received_at`과 `alert_device_received_at_ms`에 남는다. 비어 있으면 도착 미확인이다 → LLD-0181
+- **넘어짐 판정은 서버가 찾은 충격으로 부른다**(`sensor.fall-ai.enabled`, 기본 꺼짐): `imu_watch` 저장 직후 1초 칸 최대 크기 1.8g 이상인 초를 찾아 60초 안은 한 사건으로 `fall_impact`에 묶는다(회원 행 잠금). 워치 `trigger`는 저장만 한다. 전용 단일 스레드(`fall-assess`)가 1초마다 가장 센 초 + 15초가 지난 사건을, 충격 뒤 11초까지의 워치 묶음이 저장됐으면 바로 아니면 + 60초에 한 번만 부른다(`PENDING → CALLED` 조건부 UPDATE 뒤 호출, 실패해도 다시 부르지 않음). 창은 `[첫 초 − 300초, 가장 센 초 + 15초]`, 요청에 워치 가속, 기압, 심박, 워치 화면 기록, `trigger{SERVER_ACC}`를 싣고, 기다린 시간은 판정 기록 `fall_peak_ms`로 남는다. 호출은 리다이렉트를 따라가지 않는 `fallAiRestTemplate`이고 200만 판정으로 읽는다 → LLD-0221
 - **인과성 처리가 두 경로에서 다르다**. 낙상은 서버가 창을 정하므로 `feature_support_end_ms > input_cutoff_ms`면 설계 오류로 보고 예외를 던진다. 심박은 샘플 시각이 곧 창이라 기기 시계가 앞서면 그대로 기록하고 검사기가 신고하게 둔다
 - 판정 행 **조립** 실패와 `ABSTAIN` 저장 실패는 WARN(예외 클래스명·batchId)만 남기고 심박 저장·보호자 알림을 계속한다. `ALERT` 저장은 심박 이벤트와 한 트랜잭션이므로 실패하면 해당 샘플 전체가 롤백되고 앱 재전송으로 회복한다
 - 심박 `decider_id`·`decider_version`은 AI 응답에 없어 설정값(`sensor.heart-ai.*`)이다. AI 이미지 태그를 올릴 때 손으로 맞춘다
