@@ -1,12 +1,13 @@
 package com.widyu.global.config;
 
-import java.net.http.HttpClient;
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestTemplate;
 
@@ -45,18 +46,23 @@ public class RestClientConfig {
     }
 
     /**
-     * 리다이렉트를 따라가지 않는 JDK HttpClient로 만든다. 자동 감지되는 OkHttp는 리다이렉트를 따라가, 옮겨 간 곳의 200이나
-     * 400을 ver3 응답으로 보고 표본을 지울 수 있었다. 이 클라이언트는 3xx를 예외 없이 상태 코드로 돌려줘 송신기가 표본을
-     * 남긴다. 주입된 빌더에 요청 팩토리만 바꿔 넣어 메시지 컨버터와 관측 설정은 다른 빈과 같다. 테스트도 이 메서드를 쓴다.
+     * JDK {@code HttpURLConnection}({@link SimpleClientHttpRequestFactory})으로 만든다. 자동 감지되는 OkHttp는 리다이렉트를
+     * 따라가, 옮겨 간 곳의 200이나 400을 ver3 응답으로 보고 표본을 지울 수 있었다. 이 팩토리는 POST에서 리다이렉트를 따라가지
+     * 않고(판이 바뀌어도 유지되게 명시한다) 3xx를 예외 없이 상태 코드로 돌려줘 송신기가 표본을 남긴다. 읽기 시간 제한은 소켓
+     * 읽기마다 걸려 본문을 읽는 동안에도 적용되고 {@code SocketTimeoutException}으로 온다. 앞서 쓴 JDK HttpClient
+     * ({@code JdkClientHttpRequestFactory})는 시간 제한이 응답 헤더까지만 걸려, 본문 전송이 멈추면 단일 송신 스레드가 끝없이
+     * 기다렸다. 주입된 빌더에 요청 팩토리만 바꿔 넣어 메시지 컨버터와 관측 설정은 다른 빈과 같다. 테스트도 이 메서드를 쓴다.
      */
     public static RestTemplate stage0RestTemplate(RestTemplateBuilder builder, int connectTimeoutMs, int readTimeoutMs) {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
-                .build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
+        requestFactory.setConnectTimeout(connectTimeoutMs);
+        requestFactory.setReadTimeout(readTimeoutMs);
         return builder.requestFactory(() -> requestFactory).build();
     }
 }

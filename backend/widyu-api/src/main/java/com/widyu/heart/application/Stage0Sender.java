@@ -15,7 +15,6 @@ import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.net.SocketTimeoutException;
-import java.net.http.HttpTimeoutException;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
@@ -226,14 +225,11 @@ public class Stage0Sender {
         return OTHER_WARNING;
     }
 
-    /**
-     * {@code heart.ai.request}와 같은 분류다. 원인 사슬에 시간 초과가 있으면 timeout이다. JDK HttpClient는 소켓 시간 초과 대신
-     * {@link HttpTimeoutException}(연결 시간 초과 포함)을 던진다.
-     */
+    /** {@code heart.ai.request}와 같은 분류다. 원인 사슬에 소켓 시간 초과가 있으면 timeout이다. */
     private static String classifyFailure(RestClientException exception) {
         Throwable cause = exception;
         while (cause != null) {
-            if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException) {
+            if (cause instanceof SocketTimeoutException) {
                 return "timeout";
             }
             cause = cause.getCause();
