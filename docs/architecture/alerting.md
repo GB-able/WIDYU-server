@@ -83,7 +83,7 @@ Grafana와 relay는 아래 형식에 의존한다. 로그 패턴(`application.ym
 | DEV 푸시 발송 실패 | `[FCM_FAILED]` | `type`, `emergency`, `reason` | 📵 푸시 알림 발송 실패 · 종류 | X |
 | DEV 기타 ERROR | 위에 해당하지 않는 ERROR | `logger` | ⚠️ 에러 로그 · 로거 | O |
 
-지표 규칙 4개(LLD-0213)는 로그가 남지 않는 이상을 Prometheus로 본다. 레이블은 `kind=metric`, `anomaly`, `severity`(4xx 급증은 `status`도)이고, relay는 Loki를 조회하지 않고 annotation과 webhook의 현재 값(`values.B`)으로 메시지를 만든다. AI 분석은 붙이지 않는다.
+지표 규칙 5개(LLD-0213, LLD-0222)는 로그가 남지 않는 이상을 Prometheus로 본다. 레이블은 `kind=metric`, `anomaly`, `severity`(4xx 급증은 `status`도)이고, relay는 Loki를 조회하지 않고 annotation과 webhook의 현재 값(`values.B`)으로 메시지를 만든다. AI 분석은 붙이지 않는다.
 
 | 규칙 | 조건 | 지속 | Discord 제목 |
 | --- | --- | --- | --- |
@@ -91,6 +91,7 @@ Grafana와 relay는 아래 형식에 의존한다. 로그 패턴(`application.ym
 | DEV 요청 끊김 | 30분 요청 < 100, 앱이 살아 있을 때만 | 10분 | 📉 앱은 살아 있는데 요청이 거의 들어오지 않습니다 |
 | DEV 4xx 급증 | 상태별 10분 4xx > 30 | 즉시 | 📉 4xx 응답이 갑자기 늘었습니다 |
 | DEV 응답 지연 | 5분 평균 응답 > 1초 | 5분 | 📉 평균 응답 시간이 1초를 넘었습니다 |
+| DEV 심박 판정 서버 호출 실패 | 2분 창 `heart_ai_request_seconds_count{outcome=~"error\|timeout"}` 증가 > 0, 호출이 없으면 조용 | 5분 | 📉 심박 판정 서버 호출이 계속 실패합니다 (빨강) |
 
 **5xx 응답은 예외 종류와 상관없이 API 실패다.** 응답이 5xx인 `BusinessException`(결제·파일 업로드·외부 연동 실패)도 `[EXCEPTION]`으로 남는다.
 
