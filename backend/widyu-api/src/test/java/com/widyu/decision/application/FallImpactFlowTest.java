@@ -218,11 +218,13 @@ class FallImpactFlowTest {
     }
 
     @Test
-    @DisplayName("충격 뒤 시각을 덮는 묶음이 가속 없이 자이로만 담았으면 충격 뒤 가속이 도착한 것으로 보지 않는다")
-    void 가속_없는_묶음은_충격_뒤_가속_도착으로_보지_않는다() {
+    @DisplayName("가속 없이 자이로만 담은 묶음과 충격 뒤 구간을 건너뛰고 시작한 묶음은 충격 뒤 가속 도착으로 보지 않는다")
+    void 가속_없는_묶음과_한참_뒤_시작한_묶음은_충격_뒤_가속_도착으로_보지_않는다() {
         // given
         Member senior = senior();
         sensorBatchRepository.save(batch(senior, "01j8zfall00000000000000041", PEAK - 1_000L, PEAK + 12_000L, 0));
+
+        sensorBatchRepository.save(batch(senior, "01j8zfall00000000000000043", PEAK + 30_000L, PEAK + 35_000L, 3));
 
         // when
         boolean gyroOnly = sensorBatchRepository.existsFallPostAcc(

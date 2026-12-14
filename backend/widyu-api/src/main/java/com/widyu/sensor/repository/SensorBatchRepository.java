@@ -75,7 +75,8 @@ public interface SensorBatchRepository extends JpaRepository<SensorBatch, Long> 
 
     /**
      * 낙상 판정의 충격 뒤 자료 도착 확인(LLD-0221 5.3): 측정 시작이 {@code minStartMs} 이후이고 측정 끝이 {@code endMs}
-     * 이상이며 가속 표본이 있는 묶음이 저장됐는지. 자이로만 담은 묶음({@code gyro_backfill}, 가속 0개)이 충격 뒤 시각을 덮어도
+     * 이상이며 가속 표본이 있는 묶음이 저장됐는지. 측정 시작은 {@code endMs} 이하여야 한다. 충격 뒤 구간을 건너뛰고 한참 뒤에
+     * 다시 재기 시작한 묶음은 그 구간의 가속이 도착했다는 뜻이 아니다. 자이로만 담은 묶음({@code gyro_backfill}, 가속 0개)이 충격 뒤 시각을 덮어도
      * 가속이 도착한 것이 아니다.
      */
     @Query("""
@@ -83,6 +84,7 @@ public interface SensorBatchRepository extends JpaRepository<SensorBatch, Long> 
              WHERE batch.member.id = :memberId
                AND batch.stream = :stream
                AND batch.measuredAtStartMs >= :minStartMs
+               AND batch.measuredAtStartMs <= :endMs
                AND batch.measuredAtEndMs >= :endMs
                AND batch.accN > 0
             """)

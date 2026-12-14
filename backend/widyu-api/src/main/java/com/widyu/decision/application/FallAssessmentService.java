@@ -307,12 +307,15 @@ public class FallAssessmentService {
         Assessment assessment = new Assessment(impact, trigger, inputs, inputCutoffMs, windowStartMs, windowEndMs, ready);
         if (window.acc() == null) {
             save(assessment, ABSTAIN, sensorProperties.fallAi().serverDeciderId(),
-                    sensorProperties.fallAi().serverDeciderVersion(), null, null, 0, startedAtMs);
+                    sensorProperties.fallAi().serverDeciderVersion(), null, null, 0, clock.millis() - startedAtMs);
             return;
         }
+        Map<String, Object> request = request(assessment, window);
+        // 조립 시간은 판정 서버를 부르기 전에 끊는다. 응답 대기가 섞이면 S3 읽기와 조립이 느린지 가릴 수 없다.
+        long assembleMs = clock.millis() - startedAtMs;
         FallAssessmentClient.Result result;
         try {
-            result = fallAssessmentClient.assess(request(assessment, window));
+            result = fallAssessmentClient.assess(request);
         } catch (RestClientException | IllegalArgumentException e) {
             count(FAILED);
             log.warn("낙상 AI 호출 실패: memberId={}, impactId={}, errorType={}, status={}",
@@ -326,7 +329,7 @@ public class FallAssessmentService {
             return;
         }
         save(assessment, result.decision(), result.deciderId(), result.deciderVersion(),
-                result.severity(), result.triggerPath(), window.accSamples(), startedAtMs);
+                result.severity(), result.triggerPath(), window.accSamples(), assembleMs);
     }
 
     private Map<String, Object> request(Assessment assessment, Window window) {
@@ -483,7 +486,7 @@ public class FallAssessmentService {
     }
 
     private void save(Assessment assessment, String output, String deciderId, String deciderVersion, String severity,
-                      String triggerPath, int accSamples, long startedAtMs) {
+                      String triggerPath, int accSamples, long assembleMs) {
         long decisionAtMs = clock.millis();
         long modelAvailableMaxMs = assessment.inputs().stream()
                 .mapToLong(SensorBatch::getModelAvailableAtServerMs).max().orElse(0L);
@@ -517,7 +520,7 @@ public class FallAssessmentService {
         log.info("낙상 판정 기록: memberId={}, decisionId={}, output={}, batchCount={}, accSamples={}, waitedMs={},"
                         + " postReady={}, assembleMs={}",
                 record.getMemberId(), record.getDecisionId(), output, assessment.inputs().size(), accSamples,
-                assessment.inputCutoffMs() - impact.getPeakMs(), assessment.ready(), decisionAtMs - startedAtMs);
+                assessment.inputCutoffMs() - impact.getPeakMs(), assessment.ready(), assembleMs);
         openIncident(record, impact.getTriggerBatchId());
     }
 
