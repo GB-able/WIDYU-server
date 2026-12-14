@@ -18,6 +18,7 @@ import com.widyu.decision.DecisionRecord;
 import com.widyu.device.repository.DeviceHeartbeatRepository;
 import com.widyu.decision.repository.DecisionRecordRepository;
 import com.widyu.global.infrastructure.s3.S3Service;
+import com.widyu.incident.GuardianResponseType;
 import com.widyu.incident.Incident;
 import com.widyu.incident.IncidentKind;
 import com.widyu.incident.IncidentOutcome;
@@ -27,6 +28,7 @@ import com.widyu.incident.ResponseVia;
 import com.widyu.incident.application.IncidentAlertExportService;
 import com.widyu.incident.repository.IncidentAlertRecordRepository;
 import com.widyu.incident.repository.IncidentAlertRow;
+import com.widyu.incident.repository.IncidentGuardianResponseRow;
 import com.widyu.incident.repository.IncidentRepository;
 import com.widyu.location.raw.repository.LocationFixRepository;
 import com.widyu.run.CollectionRun;
@@ -149,6 +151,8 @@ class RunExportAssemblerTest {
         assertThat(Files.readAllLines(diagnostics.resolve("rejections.csv"))).hasSize(1);
         assertThat(Files.readAllLines(diagnostics.resolve("impacts.csv"))).hasSize(1);
         assertThat(Files.readAllLines(diagnostics.resolve("alert_records.csv"))).hasSize(1);
+        assertThat(Files.readAllLines(diagnostics.resolve("guardian_responses.csv"))).containsExactly(
+                IncidentAlertExportService.GUARDIAN_RESPONSE_HEADER.strip());
         assertThat(readJson("manifest.json").get("files").toString()).doesNotContain("diagnostics");
     }
 
@@ -208,7 +212,8 @@ class RunExportAssemblerTest {
                 "tachycardia", true, "WORN_VALID", openedAtMs + 90_000L, IncidentResponseValue.OK,
                 openedAtMs + 20_000L, ResponseVia.WATCH, IncidentState.OK_CLOSED, openedAtMs, true,
                 openedAtMs + 1_500L, IncidentOutcome.FALSE_ALARM,
-                openedAtMs + 5_000L, openedAtMs - 200L, openedAtMs + 2_000L);
+                openedAtMs + 5_000L, openedAtMs - 200L, openedAtMs + 2_000L,
+                null, null, null, null, null, null, null, null);
         given(incidentAlertRecordRepository.findRunAlertRecords(eq(RUN_ID), any())).willReturn(List.of(alert));
 
         // when
@@ -217,9 +222,58 @@ class RunExportAssemblerTest {
         // then
         List<String> lines = Files.readAllLines(workDir.resolve("diagnostics").resolve("alert_records.csv"));
         assertThat(lines).hasSize(2);
+        // 기간 내보내기와 같은 머리글이다(LLD-0188 2026-12-12).
+        assertThat(lines.get(0)).isEqualTo(IncidentAlertExportService.HEADER.strip());
         assertThat(lines.get(1)).contains(",inc-1,%d,HR_ANOMALY,%s,".formatted(RunExportFixture.MEMBER_ID, RUN_ID))
-                .endsWith(",FALSE_ALARM,%d,%d,%d".formatted(openedAtMs + 5_000L, openedAtMs - 200L,
-                        openedAtMs + 2_000L));
+                .contains(",FALSE_ALARM,%d,%d,%d,".formatted(openedAtMs + 5_000L, openedAtMs - 200L,
+                        openedAtMs + 2_000L))
+                .endsWith(",,,,,,,,,,,");
+    }
+
+    @Test
+    @DisplayName("회차 사건에 보호자 대응이 있으면 사건 줄에 기기 응답 시각과 첫 대응을 싣고 대응 파일에 모든 대응을 쓴다")
+    void 회차_사건은_첫_대응을_싣고_대응_파일에_모든_대응을_쓴다() throws IOException {
+        // given
+        List<Incident> incidents = syntheticIncidents();
+        Incident closed = incidents.get(0);
+        ReflectionTestUtils.setField(closed, "deviceRespondedAtMs", STARTED_AT_MS + 40_500L);
+        ReflectionTestUtils.setField(closed, "promptDisplayedAtMs", STARTED_AT_MS + 31_000L);
+        ReflectionTestUtils.setField(closed, "promptDisplayedVia", ResponseVia.PHONE);
+        ReflectionTestUtils.setField(closed, "secondAlertDueAtMs", STARTED_AT_MS + 210_000L);
+        ReflectionTestUtils.setField(closed, "secondAlertCancelledAtMs", STARTED_AT_MS + 50_000L);
+        CollectionRun run = givenSyntheticRun(incidents);
+        given(incidentAlertRecordRepository.findRunGuardianResponses(eq(RUN_ID), any())).willReturn(List.of(
+                new IncidentGuardianResponseRow("inc-0001", RunExportFixture.MEMBER_ID, 77L,
+                        GuardianResponseType.CALL_INITIATED, STARTED_AT_MS + 50_000L),
+                new IncidentGuardianResponseRow("inc-0001", RunExportFixture.MEMBER_ID, 78L,
+                        GuardianResponseType.ACKNOWLEDGED, STARTED_AT_MS + 55_000L)));
+
+        // when
+        assembler().build(run, workDir);
+
+        // then
+        List<JsonNode> lines = readStream("incidents.jsonl");
+        assertThat(lines).hasSize(2);
+        JsonNode answered = lines.get(0);
+        assertThat(answered.get("device_responded_at_ms").asLong()).isEqualTo(STARTED_AT_MS + 40_500L);
+        assertThat(answered.get("prompt_displayed_at_ms").asLong()).isEqualTo(STARTED_AT_MS + 31_000L);
+        assertThat(answered.get("prompt_displayed_via").asText()).isEqualTo("PHONE");
+        assertThat(answered.get("second_alert_due_at_ms").asLong()).isEqualTo(STARTED_AT_MS + 210_000L);
+        assertThat(answered.get("second_alert_sent_at_ms").isNull()).isTrue();
+        assertThat(answered.get("second_alert_cancelled_at_ms").asLong()).isEqualTo(STARTED_AT_MS + 50_000L);
+        assertThat(answered.get("first_guardian_response_type").asText()).isEqualTo("CALL_INITIATED");
+        assertThat(answered.get("first_guardian_response_at_ms").asLong()).isEqualTo(STARTED_AT_MS + 50_000L);
+        assertThat(answered.get("first_guardian_response_by").asLong()).isEqualTo(77L);
+        JsonNode silent = lines.get(1);
+        assertThat(silent.get("device_responded_at_ms").isNull()).isTrue();
+        assertThat(silent.get("first_guardian_response_type").isNull()).isTrue();
+        assertThat(silent.get("first_guardian_response_by").isNull()).isTrue();
+        assertThat(silent.get("resolved_by").asLong()).isEqualTo(2048L);
+        List<String> responses = Files.readAllLines(workDir.resolve("diagnostics").resolve("guardian_responses.csv"));
+        assertThat(responses).hasSize(3);
+        assertThat(responses.get(1)).endsWith(",inc-0001,%d,77,CALL_INITIATED".formatted(RunExportFixture.MEMBER_ID));
+        assertThat(responses.get(2)).endsWith(",inc-0001,%d,78,ACKNOWLEDGED".formatted(RunExportFixture.MEMBER_ID));
+        assertThat(readJson("manifest.json").get("files").toString()).doesNotContain("guardian_responses");
     }
 
     private SensorBatch impactBatch(long seq, long startMs, long impactAtMs, double smvG) {

@@ -30,8 +30,20 @@ public class AdminAlertRecordExportController implements AdminAlertRecordExportD
     public ResponseEntity<byte[]> export(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {
-        byte[] csv = incidentAlertExportService.export(from, to);
-        String fileName = "alert_records_" + FILE_TIME.format(from) + "-" + FILE_TIME.format(to) + ".csv";
+        return attachment(incidentAlertExportService.export(from, to), "alert_records_", from, to);
+    }
+
+    @Override
+    @GetMapping("/guardian-responses")
+    public ResponseEntity<byte[]> exportGuardianResponses(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {
+        return attachment(incidentAlertExportService.exportGuardianResponses(from, to), "guardian_responses_",
+                from, to);
+    }
+
+    private ResponseEntity<byte[]> attachment(byte[] csv, String prefix, LocalDateTime from, LocalDateTime to) {
+        String fileName = prefix + FILE_TIME.format(from) + "-" + FILE_TIME.format(to) + ".csv";
         return ResponseEntity.ok()
                 .contentType(CSV)
                 .header(HttpHeaders.CONTENT_DISPOSITION,

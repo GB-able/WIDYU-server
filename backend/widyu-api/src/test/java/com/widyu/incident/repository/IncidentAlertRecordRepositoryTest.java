@@ -1,12 +1,16 @@
 package com.widyu.incident.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.widyu.decision.DecisionRecord;
 import com.widyu.global.config.JpaAuditingConfig;
+import com.widyu.incident.GuardianResponseType;
 import com.widyu.incident.Incident;
+import com.widyu.incident.IncidentGuardianResponse;
 import com.widyu.incident.IncidentKind;
 import com.widyu.incident.IncidentResponseValue;
+import com.widyu.incident.ResponseVia;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.sensor.SensorBatch;
@@ -139,6 +143,114 @@ class IncidentAlertRecordRepositoryTest {
 
         // then
         assertThat(rows).extracting(IncidentAlertRow::incidentRef).containsExactly("inc-early", "inc-late");
+    }
+
+    @Test
+    @DisplayName("알림을 조회하면 기기 응답 시각, 화면 기기, 사후 판정, 119, 2차 알림 칸을 사건 값 그대로 돌려준다")
+    void 알림을_조회하면_새_사건_칸을_사건_값_그대로_돌려준다() {
+        // given
+        Member senior = persistSenior();
+        Incident incident = incident("inc-full", senior.getId(), null, null, IncidentKind.HR_ANOMALY,
+                FROM_MS + 1_000L);
+        ReflectionTestUtils.setField(incident, "deviceRespondedAtMs", FROM_MS + 20_000L);
+        ReflectionTestUtils.setField(incident, "promptDisplayedVia", ResponseVia.WATCH);
+        ReflectionTestUtils.setField(incident, "resolvedBy", 501L);
+        ReflectionTestUtils.setField(incident, "resolvedAtMs", FROM_MS + 600_000L);
+        ReflectionTestUtils.setField(incident, "emergencyCalledAtMs", FROM_MS + 120_000L);
+        ReflectionTestUtils.setField(incident, "secondAlertDueAtMs", FROM_MS + 181_000L);
+        ReflectionTestUtils.setField(incident, "secondAlertSentAtMs", FROM_MS + 181_500L);
+        ReflectionTestUtils.setField(incident, "secondAlertCancelledAtMs", FROM_MS + 60_000L);
+        entityManager.persist(incident);
+        entityManager.persistAndFlush(incident("inc-empty", senior.getId(), null, null, IncidentKind.HR_ANOMALY,
+                FROM_MS + 2_000L));
+
+        // when
+        List<IncidentAlertRow> rows = incidentAlertRecordRepository.findAlertRecords(FROM_MS, TO_MS, ALERT_KINDS);
+
+        // then
+        assertThat(rows).hasSize(2);
+        IncidentAlertRow full = rows.get(0);
+        assertThat(full.deviceRespondedAtMs()).isEqualTo(FROM_MS + 20_000L);
+        assertThat(full.promptDisplayedVia()).isEqualTo(ResponseVia.WATCH);
+        assertThat(full.resolvedBy()).isEqualTo(501L);
+        assertThat(full.resolvedAtMs()).isEqualTo(FROM_MS + 600_000L);
+        assertThat(full.emergencyCalledAtMs()).isEqualTo(FROM_MS + 120_000L);
+        assertThat(full.secondAlertDueAtMs()).isEqualTo(FROM_MS + 181_000L);
+        assertThat(full.secondAlertSentAtMs()).isEqualTo(FROM_MS + 181_500L);
+        assertThat(full.secondAlertCancelledAtMs()).isEqualTo(FROM_MS + 60_000L);
+        IncidentAlertRow empty = rows.get(1);
+        assertThat(empty.deviceRespondedAtMs()).isNull();
+        assertThat(empty.promptDisplayedVia()).isNull();
+        assertThat(empty.resolvedBy()).isNull();
+        assertThat(empty.secondAlertCancelledAtMs()).isNull();
+    }
+
+    @Test
+    @DisplayName("보호자 여럿이 대응한 알림을 조회하면 알림 줄은 하나이고 대응은 모두 응답 시각과 id 순으로 나온다")
+    void 보호자_여럿이_대응해도_알림은_한_줄이고_대응은_모두_나온다() {
+        // given
+        Member senior = persistSenior();
+        Incident answered = incident("inc-answered", senior.getId(), "run-01", null, IncidentKind.HR_ANOMALY,
+                FROM_MS + 1_000L);
+        entityManager.persist(answered);
+        Incident silent = incident("inc-silent", senior.getId(), "run-01", null, IncidentKind.FALL_SUSPECTED,
+                FROM_MS + 2_000L);
+        entityManager.persistAndFlush(silent);
+        // 같은 밀리초의 두 대응은 먼저 저장된(id가 작은) 행이 앞이다.
+        entityManager.persist(IncidentGuardianResponse.of(answered.getId(), 78L,
+                GuardianResponseType.ACKNOWLEDGED, FROM_MS + 40_000L));
+        entityManager.persist(IncidentGuardianResponse.of(answered.getId(), 77L,
+                GuardianResponseType.CALL_INITIATED, FROM_MS + 40_000L));
+        entityManager.persistAndFlush(IncidentGuardianResponse.of(answered.getId(), 77L,
+                GuardianResponseType.ACKNOWLEDGED, FROM_MS + 30_000L));
+
+        // when
+        List<IncidentAlertRow> alerts = incidentAlertRecordRepository.findAlertRecords(FROM_MS, TO_MS, ALERT_KINDS);
+        List<IncidentGuardianResponseRow> responses =
+                incidentAlertRecordRepository.findGuardianResponses(FROM_MS, TO_MS, ALERT_KINDS);
+        List<IncidentGuardianResponseRow> runResponses =
+                incidentAlertRecordRepository.findRunGuardianResponses("run-01", ALERT_KINDS);
+
+        // then
+        assertThat(alerts).extracting(IncidentAlertRow::incidentRef).containsExactly("inc-answered", "inc-silent");
+        assertThat(responses).extracting(IncidentGuardianResponseRow::guardianMemberId,
+                        IncidentGuardianResponseRow::responseType)
+                .containsExactly(
+                        tuple(77L, GuardianResponseType.ACKNOWLEDGED),
+                        tuple(78L, GuardianResponseType.ACKNOWLEDGED),
+                        tuple(77L, GuardianResponseType.CALL_INITIATED));
+        assertThat(responses).extracting(IncidentGuardianResponseRow::incidentRef).containsOnly("inc-answered");
+        assertThat(responses.get(0).memberId()).isEqualTo(senior.getId());
+        assertThat(runResponses).isEqualTo(responses);
+    }
+
+    @Test
+    @DisplayName("보호자 대응을 기간으로 조회하면 알림 시각으로 고르고 도움 요청과 기간 밖 알림의 대응은 뺀다")
+    void 보호자_대응은_알림_시각으로_고르고_도움_요청과_기간_밖은_뺀다() {
+        // given
+        Member senior = persistSenior();
+        Incident inRange = incident("inc-in", senior.getId(), null, null, IncidentKind.HR_ANOMALY, TO_MS - 1L);
+        Incident help = incident("inc-help", senior.getId(), null, null, IncidentKind.SELF_HELP_REQUEST,
+                FROM_MS + 1_000L);
+        Incident before = incident("inc-before", senior.getId(), null, null, IncidentKind.HR_ANOMALY, FROM_MS - 1L);
+        entityManager.persist(inRange);
+        entityManager.persist(help);
+        entityManager.persistAndFlush(before);
+        // 알림 시각이 기간 안이면 대응이 기간 뒤여도 싣는다.
+        entityManager.persist(IncidentGuardianResponse.of(inRange.getId(), 77L,
+                GuardianResponseType.ACKNOWLEDGED, TO_MS + 30_000L));
+        entityManager.persist(IncidentGuardianResponse.of(help.getId(), 77L,
+                GuardianResponseType.ACKNOWLEDGED, FROM_MS + 2_000L));
+        entityManager.persistAndFlush(IncidentGuardianResponse.of(before.getId(), 77L,
+                GuardianResponseType.ACKNOWLEDGED, FROM_MS + 2_000L));
+
+        // when
+        List<IncidentGuardianResponseRow> responses =
+                incidentAlertRecordRepository.findGuardianResponses(FROM_MS, TO_MS, ALERT_KINDS);
+
+        // then
+        assertThat(responses).extracting(IncidentGuardianResponseRow::incidentRef).containsExactly("inc-in");
+        assertThat(responses.get(0).respondedAtMs()).isEqualTo(TO_MS + 30_000L);
     }
 
     private Member persistSenior() {
