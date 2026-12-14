@@ -21,6 +21,8 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -63,6 +65,18 @@ class AdminStudyParticipationControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("REQ_4001"));
+        verifyNoInteractions(studyParticipationService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[2026, 12, 1]", "20423", "\"2026/12/01\"", "\"2026-02-30\"", "\"\""})
+    @DisplayName("종료일이 yyyy-MM-dd 문자열이 아니면 서비스를 부르지 않고 400 REQ_4002를 반환한다")
+    void 종료일이_날짜_문자열이_아니면_400을_반환한다(String endedOn) throws Exception {
+        // when & then
+        mockMvc().perform(put("/api/v1/admin/studies/participations/{id}/end", PARTICIPATION_ID)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"endedOn\": " + endedOn + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REQ_4002"));
         verifyNoInteractions(studyParticipationService);
     }
 
