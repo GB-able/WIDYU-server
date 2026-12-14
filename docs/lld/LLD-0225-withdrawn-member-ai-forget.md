@@ -70,7 +70,7 @@ LLD-0187을 고치지 않고 새 문서로 둔다. LLD-0187은 DB 안의 삭제 
 - 선택 동의(`consents`)는 등록 때만 정해지고 바꾸는 API가 없다.
 - 철회는 `ACTIVE` → `WITHDRAWN`으로 바꾸고 범위(`ALL` 또는 `SELECTED_CONSENTS`)와 일부 철회 항목을 남긴다. 일부 철회여도 상태는 `WITHDRAWN`이다.
 - `ENDED`는 enum과 CHECK에만 있고 이 상태로 바꾸는 코드가 없다.
-- 선택 동의 키는 자유 문자열이다. 철자가 다르면 다른 키라 동의하지 않은 것으로 본다(false). 대소문자는 MySQL 정렬 규칙(`utf8mb4_unicode_ci`)이 구분하지 않아 같은 키로 비교된다(H2 테스트는 구분한다).
+- 선택 동의 키는 자유 문자열이다. 철자가 다르면 다른 키라 동의하지 않은 것으로 본다(false). 동의 쪽은 키를 SQL이 아니라 자바에서 글자 그대로 견준다. MySQL 정렬 규칙(`utf8mb4_unicode_ci`)은 대소문자와 악센트를 구분하지 않아 `PSEUDONYMIZED_RESEARCH_USE`나 `pseudonymizéd_research_use`를 같은 키로 읽기 때문이다. 철회 쪽은 SQL 비교를 그대로 둔다. 비슷한 키의 철회를 5번 철회로 읽으면 「남기지 않음」이 되어 안전한 쪽이다.
 
 규칙: **선택 동의 `pseudonymized_research_use`의 값이 `true`인 참여 기록이 하나라도 있고, 그 회원의 어떤 참여 기록도 이 항목을 철회하지 않았을 때만 `true`다.** 철회로 보는 것은 `status = WITHDRAWN`이면서 범위가 `ALL`이거나, `SELECTED_CONSENTS`의 항목에 이 키가 있거나, 범위가 비어 있는 경우다.
 

@@ -193,15 +193,19 @@ public class WithdrawnMemberPurgeRepository {
      * 동의한(값 true) 참여 기록이 하나라도 있고, 그 회원의 어떤 참여 기록도 이 항목을 철회하지 않았을 때만 true다. 전체 철회,
      * 이 항목을 담은 일부 철회는 철회로 본다. 철회 범위가 비어 있는 철회 행도 철회로 본다. 참여 기록이 없으면 false.
      * 참여 기록은 이 작업이 지우므로 지우기 전에 읽는다.
+     *
+     * <p>동의 키는 자바에서 글자 그대로 견준다. MySQL 정렬 규칙({@code utf8mb4_unicode_ci})은 대소문자와 악센트를 구분하지
+     * 않아 {@code pseudonymizéd_research_use} 같은 다른 키를 같은 키로 읽는다. 철회 쪽은 SQL 비교를 그대로 둔다. 거기서는
+     * 비슷한 키를 철회로 읽는 쪽이 「남기지 않음」이라 안전하다.
      */
     public boolean keepsPseudonymized(Long memberId) {
         MapSqlParameterSource params = member(memberId).addValue("key", PSEUDONYMIZED_RESEARCH_USE);
-        Long granted = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM study_participation p JOIN study_participation_consent c"
+        List<String> grantedKeys = jdbc.queryForList(
+                "SELECT c.consent_key FROM study_participation p JOIN study_participation_consent c"
                         + " ON c.study_participation_id = p.study_participation_id"
-                        + " WHERE p.member_id = :memberId AND c.consent_key = :key AND c.granted = TRUE",
-                params, Long.class);
-        if (granted == null || granted == 0) {
+                        + " WHERE p.member_id = :memberId AND c.granted = TRUE",
+                params, String.class);
+        if (!grantedKeys.contains(PSEUDONYMIZED_RESEARCH_USE)) {
             return false;
         }
         Long withdrawn = jdbc.queryForObject(

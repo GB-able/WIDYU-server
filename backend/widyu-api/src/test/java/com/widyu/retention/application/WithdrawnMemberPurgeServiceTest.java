@@ -435,6 +435,10 @@ class WithdrawnMemberPurgeServiceTest {
         Member refused = withdrawn("01020000015", NOW.minusDays(31));
         participation(refused, "part-e", false);
         Member nonParticipant = withdrawn("01020000016", NOW.minusDays(31));
+        Member similarKey = withdrawn("01020000018", NOW.minusDays(31));
+        entityManager.persist(StudyParticipation.of("STUDY-2026", "part-h", similarKey, "IRB-v1",
+                LocalDate.of(2026, 9, 20),
+                Map.of("PSEUDONYMIZED_RESEARCH_USE", true, "pseudonymizéd_research_use", true), null, null, null, null));
         Member reRegistered = withdrawn("01020000017", NOW.minusDays(31));
         participation(reRegistered, "part-f", true).withdraw(WithdrawalScope.ALL, null, NOW.minusDays(60));
         entityManager.flush();
@@ -448,6 +452,7 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(repository.keepsPseudonymized(keyWithdrawn.getId())).isFalse();
         assertThat(repository.keepsPseudonymized(refused.getId())).isFalse();
         assertThat(repository.keepsPseudonymized(nonParticipant.getId())).isFalse();
+        assertThat(repository.keepsPseudonymized(similarKey.getId())).isFalse();
         assertThat(repository.keepsPseudonymized(reRegistered.getId())).isFalse();
     }
 
