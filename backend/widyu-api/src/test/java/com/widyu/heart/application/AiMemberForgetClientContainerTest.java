@@ -9,6 +9,7 @@ import com.widyu.global.config.RestClientConfig;
 import com.widyu.global.properties.AiProperties;
 import com.widyu.heart.application.Stage0Fixture.MutableClock;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -47,11 +48,11 @@ class AiMemberForgetClientContainerTest {
         Stage0Sender sender = new Stage0Sender(properties(ver3Url), buffer, restTemplate, objectMapper,
                 new SimpleMeterRegistry(), sensorProperties(), new MutableClock(System.currentTimeMillis()));
         AiMemberForgetClient client = new AiMemberForgetClient(new AiProperties(new AiProperties.Server(ver2Url), false),
-                properties(ver3Url), sender, restTemplate, objectMapper);
+                properties(ver3Url), sender, buffer, restTemplate, objectMapper);
         long memberId = System.nanoTime();
 
         // when, then
-        assertThat(client.forget(memberId, false)).isTrue();
-        assertThat(client.forget(memberId, true)).isTrue();
+        assertThat(client.forget(memberId, () -> Optional.of(false))).isEqualTo(AiMemberForgetClient.Result.DELETED);
+        assertThat(client.forget(memberId, () -> Optional.of(true))).isEqualTo(AiMemberForgetClient.Result.DELETED);
     }
 }

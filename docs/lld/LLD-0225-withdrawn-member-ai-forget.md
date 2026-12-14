@@ -22,7 +22,7 @@ LLD-0187을 고치지 않고 새 문서로 둔다. LLD-0187은 DB 안의 삭제 
 ## 2. 범위
 
 ### In scope
-- 변경 모듈: widyu-api(`AiMemberForgetClient` 신규, `Stage0Sender.forget`, `Stage0SampleBuffer.remove`, `WithdrawnMemberPurgeService`, `WithdrawnMemberPurgeRepository.keepsPseudonymized`, `isDue`)
+- 변경 모듈: widyu-api(`AiMemberForgetClient` 신규, `Stage0Sender.whileSendingPaused`, `Stage0SampleBuffer.remove`, `WithdrawnMemberPurgeService`, `WithdrawnMemberPurgeRepository.keepsPseudonymized`, `isDue`)
 - 탈퇴 30일 삭제가 회원마다 ver3(주소가 있을 때), ver2 삭제 입구를 차례로 부른다.
 - `keep_pseudonymized`를 그 회원의 실증 참여 기록으로 정한다(4.1).
 - 판정 서버가 지웠다고 확인되지 않은 회원은 DB를 지우지 않고 다음 날로 미룬다. 미룬 회원 수를 `data_purge_log`와 로그에 남긴다.
@@ -97,20 +97,20 @@ LLD-0187을 고치지 않고 새 문서로 둔다. LLD-0187은 DB 안의 삭제 
 
 LLD-0187 5.1의 회원 고르기는 그대로다. 고른 회원마다:
 
-0. `isDue(memberId, cutoff)`로 아직 정리 대상인지 다시 읽는다. 조건은 회원 고르기(`findDueMemberIds`)와 같은 문장(`DUE_MEMBER`)이다: 탈퇴 30일 지남, 정리 전, 회차 내보내기 대기나 만드는 중이 아님, 소셜 연동 해제 대기가 아님. 잠그지 않는다. 대상에서 빠졌으면 버퍼 제거와 두 서버 호출을 모두 건너뛰고 다음 회원으로 간다. 미룬 수로도 실패 수로도 세지 않는다(LLD-0187 5.2 0번이 false를 돌려주는 경우와 같은 취급). 한 묶음 100명을 고른 뒤 회원마다 판정 서버 호출이 최대 30초(서버 둘, 연결 5초와 읽기 10초) 걸려 뒤 순번 회원은 고른 지 몇 분 뒤에 차례가 온다. 그 사이 되살아났거나 내보내기가 시작된 회원의 판정 서버 자료를 먼저 지우지 않기 위해서다(2026-12-13 Codex 사전 점검).
-1. `keepsPseudonymized(memberId)`로 4.1 값을 읽는다. 트랜잭션 밖이다.
-2. `AiMemberForgetClient.forget(memberId, keep)`를 부른다. 트랜잭션 밖이다.
-3. false면 그 회원은 DB를 지우지 않는다. 미룬 수를 하나 늘리고 다음 회원으로 간다. 삭제 시각(`personal_data_purged_at`)이 비어 있어 다음 날 다시 고른다.
-4. true면 LLD-0187 5.2(회원 트랜잭션 하나로 잠금, 재확인, 삭제)를 그대로 한다.
-5. 1, 2번에서 예외가 나면(DB 조회 실패 등) 기존 실패 처리와 같게 실패 수로 센다. 판정 서버 호출 오류는 예외가 아니라 false로 온다.
+1. `AiMemberForgetClient.forget(memberId, keepIfDue)`를 부른다. 트랜잭션 밖이다. `keepIfDue`는 「아직 정리 대상이면 4.1 값, 대상이 아니면 빈 값」을 돌려주는 읽기이고(서비스의 `keepIfDue`, 저장소의 `isDue`와 `keepsPseudonymized`), 클라이언트가 정한 시점에 한 번만 읽는다(5.2). 대상 조건은 회원 고르기(`findDueMemberIds`)와 같은 문장(`DUE_MEMBER`)이다: 탈퇴 30일 지남, 정리 전, 회차 내보내기 대기나 만드는 중이 아님, 소셜 연동 해제 대기가 아님. 잠그지 않는다.
+2. 결과가 `SKIPPED`(읽어 보니 대상이 아님)면 다음 회원으로 간다. 미룬 수로도 실패 수로도 세지 않는다(LLD-0187 5.2 0번이 false를 돌려주는 경우와 같은 취급). 한 묶음 100명을 고른 뒤 회원마다 판정 서버 호출이 걸려 뒤 순번 회원은 고른 지 몇 분 뒤에 차례가 온다. 그 사이 되살아났거나 내보내기가 시작된 회원의 판정 서버 자료를 지우지 않기 위해서다(2026-12-13 Codex 사전 점검, 2026-12-14 Codex 검수).
+3. `DEFERRED`면 그 회원은 DB를 지우지 않는다. 미룬 수를 하나 늘리고 다음 회원으로 간다. 삭제 시각(`personal_data_purged_at`)이 비어 있어 다음 날 다시 고른다.
+4. `DELETED`면 LLD-0187 5.2(회원 트랜잭션 하나로 잠금, 재확인, 삭제)를 그대로 한다.
+5. `keepIfDue`에서 예외가 나면(DB 조회 실패 등) 클라이언트가 삼키지 않고 올려 기존 실패 처리와 같게 실패 수로 센다. 판정 서버 호출 오류는 예외가 아니라 `DEFERRED`로 온다.
 6. 끝나면 미룬 수가 있을 때 4.2 행을 남기고, INFO 요약에 `aiForgetDeferred=<수>`를 더한다.
 
 ### 5.2 판정 서버 호출 (`AiMemberForgetClient.forget`)
 
-1. ver3 주소가 있으면 `Stage0Sender.forget`으로 ver3를 부른다. 지웠다고 확인되지 않으면 ver2를 부르지 않고 false다.
-2. ver2를 부른다. 지웠다고 확인되면 true다.
+1. ver3 주소가 있으면 송신 잠금(`Stage0Sender.whileSendingPaused`, 5.4)을 얻은 뒤 그 안에서 `keepIfDue`를 읽는다. 비어 있으면 버퍼를 건드리지 않고 아무 서버도 부르지 않고 `SKIPPED`다. 값이 있으면 그 회원의 버퍼 항목을 지우고 ver3를 부른다. 지웠다고 확인되지 않으면 ver2를 부르지 않고 `DEFERRED`다. 잠금은 여기서 놓는다.
+2. ver3 주소가 없으면 ver2를 부르기 직전에 `keepIfDue`를 읽는다. 비어 있으면 `SKIPPED`다.
+3. ver2를 부른다. 1번에서 읽은 값을 그대로 쓰고 다시 읽지 않는다. 지웠다고 확인되면 `DELETED`, 아니면 `DEFERRED`다.
 
-한 서버만 지워진 채 false가 되면 다음 날 두 서버를 다시 부른다. 두 입구 모두 같은 회원을 다시 불러도 200이고 지울 것이 없으면 0건이라 다시 불러도 해가 없다. `keep_pseudonymized = true`로 두 번 불러도 두 번째는 옮길 줄이 없다.
+한 서버만 지워진 채 `DEFERRED`가 되면 다음 날 두 서버를 다시 부른다. 두 입구 모두 같은 회원을 다시 불러도 200이고 지울 것이 없으면 0건이라 다시 불러도 해가 없다. `keep_pseudonymized = true`로 두 번 불러도 두 번째는 옮길 줄이 없다.
 
 ### 5.3 왜 트랜잭션 밖인가
 
@@ -120,17 +120,18 @@ LLD-0187 5.1의 회원 고르기는 그대로다. 고른 회원마다:
 
 트랜잭션 밖이라 생기는 경우와 처리:
 
-- **고른 뒤 호출 전에 관리자가 회원을 되살렸거나 내보내기, 연동 해제가 대기에 들어간 경우.** 5.1 0번이 호출 직전에 다시 보고 건너뛴다. 판정 서버 자료와 ver3 버퍼는 그대로다.
+- **고른 뒤 호출 전에 관리자가 회원을 되살렸거나 내보내기, 연동 해제가 대기에 들어간 경우.** 대상 여부를 송신 잠금을 얻은 뒤(ver3 주소가 없으면 ver2 직전에) 읽으므로 건너뛴다. 판정 서버 자료와 ver3 버퍼는 그대로다. 송신 잠금을 기다리는 시간(아래 5.4, ver3가 느리면 몇 분)은 이 틈에 들어가지 않는다.
+- **고른 뒤 호출 전에 관리자가 5번을 철회한 경우.** 같은 시점에 동의를 읽으므로 바뀐 값으로 부른다.
 
 ### 5.3.1 알고 받아들인 한계
 
-5.1 0번의 재확인은 잠그지 않으므로 재확인과 트랜잭션 사이의 틈은 남는다. 틈의 길이는 판정 서버 호출 시간(최대 30초)이다. 회원 행 잠금을 쥔 채 HTTP를 부르지 않는 설계(위)는 유지한다.
+대상 여부와 동의는 잠그지 않고 읽으므로 읽은 시점과 삭제 트랜잭션 사이의 틈은 남는다. 틈은 ver3 호출 시간과 ver2 호출 시간의 합이다(각각 연결 5초와 읽기 10초, 최대 30초). 송신 잠금을 기다리는 시간은 읽기 전이라 들어가지 않는다. 회원 행 잠금을 쥔 채 HTTP를 부르지 않는 설계(위)는 유지한다.
 
-- **재확인 뒤 트랜잭션 전에 관리자가 회원을 되살린 경우.** 5.2 0번의 재확인(`lockIfDue`)이 false라 DB는 그대로다. 판정 서버의 그 회원 상태와 ver3 버퍼는 이미 지워져 ver3는 평소 심박 기준을 처음부터 다시 쌓는다. `keep = true`였다면 되살린 회원의 판정 기록이 가명 사본으로 남는다. 30일 지난 탈퇴 회원을 되살리는 일이 드물고, 남는 틈이 호출 시간뿐이며, 자료가 늘어나지 않는 방향이라 감수한다.
-- **재확인 뒤 트랜잭션 전에 회차 내보내기가 시작된 경우.** LLD-0187 5.2 0번이 미룬다. 판정 서버 자료는 이미 지워졌고 서버 DB는 다음 날까지 남는다. 다음 날 다시 불러도 200이고, `keep = true`면 둘째 호출에는 옮길 줄이 없어 결과가 같다.
-- **4.1을 읽은 뒤 호출 전에 관리자가 5번을 철회한 경우.** 몇 밀리초 사이라 감수한다. 철회 뒤 가명 사본을 지우는 일은 판정 서버 쪽 절차다.
+- **읽은 뒤 트랜잭션 전에 관리자가 회원을 되살린 경우.** LLD-0187 5.2 0번의 재확인(`lockIfDue`)이 false라 DB는 그대로다. 판정 서버의 그 회원 상태와 ver3 버퍼는 이미 지워져 ver3는 평소 심박 기준을 처음부터 다시 쌓는다. `keep = true`였다면 되살린 회원의 판정 기록이 가명 사본으로 남는다. 30일 지난 탈퇴 회원을 되살리는 일이 드물고, 남는 틈이 호출 시간뿐이며, 자료가 늘어나지 않는 방향이라 감수한다.
+- **읽은 뒤 트랜잭션 전에 회차 내보내기가 시작된 경우.** LLD-0187 5.2 0번이 미룬다. 판정 서버 자료는 이미 지워졌고 서버 DB는 다음 날까지 남는다. 다음 날 다시 불러도 200이고, `keep = true`면 둘째 호출에는 옮길 줄이 없어 결과가 같다.
+- **읽은 뒤 ver2 호출 전에 관리자가 5번을 철회한 경우.** ver2는 ver3 때 읽은 값을 그대로 쓴다(ver3 호출 시간만큼의 틈). 철회 뒤 가명 사본을 지우는 일은 판정 서버 쪽 절차다.
 
-### 5.4 ver3 버퍼와 송신 스레드 (`Stage0Sender.forget`)
+### 5.4 ver3 버퍼와 송신 스레드 (`Stage0Sender.whileSendingPaused`)
 
 ver3 README는 「부르기 전에 그 회원의 ingest를 멈춘다(뒤에 오면 새로 시작한다)」고 한다. 삭제 뒤 ver3에 그 회원 자료가 다시 생길 길을 코드로 확인했다.
 
@@ -138,7 +139,7 @@ ver3 README는 「부르기 전에 그 회원의 ingest를 멈춘다(뒤에 오�
 - **버퍼에 남은 표본.** `Stage0SampleBuffer`는 표본이 남아 있는 회원 항목을 지우지 않는다(`evictIfIdle`은 빈 항목만 지운다). ver3가 그 회원의 수집 요청에 400이 아닌 실패(5xx, 시간 초과)를 계속 주면 표본이 상한(스트림당 9,000)까지 남아 주기마다 다시 간다. 삭제 뒤 이 요청이 200이 되면 ver3가 그 회원 상태를 새로 만든다. 재시작하면 버퍼는 비어 이 길도 없어진다.
 - **보내는 중인 요청.** 송신 스레드가 그 회원 요청을 보내는 중에 삭제를 부르면 수집 요청이 삭제 뒤에 처리될 수 있다.
 
-그래서 `Stage0Sender.forget`은 송신 주기(`sendCycle`)와 같은 객체 잠금(`synchronized`) 안에서 그 회원의 버퍼 항목을 표본째 지우고(`Stage0SampleBuffer.remove`) ver3 삭제를 부른다. 잠금을 잡는 동안 다른 회원의 수집 요청도 나가지 않는다. 최대 시간은 삭제 요청의 시간 제한(15초)이다. 반대로 탈퇴 삭제는 진행 중인 송신 주기가 끝날 때까지 기다린다. ver3가 응답하지 않으면 한 주기가 회원 수 × 10초까지 걸리고(LLD-0220 8.5), 그때는 삭제 호출도 실패해 미룬다.
+그래서 ver3 삭제는 송신 주기(`sendCycle`)와 같은 객체 잠금(`synchronized`) 안에서 한다(`Stage0Sender.whileSendingPaused`). 잠금 안에서 대상 여부와 동의를 읽고(5.2 1번), 대상이면 그 회원의 버퍼 항목을 표본째 지우고(`Stage0SampleBuffer.remove`) ver3 삭제를 부른다. 대상이 아니면 버퍼를 건드리지 않는다. 잠금을 잡는 동안 다른 회원의 수집 요청도 나가지 않는다. 최대 시간은 대상 읽기와 ver3 삭제 요청의 시간 제한(15초)이다. ver2 호출은 잠금을 놓은 뒤에 한다. ver2가 응답하지 않을 때 ver3 송신까지 멈추지 않게 하기 위해서다. 반대로 탈퇴 삭제는 진행 중인 송신 주기가 끝날 때까지 기다린다. ver3가 응답하지 않으면 한 주기가 회원 수 × 10초까지 걸리고(LLD-0220 8.5), 그때는 삭제 호출도 실패해 미룬다. 기다리는 동안 대상 여부와 동의가 바뀌어도 잠금을 얻은 뒤 읽으므로 바뀐 값을 쓴다.
 
 삭제 호출이 실패해도 지운 버퍼 표본은 되살리지 않는다. 지울 회원의 표본이다.
 
@@ -148,27 +149,29 @@ ver3 삭제는 전역 잠금을 잡고 판정 기록 CSV를 통째로 다시 쓴
 
 ## 6. 예외 / 에러 처리
 
-- 판정 서버 호출의 모든 실패는 `AiMemberForgetClient`가 잡아 false로 바꾼다. 예외를 서비스로 내지 않는다. HTTP 오류와 연결 실패(`RestClientException`) 말고, 주소가 상대 경로처럼 잘못된 꼴이라 요청을 만들지 못하는 `IllegalArgumentException`도 잡는다. 올라가면 그 회원이 미룸(`withdrawn.ai_forget`)이 아니라 실패(`withdrawn.member`)로 세어진다(2026-12-13 Codex 사전 점검). 예외 메시지에 주소가 들어 있어 클래스 이름만 남긴다.
-- WARN 로그는 서버 이름(`ver3`, `ver2`), 회원 ID, 상태 코드 또는 예외 클래스 이름만 남긴다. 응답 본문(지운 파일 이름과 줄 수)과 요청 본문은 남기지 않는다(#639). 404면 `status=404`로 남아 삭제 입구가 없는 이미지임을 알 수 있다.
+- 판정 서버 호출의 모든 실패는 `AiMemberForgetClient`가 잡아 `DEFERRED`로 바꾼다. 예외를 서비스로 내지 않는다. HTTP 오류와 연결 실패(`RestClientException`) 말고, 요청을 만들지 못하는 두 경우도 잡는다: 주소가 상대 경로처럼 잘못된 꼴이면 `IllegalArgumentException`, `file:`처럼 HTTP가 아니면 `IllegalStateException`(`SimpleClientHttpRequestFactory`의 `HttpURLConnection required`)이다. 올라가면 그 회원이 미룸(`withdrawn.ai_forget`)이 아니라 실패(`withdrawn.member`)로 세어진다(2026-12-13 Codex 사전 점검, 2026-12-14 Codex 검수). 예외 메시지에 주소가 들어 있어 클래스 이름만 남긴다. 잡는 범위는 HTTP 요청을 만들고 보내는 부분뿐이다. `keepIfDue` 읽기는 그 밖에서 해 DB 예외를 삼키지 않는다(5.1 5번).
+- WARN 로그는 서버 이름(`ver3`, `ver2`), 회원 ID, 상태 코드 또는 예외 클래스 이름만 남긴다. 응답 본문(지운 파일 이름과 줄 수)과 요청 본문은 남기지 않는다(#639). 요청 본문은 두 서버가 같이 쓰는 `ForgetRequest` 객체다(ver3는 `member_id`, ver2는 `user_id`, 쓰지 않는 칸은 싣지 않는다). RestTemplate이 DEBUG에서 요청 본문을 `toString()`으로 남기므로 `toString()`은 회원 번호와 `keep_pseudonymized`(회원별 연구 동의 여부)를 빼고 「값 생략」만 돌려준다. ver3 수집 요청(LLD-0220 5.5)과 `HeartRateAnomalyDetector` 요청이 같은 방식이다. 404면 `status=404`로 남아 삭제 입구가 없는 이미지임을 알 수 있다.
 - 새 에러 코드는 없다.
 
 ## 7. 인수조건 (Acceptance Criteria)
 
 - [x] 판정 서버 삭제를 DB 삭제보다 먼저 부르고, 지웠다고 확인된 회원만 DB를 지운다. 호출 시점에 그 회원의 앨범이 아직 있다(`WithdrawnMemberPurgeServiceTest.판정_서버_삭제를_DB_삭제_전에_부른다`).
 - [x] 판정 서버가 지웠다고 답하지 않은 회원은 앨범, 심박 기준이 남고 삭제 시각이 비어 다음 실행에서 다시 고른다. 뒤 회원은 지워지고 `withdrawn.ai_forget`에 `DEFERRED_MEMBERS=1`이 남는다(`판정_서버가_지우지_못한_회원은_미룬다`).
-- [x] 고른 뒤 관리자가 되살린 회원과 고른 뒤 회차 내보내기가 시작된 회원은 판정 서버를 부르지 않는다(ver3 버퍼 제거도 그 호출 안이라 일어나지 않는다). 되살린 회원은 미룬 수로 세지 않는다. 재확인 뒤 트랜잭션 전에 내보내기가 시작되면 기존 회차 잠금 재확인이 미룬다(`고른_뒤_되살린_회원은_지우지_않는다`, `고른_뒤_내보내기가_시작된_회원은_미룬다`, `대상_재확인_뒤_내보내기가_시작된_회원은_회차_잠금_뒤_미룬다`).
+- [x] 고른 뒤 관리자가 되살린 회원과 고른 뒤 회차 내보내기가 시작된 회원은 「대상이면 동의 값」이 빈 값으로 읽혀 건너뛰고 미룬 수로 세지 않는다. 읽은 뒤 트랜잭션 전에 내보내기가 시작되면 기존 회차 잠금 재확인이 미룬다(`WithdrawnMemberPurgeServiceTest.고른_뒤_되살린_회원은_지우지_않는다`, `고른_뒤_내보내기가_시작된_회원은_미룬다`, `대상_재확인_뒤_내보내기가_시작된_회원은_회차_잠금_뒤_미룬다`).
+- [x] 송신 잠금을 기다리는 동안 대상에서 빠진 회원은 두 서버를 부르지 않고 버퍼가 그대로이며 `SKIPPED`다. 기다리는 동안 동의가 철회되면 두 서버 모두 바뀐 값(`false`)으로 부른다(`AiMemberForgetClientHttpTest.송신_잠금을_기다리는_동안_대상에서_빠지면_부르지_않고_버퍼를_남긴다`, `송신_잠금을_기다리는_동안_동의가_바뀌면_바뀐_값으로_부른다`).
 - [x] 4.1 표의 일곱 경우(동의 유지, 다른 항목만 철회, 전체 철회, 5번 철회, 동의 거절, 일반 회원, 전체 철회 뒤 재등록)가 표대로 나온다. 5번에 동의한 참가자는 `keep_pseudonymized = true`로 불린다(`선택_동의_5번을_유지한_참가자만_가명_사본을_남긴다`, `판정_서버_삭제를_DB_삭제_전에_부른다`).
-- [x] ver3, ver2 순서로 부르고 본문은 `{"member_id": "7", "keep_pseudonymized": true}`, `{"user_id": "7", "keep_pseudonymized": true}`다. ver3 삭제 뒤 그 회원의 버퍼 항목이 없다(`AiMemberForgetClientHttpTest.두_판정_서버가_지우면_true이고_ver3_버퍼를_지운다`).
-- [x] ver2 삭제 입구가 없어 404면 false다(`ver2가_404면_false다`).
-- [x] ver3 삭제 경로가 302면 옮겨 간 곳을 부르지 않고 false이며 ver2를 부르지 않는다(`ver3가_리다이렉트면_따라가지_않고_ver2를_부르지_않는다`).
-- [x] 200이어도 본문이 삭제 응답이 아니면(`ok` false, 문자열 `"true"`, `ok` 없음, 배열, 뒤에 내용이 붙은 JSON, HTML, 빈 본문) false다(`본문이_삭제_응답이_아니면_false다`).
+- [x] ver3, ver2 순서로 부르고 본문은 `{"member_id": "7", "keep_pseudonymized": true}`, `{"user_id": "7", "keep_pseudonymized": true}`다. ver3 삭제 뒤 그 회원의 버퍼 항목이 없다(`AiMemberForgetClientHttpTest.두_판정_서버가_지우면_지웠다고_답하고_ver3_버퍼를_지운다`).
+- [x] ver2 삭제 입구가 없어 404면 미룬다(`ver2가_404면_미룬다`).
+- [x] ver3 삭제 경로가 302면 옮겨 간 곳을 부르지 않고 미루며 ver2를 부르지 않는다(`ver3가_리다이렉트면_따라가지_않고_ver2를_부르지_않는다`).
+- [x] 200이어도 본문이 삭제 응답이 아니면(`ok` false, 문자열 `"true"`, `ok` 없음, 배열, 뒤에 내용이 붙은 JSON, HTML, 빈 본문) 미룬다(`본문이_삭제_응답이_아니면_미룬다`).
 - [x] ver3 주소가 비어 있으면 ver3를 부르지 않고 ver2 결과만 본다(`ver3_주소가_없으면_ver2만_부른다`).
-- [x] ver3가 오류(500)면 false이고 ver2를 부르지 않는다. 연결할 수 없으면 false다(`ver3가_오류면_ver2를_부르지_않는다`, `연결할_수_없으면_false다`).
-- [x] 주소가 상대 경로처럼 잘못된 꼴이면 예외를 내지 않고 false다(`주소가_잘못된_꼴이면_false다`).
+- [x] ver3가 오류(500)면 미루고 ver2를 부르지 않는다. 연결할 수 없으면 미룬다(`ver3가_오류면_ver2를_부르지_않는다`, `연결할_수_없으면_미룬다`).
+- [x] 주소가 상대 경로처럼 잘못된 꼴이거나 `file:`처럼 HTTP가 아니면 예외를 내지 않고 미룬다(`주소가_잘못된_꼴이면_미룬다`, `HTTP가_아닌_주소면_미룬다`).
+- [x] 요청 객체의 `toString()`에 회원 번호와 동의 값이 없고, JSON 칸은 ver3 `member_id`, ver2 `user_id`, `keep_pseudonymized` 그대로다(`삭제_요청_객체의_문자열에는_회원_번호와_동의_값이_없다`).
 - [x] 실제 판정 서버(AI 저장소 main `6ba1abc`로 만든 로컬 이미지 `widyu-ai-forget-local`, `widyu-stage0-forget-local`)에서 확인했다(2026-12-13). 없는 회원은 두 서버 모두 200 `ok: true`, `keep_pseudonymized`가 문자열이면 400, ver2 `/api/hr`로 모델을 만든 회원은 `model_in_memory: true`, ver3 수집으로 상태를 만든 회원은 `keep_pseudonymized: true`로 `state_in_memory: true`, `pseudonymized_rows: 2`였고 삭제 뒤 `/health`에서 그 회원이 사라졌다. `AiMemberForgetClientContainerTest`(환경변수가 있을 때만 돈다)가 같은 서버에 통과했다.
 - [x] `./gradlew :backend:widyu-api:test`가 통과한다.
 
-로그에 응답 본문을 남기지 않는 것은 테스트가 아니라 코드 검수로 확인한다(6절).
+로그에 응답 본문을 남기지 않는 것은 테스트가 아니라 코드 검수로 확인한다(6절). 요청 본문은 위 `toString()` 테스트로 확인한다.
 
 ## 8. 영향 범위 / 마이그레이션
 
@@ -192,8 +195,8 @@ ver3 삭제는 전역 잠금을 잡고 판정 기록 CSV를 통째로 다시 쓴
 
 ### 8.3 코드
 
-- 신규 `AiMemberForgetClient`(heart). `Stage0Sender`에 `forget`, `FORGET_PATH`, 주소 조립 `urlOf`(수집 주소도 같이 쓴다). `Stage0SampleBuffer`에 `remove`.
-- `WithdrawnMemberPurgeService`가 `AiMemberForgetClient`에 의존한다. `WithdrawnMemberPurgeRepository`에 `keepsPseudonymized`, 호출 직전 재확인 `isDue`(고르기와 같은 조건 `DUE_MEMBER`를 함께 쓴다)와 키 상수 `PSEUDONYMIZED_RESEARCH_USE`.
+- 신규 `AiMemberForgetClient`(heart, 결과 `Result`, 요청 `ForgetRequest`). `Stage0Sender`에 송신 잠금 안에서 실행하는 `whileSendingPaused`와 주소 조립 `urlOf`(수집 주소도 같이 쓴다). `Stage0SampleBuffer`에 `remove`.
+- `WithdrawnMemberPurgeService`가 `AiMemberForgetClient`에 의존한다. 서비스의 `keepIfDue`가 `WithdrawnMemberPurgeRepository`의 대상 재확인 `isDue`(고르기와 같은 조건 `DUE_MEMBER`를 함께 쓴다)와 `keepsPseudonymized`를 묶는다. 키 상수 `PSEUDONYMIZED_RESEARCH_USE`.
 - LLD-0220 8.4절 5번 (2), 8.5절 마지막 항목, 9절 5번을 이 문서로 가리키게 고쳤다.
 
 ## 9. 미결정 사항 (Open Questions)

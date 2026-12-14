@@ -2,15 +2,12 @@ package com.widyu.retention.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.widyu.admin.AdminAction;
@@ -29,6 +26,7 @@ import com.widyu.heart.HeartBaseline;
 import com.widyu.heart.HeartRateEvent;
 import com.widyu.heart.HeartRateStatus;
 import com.widyu.heart.application.AiMemberForgetClient;
+import com.widyu.heart.application.AiMemberForgetClient.Result;
 import com.widyu.location.access.LocationAccessLog;
 import com.widyu.location.access.LocationAccessPath;
 import com.widyu.member.Member;
@@ -49,9 +47,12 @@ import com.widyu.study.StudyParticipationHistoryType;
 import com.widyu.study.WithdrawalScope;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -80,6 +81,8 @@ class WithdrawnMemberPurgeServiceTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @MockBean private S3ObjectDeletionTaskService s3ObjectDeletionTaskService;
     @MockBean private AiMemberForgetClient aiMemberForgetClient;
+    /** 판정 서버 대역이 호출 때 읽은 「대상이면 동의 값」. 테스트마다 새 인스턴스라 공유되지 않는다. */
+    private final List<Optional<Boolean>> keepsRead = new ArrayList<>();
 
     @Test
     @DisplayName("모든 삭제 단계의 문장이 빈 테이블에서 0건을 지우고 기록 대상 이름이 칸 길이 안이다")
@@ -211,7 +214,7 @@ class WithdrawnMemberPurgeServiceTest {
         // then
         assertThat(albumsOf(fixture.due())).isEqualTo(1);
         assertThat(purgedAt(fixture.due())).isNull();
-        verify(aiMemberForgetClient, never()).forget(anyLong(), anyBoolean());
+        assertThat(keepsRead).containsExactly(Optional.empty());
         assertThat(dataPurgeLogRepository.findAll())
                 .noneMatch(row -> row.getTarget().equals(WithdrawnMemberPurgeService.AI_FORGET_DEFERRED_TARGET));
     }
@@ -268,7 +271,7 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(albumsOf(fixture.due())).isEqualTo(1);
         assertThat(rows("run_export")).isEqualTo(1);
         assertThat(purgedAt(fixture.due())).isNull();
-        verify(aiMemberForgetClient, never()).forget(anyLong(), anyBoolean());
+        assertThat(keepsRead).containsExactly(Optional.empty());
     }
 
     @Test
@@ -375,7 +378,7 @@ class WithdrawnMemberPurgeServiceTest {
         Fixture fixture = fixture(false);
         Member later = withdrawn("01020000004", NOW.minusDays(31));
         entityManager.flush();
-        given(aiMemberForgetClient.forget(eq(fixture.due().getId()), anyBoolean())).willReturn(false);
+        willReturn(Result.DEFERRED).given(aiMemberForgetClient).forget(eq(fixture.due().getId()), any());
 
         // when
         service.purge(NOW);
@@ -402,14 +405,14 @@ class WithdrawnMemberPurgeServiceTest {
         long[] albumsWhenCalled = {-1L};
         willAnswer(invocation -> {
             albumsWhenCalled[0] = albumsOf(fixture.due());
-            return true;
-        }).given(aiMemberForgetClient).forget(fixture.due().getId(), true);
+            return forgetIfDue(invocation.getArgument(1));
+        }).given(aiMemberForgetClient).forget(eq(fixture.due().getId()), any());
 
         // when
         service.purge(NOW);
 
         // then
-        verify(aiMemberForgetClient).forget(fixture.due().getId(), true);
+        assertThat(keepsRead).containsExactly(Optional.of(true));
         assertThat(albumsWhenCalled[0]).isEqualTo(1L);
         assertThat(albumsOf(fixture.due())).isZero();
         assertThat(rowsOf("study_participation", "member_id", fixture.due())).isZero();
@@ -455,8 +458,19 @@ class WithdrawnMemberPurgeServiceTest {
                 null, null, null, null));
     }
 
+    /** 판정 서버 대역. 실제 클라이언트처럼 「대상이면 동의 값」을 읽어 대상이면 지웠다고, 아니면 건너뛰었다고 답한다. */
+    private Result forgetIfDue(Supplier<Optional<Boolean>> keepIfDue) {
+        Optional<Boolean> keep = keepIfDue.get();
+        keepsRead.add(keep);
+        if (keep.isEmpty()) {
+            return Result.SKIPPED;
+        }
+        return Result.DELETED;
+    }
+
     private Fixture fixture(boolean dueIsParticipant) {
-        given(aiMemberForgetClient.forget(anyLong(), anyBoolean())).willReturn(true);
+        willAnswer(invocation -> forgetIfDue(invocation.getArgument(1)))
+                .given(aiMemberForgetClient).forget(anyLong(), any());
         Member due = withdrawn("01020000001", NOW.minusDays(31));
         Member recent = withdrawn("01020000002", NOW.minusDays(10));
         Member other = entityManager.persist(Member.createMember(MemberType.GUARDIAN, "가족", "01020000003"));

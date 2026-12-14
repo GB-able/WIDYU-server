@@ -17,11 +17,11 @@ import jakarta.annotation.PreDestroy;
 import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -55,7 +55,6 @@ public class Stage0Sender {
     public static final String AI_DROPPED_METRIC = "heart.stage0.ai.dropped";
     public static final String AI_WARNINGS_METRIC = "heart.stage0.ai.warnings";
     static final String INGEST_PATH = "/api/stage0/ingest";
-    static final String FORGET_PATH = "/api/stage0/forget";
     /** 회원 시간대 칸이 없고 서버는 심박 시각을 Asia/Seoul로 환산한다. 한국 표준시는 일광 절약 시간이 없다. */
     static final int LOCAL_OFFSET_S = 32_400;
     private static final Set<String> KNOWN_WARNINGS = Set.of(
@@ -181,17 +180,11 @@ public class Stage0Sender {
     }
 
     /**
-     * 탈퇴 30일 삭제 때 ver3 {@code POST /api/stage0/forget}을 부른다(LLD-0225). 송신 주기와 같은 잠금 안에서 그 회원의 버퍼
-     * 항목을 먼저 지운다. 그래야 보내는 중이던 수집 요청이 삭제 뒤에 도착하거나, 실패해 버퍼에 남은 표본이 다음 주기에 다시 가서
-     * ver3에 그 회원 상태를 새로 만드는 일이 없다. 응답 판단은 호출자({@link AiMemberForgetClient})가 한다.
+     * 송신 주기({@code sendCycle})와 같은 잠금 안에서 실행한다. 실행하는 동안 어느 회원의 수집 요청도 나가지 않는다.
+     * 탈퇴 30일 삭제가 ver3 삭제와 그 회원 버퍼 정리를 송신과 겹치지 않게 할 때 쓴다(LLD-0225 5.4).
      */
-    synchronized ResponseEntity<String> forget(Long memberId, boolean keepPseudonymized) {
-        buffer.remove(memberId);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        Map<String, Object> body = Map.of("member_id", memberId.toString(), "keep_pseudonymized", keepPseudonymized);
-        return restTemplate.postForEntity(urlOf(properties.url(), FORGET_PATH), new HttpEntity<>(body, headers),
-                String.class);
+    synchronized <T> T whileSendingPaused(Supplier<T> action) {
+        return action.get();
     }
 
     private String ingestUrl() {

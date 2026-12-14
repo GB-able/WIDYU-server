@@ -2,6 +2,7 @@ package com.widyu.retention.application;
 
 import com.widyu.global.infrastructure.s3.deletion.S3ObjectDeletionTaskService;
 import com.widyu.heart.application.AiMemberForgetClient;
+import com.widyu.heart.application.AiMemberForgetClient.Result;
 import com.widyu.retention.DataPurgeLog;
 import com.widyu.retention.repository.DataPurgeLogRepository;
 import com.widyu.retention.repository.WithdrawnMemberPurgeRepository;
@@ -9,6 +10,7 @@ import java.time.LocalDateTime;
 import java.time.Period;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -69,13 +71,14 @@ public class WithdrawnMemberPurgeService {
         while (!memberIds.isEmpty()) {
             for (Long memberId : memberIds) {
                 try {
-                    // 판정 서버 호출은 회원 행 잠금 밖에서 한다. 고른 뒤 대상에서 빠진 회원(되살림, 내보내기, 연동 해제 대기)은
-                    // 판정 서버 자료를 지우지 않고 건너뛴다. 트랜잭션 안의 재확인이 false인 경우와 같게 세지 않는다.
-                    if (!repository.isDue(memberId, cutoff)) {
+                    // 판정 서버 호출은 회원 행 잠금 밖에서 한다. 대상 여부와 동의는 클라이언트가 송신 잠금을 얻은 뒤 읽는다.
+                    // 고른 뒤 대상에서 빠진 회원(되살림, 내보내기, 연동 해제 대기)은 SKIPPED라 트랜잭션 안의 재확인이
+                    // false인 경우와 같게 세지 않는다.
+                    Result result = aiMemberForgetClient.forget(memberId, () -> keepIfDue(memberId, cutoff));
+                    if (result == Result.SKIPPED) {
                         continue;
                     }
-                    // 동의 항목은 이 작업이 지우므로 먼저 읽는다.
-                    if (!aiMemberForgetClient.forget(memberId, repository.keepsPseudonymized(memberId))) {
+                    if (result == Result.DEFERRED) {
                         deferred++;
                         continue;
                     }
@@ -101,6 +104,17 @@ public class WithdrawnMemberPurgeService {
         }
         log.info("[WITHDRAWAL_PURGE] cutoff={} members={} failed={} aiForgetDeferred={}",
                 cutoff, purged, failed, deferred);
+    }
+
+    /**
+     * 아직 정리 대상이면 가명 사본을 남길지(LLD-0225 4.1), 대상이 아니면 빈 값. 동의 항목은 이 작업이 지우므로 지우기 전에
+     * 읽는다. DB 예외는 그대로 올라가 그 회원을 실패로 센다.
+     */
+    private Optional<Boolean> keepIfDue(Long memberId, LocalDateTime cutoff) {
+        if (!repository.isDue(memberId, cutoff)) {
+            return Optional.empty();
+        }
+        return Optional.of(repository.keepsPseudonymized(memberId));
     }
 
     /** 고른 뒤 되살렸거나 이미 지웠거나 회차 내보내기가 시작된 회원이면 아무것도 하지 않고 false. */
