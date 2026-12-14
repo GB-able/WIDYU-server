@@ -173,6 +173,13 @@ jobs:
             echo "🔧 Ensuring MySQL, Redis, and AI are running..."
             docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --wait --no-build --no-deps mysql redis widyu-ai
 
+            # ver3 판정 서버(#1265)는 서버 .env에 STAGE0_IMAGE가 있을 때만 띄운다. 아직 판정에 쓰지 않으므로 실패해도 API 배포는 이어 간다.
+            # 계속 재시작하는 컨테이너를 --wait가 끝없이 기다리지 않게 대기 상한을 둔다.
+            if grep -Eq '^[[:space:]]*STAGE0_IMAGE[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
+              docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --wait --wait-timeout 120 --no-build --no-deps widyu-stage0 \
+                || echo "widyu-stage0 did not become healthy; continuing the API deployment." >&2
+            fi
+
             wait_for_app_https() {
               for attempt in 1 2 3 4 5; do
                 if curl --fail --silent --show-error --max-time 10 \
