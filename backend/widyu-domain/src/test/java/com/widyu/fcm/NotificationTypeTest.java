@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 
 class NotificationTypeTest {
     @Test
-    @DisplayName("폰 도착을 재는 종류를 고르면 본인확인, 심박 위급, 도움 요청 셋을 반환하고 데이터 전용 긴급 신호는 빠진다")
-    void 폰_도착을_재는_종류는_본인확인과_심박_위급과_도움_요청이다() {
+    @DisplayName("폰 도착을 재는 종류를 고르면 본인확인, 심박 위급, 넘어짐 위급, 도움 요청 넷을 반환하고 데이터 전용 긴급 신호는 빠진다")
+    void 폰_도착을_재는_종류는_본인확인과_심박_위급과_넘어짐_위급과_도움_요청이다() {
         // given / when
         List<NotificationType> tracked = Arrays.stream(NotificationType.values())
                 .filter(NotificationType::tracksDeviceReceipt)
@@ -19,7 +19,8 @@ class NotificationTypeTest {
 
         // then
         assertThat(tracked).containsExactlyInAnyOrder(NotificationType.SAFETY_SELF_CHECK,
-                NotificationType.HEART_RATE_EMERGENCY, NotificationType.SELF_HELP_REQUESTED);
+                NotificationType.HEART_RATE_EMERGENCY, NotificationType.FALL_EMERGENCY,
+                NotificationType.SELF_HELP_REQUESTED);
         assertThat(NotificationType.WALK_DATA_SYNC.tracksDeviceReceipt()).isFalse();
     }
 
