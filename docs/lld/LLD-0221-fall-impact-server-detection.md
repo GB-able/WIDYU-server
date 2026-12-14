@@ -187,8 +187,8 @@ compose(8절): 이 이슈의 PR이 `docker-compose.yml`의 `environment:`에 `SE
 `TransactionTemplate`(선례 `ActivityStateService.write`)으로 한 트랜잭션에서:
 
 1. `memberRepository.findByIdForUpdate(memberId)`로 회원 행을 잠근다. 같은 회원의 충격 묶기를 줄 세운다(WS와 REST 동시 전송, 재전송 계보 묶음 동시 저장). 없는 `fall_impact` 행을 잠금 조회하면 빈자리 잠금끼리 INSERT에서 교착할 수 있어(#1093) 회원 행을 잠근다(선례 `IncidentService.attachOrOpen`).
-2. 겹치는 사건을 찾는다: `first_over_ms ≤ last_over + 60초` 그리고 `last_over_ms ≥ first_over − 60초`, `first_over_ms` 오름차순. 판정 서버의 묶기(넘은 초 사이가 60초 이하면 한 사건)와 같다. 상태는 보지 않는다(`CALLED`, `LATE` 사건에 다시 온 충격도 합친다).
-3. 있으면 가장 이른 행 하나에 합친다: `first_over_ms = min`, `last_over_ms = max`. 그 행이 `PENDING`이고 `peak_mg`가 더 크면 `peak_ms`, `peak_mg`를 바꾼다. 이미 부른 행은 판정 기록의 가장 센 초와 어긋나지 않게 가장 센 초를 두고 범위만 넓힌다(뒤 충격이 새 사건을 열지 않게). 새 행을 만들지 않는다. 한 묶음이 두 사건을 잇는 경우에도 두 행을 하나로 합치지는 않는다(한계, 8절).
+2. 겹치는 사건을 찾는다: `first_over_ms ≤ last_over + 60초` 그리고 `last_over_ms ≥ first_over − 60초`, `first_over_ms` 오름차순. 판정 서버의 묶기(넘은 초 사이가 60초 이하면 한 사건)와 같다. 상태는 보지 않는다(`CALLED`, `LATE` 사건에 다시 온 충격도 합친다). 찾은 행은 쓰기 잠금으로 읽는다(`@Lock(PESSIMISTIC_WRITE)`). 잠금 없이 읽으면 그 사이 폴링이 `CALLED`로 바꾼 행을, 합치기의 엔티티 UPDATE가 읽어 둔 `PENDING`으로 되돌려 같은 사건을 두 번 부른다. 이 트랜잭션은 READ COMMITTED라 빈자리 잠금이 없고, 회원 행 잠금 뒤에만 사건 행을 잠가 잠금 순서가 한 방향이다(폴링은 사건 행 하나만 잠근다).
+3. 있으면 가장 이른 행 하나에 합친다: `first_over_ms = min`, `last_over_ms = max`. 그 행이 `PENDING`이고 `peak_mg`가 더 크거나, 같은 크기에 `peak_ms`가 더 이르면 `peak_ms`, `peak_mg`를 바꾼다(같으면 이른 칸이라는 규칙이 도착 순서와 무관하게 지켜진다). 이미 부른 행은 판정 기록의 가장 센 초와 어긋나지 않게 가장 센 초를 두고 범위만 넓힌다(뒤 충격이 새 사건을 열지 않게). 새 행을 만들지 않는다. 한 묶음이 두 사건을 잇는 경우에도 두 행을 하나로 합치지는 않는다(한계, 8절).
 4. 없으면 새 행을 넣는다. `지금 − peak > late-sec`이면 `LATE`, 아니면 `PENDING`이다.
 
 같은 `batch_id` 재전송은 `sensor_batch` UK에서 `DUPLICATE`로 끝나 여기 오지 않는다(지금과 같음). 새 `batch_id` 재전송은 같은 표본이라 같은 칸이 나오고 2번에서 합쳐진다. 도착 순서나 도착 시각과 무관하게 표본 시각으로 묶으므로, 하루 뒤 온 재전송도 새 사건을 만들지 않는다.
@@ -201,14 +201,14 @@ compose(8절): 이 이슈의 PR이 `docker-compose.yml`의 `environment:`에 `SE
 
 1. `status = PENDING` 이고 `peak_ms ≤ 지금 − window-after-sec`인 행을 `peak_ms` 순으로 읽는다(가장 센 초 + 15초가 지난 사건).
 2. 행마다:
-   - `지금 − peak_ms > late-sec`이면 `PENDING → LATE` 조건부 UPDATE, 부르지 않는다. INFO(회원 ID, 사건 ID).
+   - `지금 − peak_ms > late-sec`이면 `PENDING → LATE` 조건부 UPDATE, 부르지 않는다. INFO(회원 ID, 사건 ID). 조건에 폴링이 읽은 `peak_ms`를 넣어, 읽은 뒤 더 센 충격이 합쳐졌으면 0건이고 다음 폴링이 다시 본다.
    - 아니면 **충격 뒤 10초 가속이 저장됐는지**(`ready`)를 본다(아래). `ready`이거나 `지금 ≥ peak_ms + wait-max-sec`이면 부른다. 둘 다 아니면 다음 폴링에 다시 본다.
-3. 부를 행은 먼저 `PENDING → CALLED`(`called_at_ms = 지금`, `post_ready = ready`) 조건부 UPDATE로 잡는다. 갱신 0건이면 넘어간다. 잡은 뒤 5.4를 부른다. 판정 도중 서버가 죽으면 그 사건은 `CALLED`로 남고 판정 기록이 없다. 두 번 부르는 것보다 한 번 놓치는 쪽을 고른다(확인 푸시 중복 방지).
+3. 부를 행은 먼저 `PENDING → CALLED`(`called_at_ms = 지금`, `post_ready = ready`) 조건부 UPDATE로 잡는다. 조건은 `PENDING`이고 `peak_ms`, `first_over_ms`가 폴링이 읽은 값과 같을 것이다. 읽은 뒤 더 센 충격이 합쳐져 창이 달라졌으면 옛 창으로 부르지 않는다. 갱신 0건이면 넘어가고 다음 폴링이 새 값으로 다시 본다. 잡은 뒤 5.4를 부른다. 판정 도중 서버가 죽으면 그 사건은 `CALLED`로 남고 판정 기록이 없다. 두 번 부르는 것보다 한 번 놓치는 쪽을 고른다(확인 푸시 중복 방지).
 4. 행 하나의 실패는 WARN만 남기고 다음 행으로 간다.
 
 **「충격 뒤 10초 가속이 다 와 있다」의 판단.** 판정 서버의 뒤 10초 움직임 칸은 가장 센 초 칸 `e`의 다음 칸부터 10칸, `[e + 1초, e + 11초)`를 보고 그중 8칸 이상에 자료가 있어야 값이 생긴다(`stage0_impact.POST10 = (1, 11, 8)`). `peak_ms`가 칸 `e`의 시작이므로 서버는 `peak_ms + 11초`까지를 「충격 뒤 10초」로 본다(`POST_READY_MS = 11_000`). 지금 저장 구조에서 표본 단위 도착은 S3 원문에만 있고 `sensor_batch` 행에는 묶음의 측정 구간(`measured_at_start_ms`, `measured_at_end_ms`)만 있다. 그래서 다음 조건 하나로 본다.
 
-- 같은 회원의 `imu_watch` 묶음 가운데 `measured_at_start_ms ≥ peak_ms − 20초`이고 `measured_at_end_ms ≥ peak_ms + 11초`인 행이 있다(메서드 이름 쿼리 `existsByMemberIdAndStreamAndMeasuredAtStartMsGreaterThanEqualAndMeasuredAtEndMsGreaterThanEqual`). 인덱스 `(member_id, stream, measured_at_start_ms)`로 가장 센 초 20초 앞부터만 훑는다. 20초는 5.6절의 묶음 길이 상한과 같다.
+- 같은 회원의 `imu_watch` 묶음 가운데 `measured_at_start_ms ≥ peak_ms − 20초`이고 `measured_at_end_ms ≥ peak_ms + 11초`이며 가속 표본이 있는(`acc_n > 0`) 행이 있다(`SensorBatchRepository.existsFallPostAcc`). 자이로만 담은 묶음(`gyro_backfill`)이 그 시각을 덮어도 가속이 도착한 것이 아니다. 인덱스 `(member_id, stream, measured_at_start_ms)`로 가장 센 초 20초 앞부터만 훑는다. 20초는 5.6절의 묶음 길이 상한과 같다.
 - 뜻: `peak_ms + 11초`를 넘어선 구간을 잰 워치 묶음이 이미 저장됐다. 워치 묶음은 측정 순서대로 올라오므로 그 앞 묶음들도 저장됐다고 본다. 가운데 묶음 하나가 늦거나 빠진 경우는 가리지 못한다(한계, 8절). 표본 수까지 세려면 묶음마다 원문을 읽어야 해서 이 판단에 쓰지 않는다.
 
 **정리하면 부르는 시각은**: 가장 센 초 + 15초가 지났고 충격 뒤 10초 가속이 저장돼 있으면 그다음 폴링(최대 1초 뒤). 아니면 기다리다 가장 센 초 + 60초가 지난 첫 폴링에서 있는 자료로 부른다. 그 사이 자료가 도착하면 그때 부른다. 부를 수 있게 된 시각이 가장 센 초 + 300초를 넘으면 부르지 않는다. 나중에 자료가 더 와도 다시 부르지 않는다. 기다린 시간과 `ready` 여부는 4.2절대로 남는다.
@@ -293,6 +293,9 @@ compose(8절): 이 이슈의 PR이 `docker-compose.yml`의 `environment:`에 `SE
 - [x] 가장 센 초 + 15초가 지났고 `measured_at_end_ms ≥ peak_ms + 11초`인 워치 묶음이 저장돼 있으면 다음 폴링에서 한 번 부르고, 행이 `CALLED`, `post_ready = true`가 된다.
 - [x] 그런 묶음이 없으면 가장 센 초 + 60초 전에는 부르지 않고, 지난 뒤 첫 폴링에서 있는 자료로 부르며 `post_ready = false`다.
 - [x] 기다리는 사이 그런 묶음이 저장되면 가장 센 초 + 60초를 기다리지 않고 그다음 폴링에서 부른다.
+- [x] 충격 뒤 시각을 덮는 묶음이 가속 없이 자이로만 담았으면 도착으로 보지 않는다.
+- [x] 폴링이 읽은 뒤 더 센 충격이 합쳐진 사건은 옛 값으로 `CALLED`도 `LATE`도 되지 않고 `PENDING`으로 남는다.
+- [x] 크기가 같은 충격이 늦은 것부터 도착해도 가장 센 초는 이른 쪽이다.
 - [x] 가장 센 초에서 300초 넘게 지나서야 알게 된(늦게 도착한) 충격은 `LATE`로 남고 부르지 않는다. 대기 중이던 사건도 폴링 시점에 300초가 넘었으면 `LATE`다.
 - [x] `PENDING` 행을 직접 넣고 새 서비스 인스턴스에서 폴링하면 그 사건을 부른다(재시작 뒤 대기 유지).
 - [x] 이미 `CALLED`인 행은 다시 부르지 않는다. 조건부 UPDATE가 0건이면 부르지 않는다.

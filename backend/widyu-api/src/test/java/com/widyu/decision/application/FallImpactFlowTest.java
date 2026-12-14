@@ -92,7 +92,8 @@ class FallImpactFlowTest {
 
         // when
         detect(service, senior, "01j8zfall00000000000000011", PEAK, 2_500);
-        fallImpactRepository.markCalled(opened.getId(), PEAK + 15_000L, true, java.time.LocalDateTime.now());
+        fallImpactRepository.markCalled(opened.getId(), opened.getPeakMs(), opened.getFirstOverMs(), PEAK + 15_000L, true,
+                java.time.LocalDateTime.now());
         detect(service, senior, "01j8zfall00000000000000012", PEAK, 2_500);
 
         // then
@@ -150,6 +151,67 @@ class FallImpactFlowTest {
         assertThat(impact.getCalledAtMs()).isEqualTo(PEAK + 60_000L);
     }
 
+    @Test
+    @DisplayName("크기가 같은 충격이 늦은 것부터 도착해도 가장 센 초는 이른 쪽이다")
+    void 크기가_같은_충격이_역순으로_와도_가장_센_초는_이른_쪽이다() {
+        // given
+        Member senior = senior();
+        FallAssessmentService service = service(new Mocks(), PEAK + 30_000L);
+
+        // when
+        detect(service, senior, "01j8zfall00000000000000021", PEAK + 20_000L, 2_500);
+        detect(service, senior, "01j8zfall00000000000000022", PEAK, 2_500);
+
+        // then
+        FallImpact impact = fallImpactRepository.findAll().get(0);
+        assertThat(impact.getPeakMs()).isEqualTo(PEAK);
+        assertThat(impact.getFirstOverMs()).isEqualTo(PEAK);
+    }
+
+    @Test
+    @DisplayName("폴링이 읽은 뒤 더 센 충격이 합쳐진 사건은 옛 값으로 부르기로 잡히지도 늦음이 되지도 않는다")
+    void 읽은_뒤_가장_센_초가_바뀐_사건은_옛_값으로_잡히지_않는다() {
+        // given
+        Member senior = senior();
+        FallAssessmentService service = service(new Mocks(), PEAK + 30_000L);
+        detect(service, senior, "01j8zfall00000000000000031", PEAK, 2_500);
+        FallImpact read = fallImpactRepository.findAll().get(0);
+        long readPeakMs = read.getPeakMs();
+        long readFirstOverMs = read.getFirstOverMs();
+        detect(service, senior, "01j8zfall00000000000000032", PEAK + 10_000L, 4_000);
+
+        // when
+        int called = fallImpactRepository.markCalled(read.getId(), readPeakMs, readFirstOverMs, PEAK + 15_000L, true,
+                java.time.LocalDateTime.now());
+        int late = fallImpactRepository.markLate(read.getId(), readPeakMs, java.time.LocalDateTime.now());
+
+        // then
+        assertThat(called).isZero();
+        assertThat(late).isZero();
+        FallImpact impact = fallImpactRepository.findAll().get(0);
+        assertThat(impact.getStatus()).isEqualTo(FallImpact.Status.PENDING);
+        assertThat(impact.getPeakMs()).isEqualTo(PEAK + 10_000L);
+    }
+
+    @Test
+    @DisplayName("충격 뒤 시각을 덮는 묶음이 가속 없이 자이로만 담았으면 충격 뒤 가속이 도착한 것으로 보지 않는다")
+    void 가속_없는_묶음은_충격_뒤_가속_도착으로_보지_않는다() {
+        // given
+        Member senior = senior();
+        sensorBatchRepository.save(batch(senior, "01j8zfall00000000000000041", PEAK - 1_000L, PEAK + 12_000L, 0));
+
+        // when
+        boolean gyroOnly = sensorBatchRepository.existsFallPostAcc(
+                senior.getId(), "imu_watch", PEAK - 20_000L, PEAK + 11_000L);
+        sensorBatchRepository.save(batch(senior, "01j8zfall00000000000000042", PEAK - 1_000L, PEAK + 12_000L, 3));
+        boolean withAcc = sensorBatchRepository.existsFallPostAcc(
+                senior.getId(), "imu_watch", PEAK - 20_000L, PEAK + 11_000L);
+
+        // then
+        assertThat(gyroOnly).isFalse();
+        assertThat(withAcc).isTrue();
+    }
+
     private void detect(FallAssessmentService service, Member senior, String batchId, long impactMs, int impactMg) {
         SensorBatch batch = saveBatch(senior, batchId, impactMs - SAMPLE_MS, impactMs + SAMPLE_MS);
         SensorBatchRequest.Axis acc = new SensorBatchRequest.Axis(50.0, 3,
@@ -160,7 +222,11 @@ class FallImpactFlowTest {
     }
 
     private SensorBatch saveBatch(Member senior, String batchId, long startMs, long endMs) {
-        return sensorBatchRepository.save(SensorBatch.builder()
+        return sensorBatchRepository.save(batch(senior, batchId, startMs, endMs, 3));
+    }
+
+    private SensorBatch batch(Member senior, String batchId, long startMs, long endMs, int accN) {
+        return SensorBatch.builder()
                 .batchId(batchId)
                 .member(senior)
                 .stream("imu_watch")
@@ -181,14 +247,14 @@ class FallImpactFlowTest {
                 .modelAvailableAtServerMs(endMs + 500L)
                 .onBody(true)
                 .qualityStatus("OK")
-                .accN(3)
-                .gyroBackfill(false)
+                .accN(accN)
+                .gyroBackfill(accN == 0)
                 .isResend(false)
                 .s3Key("sensor/" + batchId + ".json")
                 .byteSize(10)
                 .payloadSha256("a".repeat(64))
                 .configMismatch(false)
-                .build());
+                .build();
     }
 
     private Member senior() {

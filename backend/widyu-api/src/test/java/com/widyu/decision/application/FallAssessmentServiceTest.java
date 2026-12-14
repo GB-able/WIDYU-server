@@ -274,7 +274,7 @@ class FallAssessmentServiceTest {
         service(true, nowMs).pollDue();
 
         // then
-        then(fallImpactRepository).should(never()).markCalled(anyLong(), anyLong(), anyBoolean(), any());
+        then(fallImpactRepository).should(never()).markCalled(anyLong(), anyLong(), anyLong(), anyLong(), anyBoolean(), any());
         then(fallAssessmentClient).should(never()).assess(any());
     }
 
@@ -322,7 +322,7 @@ class FallAssessmentServiceTest {
         long nowMs = PEAK + 300_001L;
         given(fallImpactRepository.findByStatusAndPeakMsLessThanEqualOrderByPeakMsAsc(
                 FallImpact.Status.PENDING, nowMs - 15_000L)).willReturn(List.of(pendingImpact()));
-        given(fallImpactRepository.markLate(eq(IMPACT_ID), any(LocalDateTime.class))).willReturn(1);
+        given(fallImpactRepository.markLate(eq(IMPACT_ID), eq(PEAK), any(LocalDateTime.class))).willReturn(1);
 
         // when
         service(true, nowMs).pollDue();
@@ -340,7 +340,7 @@ class FallAssessmentServiceTest {
         given(fallImpactRepository.findByStatusAndPeakMsLessThanEqualOrderByPeakMsAsc(
                 FallImpact.Status.PENDING, nowMs - 15_000L)).willReturn(List.of(pendingImpact()));
         givenPostReady(true);
-        given(fallImpactRepository.markCalled(eq(IMPACT_ID), eq(nowMs), eq(true), any(LocalDateTime.class)))
+        given(fallImpactRepository.markCalled(eq(IMPACT_ID), eq(PEAK), anyLong(), eq(nowMs), eq(true), any(LocalDateTime.class)))
                 .willReturn(0);
 
         // when
@@ -453,7 +453,7 @@ class FallAssessmentServiceTest {
         given(fallImpactRepository.findByStatusAndPeakMsLessThanEqualOrderByPeakMsAsc(
                 FallImpact.Status.PENDING, nowMs - 15_000L)).willReturn(List.of(longImpact));
         givenPostReady(true);
-        given(fallImpactRepository.markCalled(eq(IMPACT_ID), eq(nowMs), eq(true), any(LocalDateTime.class)))
+        given(fallImpactRepository.markCalled(eq(IMPACT_ID), eq(PEAK), anyLong(), eq(nowMs), eq(true), any(LocalDateTime.class)))
                 .willReturn(1);
         given(sensorBatchRepository.findByBatchId(TRIGGER_ID)).willReturn(Optional.of(impactBatch()));
         given(sensorBatchRepository.findFallInputBatches(MEMBER_ID, List.of("imu_watch"),
@@ -627,8 +627,7 @@ class FallAssessmentServiceTest {
 
     private void givenPostReady(boolean ready) {
         given(sensorBatchRepository
-                .existsByMemberIdAndStreamAndMeasuredAtStartMsGreaterThanEqualAndMeasuredAtEndMsGreaterThanEqual(
-                        MEMBER_ID, "imu_watch", PEAK - 20_000L, PEAK + 11_000L)).willReturn(ready);
+                .existsFallPostAcc(MEMBER_ID, "imu_watch", PEAK - 20_000L, PEAK + 11_000L)).willReturn(ready);
     }
 
     /** 폴링이 고르는 대기 사건 하나와 부르기로 잡기까지. */
@@ -636,7 +635,7 @@ class FallAssessmentServiceTest {
         given(fallImpactRepository.findByStatusAndPeakMsLessThanEqualOrderByPeakMsAsc(
                 FallImpact.Status.PENDING, nowMs - 15_000L)).willReturn(List.of(pendingImpact()));
         givenPostReady(ready);
-        given(fallImpactRepository.markCalled(eq(IMPACT_ID), eq(nowMs), eq(ready), any(LocalDateTime.class)))
+        given(fallImpactRepository.markCalled(eq(IMPACT_ID), eq(PEAK), anyLong(), eq(nowMs), eq(ready), any(LocalDateTime.class)))
                 .willReturn(1);
         given(sensorBatchRepository.findByBatchId(TRIGGER_ID)).willReturn(Optional.of(trigger));
     }

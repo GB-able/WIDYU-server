@@ -271,21 +271,22 @@ public class FallAssessmentService {
         long nowMs = clock.millis();
         long peakMs = impact.getPeakMs();
         if (nowMs - peakMs > lateMs()) {
-            if (fallImpactRepository.markLate(impact.getId(), LocalDateTime.now()) == 1) {
+            if (fallImpactRepository.markLate(impact.getId(), peakMs, LocalDateTime.now()) == 1) {
                 count(LATE);
                 log.info("낙상 판정 늦음: memberId={}, impactId={}", impact.getMemberId(), impact.getId());
             }
             return;
         }
-        boolean ready = sensorBatchRepository
-                .existsByMemberIdAndStreamAndMeasuredAtStartMsGreaterThanEqualAndMeasuredAtEndMsGreaterThanEqual(
-                        impact.getMemberId(), STREAM_WATCH, peakMs - MAX_BATCH_SPAN_MS, peakMs + POST_READY_MS);
+        boolean ready = sensorBatchRepository.existsFallPostAcc(
+                impact.getMemberId(), STREAM_WATCH, peakMs - MAX_BATCH_SPAN_MS, peakMs + POST_READY_MS);
         long waitMaxMs = sensorProperties.fallAi().waitMaxSec() * MILLIS_PER_SECOND;
         if (!ready && nowMs < peakMs + waitMaxMs) {
             return;
         }
         // 부르기 전에 잡는다. 판정 도중 서버가 죽으면 이 사건은 판정 없이 CALLED로 남는다(두 번 띄우지 않는다).
-        if (fallImpactRepository.markCalled(impact.getId(), nowMs, ready, LocalDateTime.now()) != 1) {
+        // 읽은 뒤 더 센 충격이 합쳐졌으면 잡히지 않는다. 옛 창으로 부르지 않고 다음 폴링이 다시 본다.
+        if (fallImpactRepository.markCalled(impact.getId(), peakMs, impact.getFirstOverMs(), nowMs, ready,
+                LocalDateTime.now()) != 1) {
             return;
         }
         assess(impact, ready);

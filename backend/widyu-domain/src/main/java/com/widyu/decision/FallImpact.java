@@ -86,13 +86,15 @@ public class FallImpact extends BaseTimeEntity {
     }
 
     /**
-     * 같은 사건의 충격 초를 넓힌다. 부르기 전이면 더 센 칸으로 가장 센 초를 옮긴다. 이미 부른 사건은 판정 기록의 가장 센 초와
+     * 같은 사건의 충격 초를 넓힌다. 부르기 전이면 더 센 칸으로, 크기가 같으면 더 이른 칸으로 가장 센 초를 옮긴다(도착 순서와
+     * 무관하게 같은 초가 뽑힌다). 이미 부른 사건은 판정 기록의 가장 센 초와
      * 어긋나지 않게 두고 범위만 넓힌다(뒤 충격이 새 사건을 열지 않게). 상태는 바꾸지 않는다.
      */
     public void merge(long firstOverMs, long lastOverMs, long peakMs, int peakMg) {
         this.firstOverMs = Math.min(this.firstOverMs, firstOverMs);
         this.lastOverMs = Math.max(this.lastOverMs, lastOverMs);
-        if (status == Status.PENDING && peakMg > this.peakMg) {
+        boolean stronger = peakMg > this.peakMg || (peakMg == this.peakMg && peakMs < this.peakMs);
+        if (status == Status.PENDING && stronger) {
             this.peakMs = peakMs;
             this.peakMg = peakMg;
         }

@@ -75,8 +75,17 @@ public interface SensorBatchRepository extends JpaRepository<SensorBatch, Long> 
 
     /**
      * 낙상 판정의 충격 뒤 자료 도착 확인(LLD-0221 5.3): 측정 시작이 {@code minStartMs} 이후이고 측정 끝이 {@code endMs}
-     * 이상인 묶음이 저장됐는지.
+     * 이상이며 가속 표본이 있는 묶음이 저장됐는지. 자이로만 담은 묶음({@code gyro_backfill}, 가속 0개)이 충격 뒤 시각을 덮어도
+     * 가속이 도착한 것이 아니다.
      */
-    boolean existsByMemberIdAndStreamAndMeasuredAtStartMsGreaterThanEqualAndMeasuredAtEndMsGreaterThanEqual(
-            Long memberId, String stream, long minStartMs, long endMs);
+    @Query("""
+            SELECT COUNT(batch) > 0 FROM SensorBatch batch
+             WHERE batch.member.id = :memberId
+               AND batch.stream = :stream
+               AND batch.measuredAtStartMs >= :minStartMs
+               AND batch.measuredAtEndMs >= :endMs
+               AND batch.accN > 0
+            """)
+    boolean existsFallPostAcc(@Param("memberId") Long memberId, @Param("stream") String stream,
+                              @Param("minStartMs") long minStartMs, @Param("endMs") long endMs);
 }
