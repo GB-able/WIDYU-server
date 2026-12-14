@@ -1,8 +1,11 @@
 package com.widyu.retention.application;
 
+import com.widyu.fcm.NotificationType;
 import java.time.LocalDateTime;
 import java.time.Period;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 처리방침 보관 기간을 집행할 테이블과 대상 조건(LLD-0136 4.1).
@@ -15,9 +18,12 @@ import java.util.List;
  */
 public enum RetentionTarget {
 
-    /** 끝나지 않은 발송(PENDING, CLAIMED)은 세지 않는다. */
+    /**
+     * 끝나지 않은 발송(PENDING, CLAIMED)은 세지 않는다. 실증 참가자 어르신의 긴급 알림(폰 도착을 재는 종류)은
+     * 받는 사람이 보호자여도 남긴다(LLD-0224).
+     */
     FCM_OUTBOX("fcm_outbox", "id", "created_at", Period.ofDays(30),
-            "state IN ('SENT', 'CANCELLED', 'EXHAUSTED', 'EXPIRED')", null),
+            "state IN ('SENT', 'CANCELLED', 'EXHAUSTED', 'EXPIRED')", Refs.PARTICIPANT_ALERT),
     /**
      * 종류별 기간은 생성 때 채운 expires_at이 정한다. 90일은 가장 짧은 기간으로 PK 범위만 좁힌다.
      * expires_at이 빈 옛 행은 세지 않는다(LLD-0136 9절 3번). 발송 대기 행이 아직 가리키는 항목은 미룬다.
@@ -27,23 +33,23 @@ public enum RetentionTarget {
             "expires_at < :now AND id NOT IN (SELECT notification_id FROM fcm_outbox"
                     + " WHERE notification_id IS NOT NULL)", null),
     HEART_RATE_EVENT("heart_rate_event", "heart_rate_event_id", "created_at", Period.ofDays(30),
-            null, "member_id"),
+            null, Refs.MEMBER_IS_PARTICIPANT),
     SENSOR_BATCH("sensor_batch", "sensor_batch_id", "created_at", Period.ofDays(30),
-            null, "member_id"),
+            null, Refs.MEMBER_IS_PARTICIPANT),
     SENSOR_DROPPED_RANGE("sensor_dropped_range", "sensor_dropped_range_id", "created_at", Period.ofDays(30),
-            null, "member_id"),
+            null, Refs.MEMBER_IS_PARTICIPANT),
     /** 위급 알림에 붙은 좌표의 식별 방법이 정해질 때까지 reason='incident' 행은 세지 않는다(LLD-0136 9절 1번). */
     LOCATION_FIX("location_fix", "location_fix_id", "created_at", Period.ofDays(30),
-            "reason <> 'incident'", "member_id"),
+            "reason <> 'incident'", Refs.MEMBER_IS_PARTICIPANT),
     DEVICE_HEARTBEAT("device_heartbeat", "device_heartbeat_id", "created_at", Period.ofDays(90),
-            null, "member_id"),
+            null, Refs.MEMBER_IS_PARTICIPANT),
     HEART_RATE_EMERGENCY("heart_rate_emergency", "heart_rate_emergency_id", "created_at", Period.ofDays(180),
-            null, "member_id"),
+            null, Refs.MEMBER_IS_PARTICIPANT),
     DECISION_RECORD("decision_record", "decision_record_id", "created_at", Period.ofDays(180),
-            null, "member_id"),
+            null, Refs.MEMBER_IS_PARTICIPANT),
     /** 딸린 표 6개를 가리키는 쪽부터 사건과 함께 지운다(LLD-0136 5.4). 탈퇴 삭제(LLD-0187)와 같은 순서다. */
     INCIDENT("incident", "incident_id", "created_at", Period.ofDays(180),
-            null, "member_id",
+            null, Refs.MEMBER_IS_PARTICIPANT,
             "DELETE FROM followup_answer WHERE card_id IN (SELECT id FROM followup_card WHERE incident_ref IN "
                     + Refs.INCIDENT_REFS + ")",
             "DELETE FROM followup_card WHERE incident_ref IN " + Refs.INCIDENT_REFS,
@@ -55,34 +61,51 @@ public enum RetentionTarget {
     LOCATION_ACCESS_LOG("location_access_log", "location_access_log_id", "accessed_at", Period.ofYears(1),
             null, null);
 
-    /** 연구 자료 수동 삭제를 마치지 않은 실증 참가자(ADR-0043 결정 4). */
-    private static final String PARTICIPANTS =
-            "(SELECT member_id FROM study_participation WHERE deletion_processed_at IS NULL)";
-
     private final String table;
     private final String pkColumn;
     private final String timeColumn;
     private final Period retention;
     private final String extraCondition;
-    /** null이면 참가자도 대상이다(연구 자료가 아닌 표). */
-    private final String participantColumn;
+    /** 실증 참가자의 행이면 참인 조건. NULL을 내지 않아야 한다. null이면 참가자도 대상이다(연구 자료가 아닌 표). */
+    private final String participantCondition;
     /** 이 행을 가리키는 행을 지우는 문장. 지울 PK 묶음이 {@code :ids}이고 적힌 순서대로 이 행보다 먼저 돈다. */
     private final List<String> dependentDeletes;
 
     RetentionTarget(String table, String pkColumn, String timeColumn, Period retention,
-                    String extraCondition, String participantColumn, String... dependentDeletes) {
+                    String extraCondition, String participantCondition, String... dependentDeletes) {
         this.table = table;
         this.pkColumn = pkColumn;
         this.timeColumn = timeColumn;
         this.retention = retention;
         this.extraCondition = extraCondition;
-        this.participantColumn = participantColumn;
+        this.participantCondition = participantCondition;
         this.dependentDeletes = List.of(dependentDeletes);
     }
 
     /** 상수 인자에서 쓰는 하위 질의. 상수 인자는 그 뒤에 선언된 enum의 static 필드를 이름으로 읽지 못한다. */
     private static final class Refs {
         private static final String INCIDENT_REFS = "(SELECT incident_ref FROM incident WHERE incident_id IN (:ids))";
+        /** 연구 자료 수동 삭제를 마치지 않은 실증 참가자(ADR-0043 결정 4). */
+        private static final String PARTICIPANTS =
+                "(SELECT member_id FROM study_participation WHERE deletion_processed_at IS NULL)";
+        private static final String MEMBER_IS_PARTICIPANT = "member_id IN " + PARTICIPANTS;
+        /**
+         * 실증 참가자 어르신의 긴급 알림 발송 행(LLD-0224 4.2). 본인확인은 받는 사람이, 보호자 위급 알림은 관련 회원이
+         * 어르신이다. 종류와 관련 회원 칸은 비어 있을 수 있어 IS NOT NULL로 감싼다. NULL이면 NOT이 행을 대상과 제외
+         * 어느 쪽에서도 빼 버린다(4.3).
+         */
+        private static final String PARTICIPANT_ALERT = "notification_type IS NOT NULL AND notification_type IN "
+                + deviceReceiptTypes()
+                + " AND (recipient_member_id IN " + PARTICIPANTS
+                + " OR (related_member_id IS NOT NULL AND related_member_id IN " + PARTICIPANTS + "))";
+
+        /** 폰 도착을 재는 종류 이름. enum 상수라 요청 값이 SQL에 들어가지 않는다. */
+        private static String deviceReceiptTypes() {
+            return Arrays.stream(NotificationType.values())
+                    .filter(NotificationType::tracksDeviceReceipt)
+                    .map(type -> "'" + type.name() + "'")
+                    .collect(Collectors.joining(", ", "(", ")"));
+        }
     }
 
     public String table() {
@@ -102,7 +125,7 @@ public enum RetentionTarget {
     }
 
     public boolean exemptsParticipants() {
-        return participantColumn != null;
+        return participantCondition != null;
     }
 
     /**
@@ -122,12 +145,12 @@ public enum RetentionTarget {
 
     /** 지울 대상. 파라미터 :bound(경계 PK, 미포함), :cutoff, :now. */
     public String targetCondition() {
-        return expiredCondition() + participantFilter(" NOT IN ");
+        return expiredCondition() + participantFilter("NOT ");
     }
 
     /** 기간이 지났지만 실증 참가자라 뺀 행. exemptsParticipants()일 때만 쓴다. */
     public String exemptCondition() {
-        return expiredCondition() + participantFilter(" IN ");
+        return expiredCondition() + participantFilter("");
     }
 
     private String expiredCondition() {
@@ -138,10 +161,10 @@ public enum RetentionTarget {
         return condition + " AND (" + extraCondition + ")";
     }
 
-    private String participantFilter(String operator) {
-        if (participantColumn == null) {
+    private String participantFilter(String negation) {
+        if (participantCondition == null) {
             return "";
         }
-        return " AND " + participantColumn + operator + PARTICIPANTS;
+        return " AND " + negation + "(" + participantCondition + ")";
     }
 }

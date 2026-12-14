@@ -73,6 +73,7 @@ class RetentionPurgeServiceTest {
         });
         assertThat(logs.get("heart_rate_event").getExemptRows()).isEqualTo(2L);
         assertThat(logs.get("heart_rate_event").getCutoffAt()).isEqualTo(NOW.minusDays(30));
+        assertThat(logs.get("fcm_outbox").getExemptRows()).isEqualTo(2L);
         assertThat(logs.get("location_access_log").getExemptRows()).isNull();
         assertThat(logs.get("location_access_log").getCutoffAt()).isEqualTo(NOW.minusYears(1));
         then(retentionPurgeRepository).should(never())

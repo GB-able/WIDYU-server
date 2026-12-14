@@ -6,6 +6,7 @@ import static com.widyu.retention.repository.RetentionFixture.deletionProcessedP
 import static com.widyu.retention.repository.RetentionFixture.fcmToken;
 import static com.widyu.retention.repository.RetentionFixture.followupAnswer;
 import static com.widyu.retention.repository.RetentionFixture.followupCard;
+import static com.widyu.retention.repository.RetentionFixture.guardian;
 import static com.widyu.retention.repository.RetentionFixture.guardianResponse;
 import static com.widyu.retention.repository.RetentionFixture.heartRate;
 import static com.widyu.retention.repository.RetentionFixture.incident;
@@ -17,12 +18,14 @@ import static com.widyu.retention.repository.RetentionFixture.outboxFor;
 import static com.widyu.retention.repository.RetentionFixture.responseAttempt;
 import static com.widyu.retention.repository.RetentionFixture.senior;
 import static com.widyu.retention.repository.RetentionFixture.sensorBatch;
+import static com.widyu.retention.repository.RetentionFixture.typedOutbox;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.widyu.fcm.FcmNotification;
 import com.widyu.fcm.FcmOutbox;
 import com.widyu.followup.FollowupCard;
 import com.widyu.fcm.MemberFcmToken;
+import com.widyu.fcm.NotificationType;
 import com.widyu.global.config.JpaAuditingConfig;
 import com.widyu.incident.Incident;
 import com.widyu.incident.IncidentLabel;
@@ -170,6 +173,173 @@ class RetentionPurgeRepositoryTest {
 
         // then
         assertThat(count).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("실증 참가자 어르신의 긴급 알림 발송 행은 받는 사람이 보호자여도 대상에서 빠지고 제외 건수로 센다")
+    void 실증_참가자_어르신의_긴급_알림_발송_행은_받는_사람이_보호자여도_제외_건수로_센다() {
+        // given
+        RetentionTarget target = RetentionTarget.FCM_OUTBOX;
+        LocalDateTime expired = target.cutoff(NOW).minusDays(1);
+        Member participant = entityManager.persist(senior("01011120001"));
+        Member guardian = entityManager.persist(guardian("01011120002"));
+        entityManager.persist(activeParticipation(participant, "part-0101"));
+        MemberFcmToken seniorToken = entityManager.persist(fcmToken(participant, "token-senior"));
+        MemberFcmToken guardianToken = entityManager.persist(fcmToken(guardian, "token-guardian"));
+        persistTypedOutbox(seniorToken, NotificationType.SAFETY_SELF_CHECK, null, FcmOutbox.State.SENT, expired);
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, participant.getId(),
+                FcmOutbox.State.SENT, expired.plusSeconds(1));
+        persistTypedOutbox(guardianToken, NotificationType.SELF_HELP_REQUESTED, participant.getId(),
+                FcmOutbox.State.EXPIRED, expired.plusSeconds(2));
+
+        // when
+        long targets = countTargets(target);
+        long exempt = countExempt(target);
+
+        // then
+        assertThat(target.exemptsParticipants()).isTrue();
+        assertThat(targets).isZero();
+        assertThat(exempt).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("도착을 재지 않는 종류와 종류나 관련 회원이 빈 발송 행은 참가자와 관련돼도 대상으로 센다")
+    void 도착을_재지_않는_종류와_종류나_관련_회원이_빈_발송_행은_대상으로_센다() {
+        // given
+        RetentionTarget target = RetentionTarget.FCM_OUTBOX;
+        LocalDateTime expired = target.cutoff(NOW).minusDays(1);
+        Member participant = entityManager.persist(senior("01011120003"));
+        Member guardian = entityManager.persist(guardian("01011120004"));
+        entityManager.persist(activeParticipation(participant, "part-0102"));
+        MemberFcmToken seniorToken = entityManager.persist(fcmToken(participant, "token-senior"));
+        MemberFcmToken guardianToken = entityManager.persist(fcmToken(guardian, "token-guardian"));
+        persistTypedOutbox(guardianToken, NotificationType.MEDICATION_PROOF_MISSING, participant.getId(),
+                FcmOutbox.State.SENT, expired);
+        persistTypedOutbox(seniorToken, null, null, FcmOutbox.State.SENT, expired.plusSeconds(1));
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, null,
+                FcmOutbox.State.SENT, expired.plusSeconds(2));
+
+        // when
+        long targets = countTargets(target);
+        long exempt = countExempt(target);
+
+        // then
+        assertThat(targets).isEqualTo(3);
+        assertThat(exempt).isZero();
+    }
+
+    @Test
+    @DisplayName("삭제 처리를 마친 참가자 어르신의 긴급 알림 발송 행은 대상으로 센다")
+    void 삭제_처리를_마친_참가자_어르신의_긴급_알림_발송_행은_대상으로_센다() {
+        // given
+        RetentionTarget target = RetentionTarget.FCM_OUTBOX;
+        LocalDateTime expired = target.cutoff(NOW).minusDays(1);
+        Member processed = entityManager.persist(senior("01011120005"));
+        Member guardian = entityManager.persist(guardian("01011120006"));
+        entityManager.persist(deletionProcessedParticipation(processed, "part-0103"));
+        MemberFcmToken guardianToken = entityManager.persist(fcmToken(guardian, "token-guardian"));
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, processed.getId(),
+                FcmOutbox.State.SENT, expired);
+
+        // when
+        long targets = countTargets(target);
+        long exempt = countExempt(target);
+
+        // then
+        assertThat(targets).isEqualTo(1);
+        assertThat(exempt).isZero();
+    }
+
+    @Test
+    @DisplayName("끝나지 않은 참가자 긴급 알림 발송 행은 대상과 제외 어느 쪽으로도 세지 않는다")
+    void 끝나지_않은_참가자_긴급_알림_발송_행은_어느_쪽으로도_세지_않는다() {
+        // given
+        RetentionTarget target = RetentionTarget.FCM_OUTBOX;
+        LocalDateTime expired = target.cutoff(NOW).minusDays(1);
+        Member participant = entityManager.persist(senior("01011120007"));
+        Member guardian = entityManager.persist(guardian("01011120008"));
+        entityManager.persist(activeParticipation(participant, "part-0104"));
+        MemberFcmToken guardianToken = entityManager.persist(fcmToken(guardian, "token-guardian"));
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, participant.getId(),
+                FcmOutbox.State.PENDING, expired);
+        persistTypedOutbox(guardianToken, NotificationType.SELF_HELP_REQUESTED, participant.getId(),
+                FcmOutbox.State.CLAIMED, expired.plusSeconds(1));
+
+        // when
+        long targets = countTargets(target);
+        long exempt = countExempt(target);
+
+        // then
+        assertThat(targets).isZero();
+        assertThat(exempt).isZero();
+    }
+
+    @Test
+    @DisplayName("고른 뒤 참가자가 된 어르신의 긴급 알림 발송 행은 지우지 않고 고른 PK는 센 건수와 같다")
+    void 고른_뒤_참가자가_된_어르신의_긴급_알림_발송_행은_지우지_않는다() {
+        // given
+        RetentionTarget target = RetentionTarget.FCM_OUTBOX;
+        LocalDateTime cutoff = target.cutoff(NOW);
+        Member ordinary = entityManager.persist(senior("01011120009"));
+        Member joining = entityManager.persist(senior("01011120010"));
+        Member guardian = entityManager.persist(guardian("01011120011"));
+        MemberFcmToken guardianToken = entityManager.persist(fcmToken(guardian, "token-guardian"));
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, ordinary.getId(),
+                FcmOutbox.State.SENT, cutoff.minusDays(1));
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, joining.getId(),
+                FcmOutbox.State.SENT, cutoff.minusDays(1).plusSeconds(1));
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+        List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
+        long countedBeforeJoin = retentionPurgeRepository.countTargets(target, bound, cutoff, NOW);
+        entityManager.persistAndFlush(activeParticipation(joining, "part-0105"));
+
+        // when
+        long deleted = retentionPurgeRepository.deleteByIds(target, ids, bound, cutoff, NOW);
+
+        // then
+        assertThat(ids).hasSize((int) countedBeforeJoin).hasSize(2);
+        assertThat(deleted).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForList("SELECT related_member_id FROM fcm_outbox", Long.class))
+                .containsExactly(joining.getId());
+        assertThat(retentionPurgeRepository.countExempt(target, bound, cutoff, NOW)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("남은 참가자 긴급 알림 발송 행이 가리키는 알림센터 항목은 만료됐어도 고르지도 지우지도 않는다")
+    void 남은_참가자_긴급_알림_발송_행이_가리키는_알림센터_항목은_지우지_않는다() {
+        // given
+        Member participant = entityManager.persist(senior("01011120012"));
+        Member guardian = entityManager.persist(guardian("01011120013"));
+        entityManager.persist(activeParticipation(participant, "part-0106"));
+        MemberFcmToken guardianToken = entityManager.persist(fcmToken(guardian, "token-guardian"));
+        FcmNotification center = notification("evt-alert", NOW.minusDays(1));
+        persistWithCreatedAt(center, "fcm_notification", "id", NOW.minusDays(200));
+        FcmOutbox alert = persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY,
+                participant.getId(), FcmOutbox.State.SENT, NOW.minusDays(200));
+        jdbcTemplate.update("UPDATE fcm_outbox SET notification_id = ? WHERE id = ?", center.getId(), alert.getId());
+
+        // when
+        List<Long> outboxIds = findTargetIds(RetentionTarget.FCM_OUTBOX);
+        List<Long> centerIds = findTargetIds(RetentionTarget.FCM_NOTIFICATION);
+
+        // then
+        assertThat(outboxIds).isEmpty();
+        assertThat(centerIds).isEmpty();
+        assertThat(rows("fcm_outbox")).isEqualTo(1);
+        assertThat(rows("fcm_notification")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("발송 대기 참가자 조건은 폰 도착을 재는 종류만 남기는 목록으로 만든다")
+    void 발송_대기_참가자_조건은_폰_도착을_재는_종류만_목록에_넣는다() {
+        // given
+        String condition = RetentionTarget.FCM_OUTBOX.exemptCondition();
+
+        // when, then
+        for (NotificationType type : NotificationType.values()) {
+            assertThat(condition.contains("'" + type.name() + "'")).as(type.name())
+                    .isEqualTo(type.tracksDeviceReceipt());
+        }
     }
 
     @Test
@@ -367,8 +537,27 @@ class RetentionPurgeRepositoryTest {
         return retentionPurgeRepository.countTargets(target, bound, cutoff, NOW);
     }
 
+    private long countExempt(RetentionTarget target) {
+        LocalDateTime cutoff = target.cutoff(NOW);
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+        return retentionPurgeRepository.countExempt(target, bound, cutoff, NOW);
+    }
+
+    private List<Long> findTargetIds(RetentionTarget target) {
+        LocalDateTime cutoff = target.cutoff(NOW);
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+        return retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
+    }
+
     private void persistOutbox(MemberFcmToken token, FcmOutbox.State state, LocalDateTime createdAt) {
         persistWithCreatedAt(outbox(token, state), "fcm_outbox", "id", createdAt);
+    }
+
+    private FcmOutbox persistTypedOutbox(MemberFcmToken token, NotificationType type, Long relatedMemberId,
+                                         FcmOutbox.State state, LocalDateTime createdAt) {
+        FcmOutbox row = typedOutbox(token, type, relatedMemberId, state);
+        persistWithCreatedAt(row, "fcm_outbox", "id", createdAt);
+        return row;
     }
 
     private void persistHeartRate(Member member, LocalDateTime createdAt) {

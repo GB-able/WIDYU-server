@@ -1,9 +1,7 @@
 package com.widyu.fcm.application;
 
 import com.widyu.decision.repository.DecisionRecordRepository;
-import com.widyu.fcm.DeliveryMode;
 import com.widyu.fcm.FcmOutbox;
-import com.widyu.fcm.NotificationPriority;
 import com.widyu.fcm.NotificationType;
 import com.widyu.fcm.repository.FcmOutboxRepository;
 import com.widyu.global.error.BusinessException;
@@ -29,13 +27,9 @@ public class FcmDeliveryReceiptService {
     private final FcmOutboxRepository outbox;
     private final DecisionRecordRepository decisions;
 
-    /**
-     * 폰 도착을 재는 알림인지. 사람에게 보이는 긴급 알림만이다. 걸음 수 동기화처럼 긴급으로 깨우기만 하는
-     * 데이터 신호는 도착을 잴 대상이 아니다.
-     */
+    /** 폰 도착을 재는 알림인지. 판정은 보관 정리와 같은 {@link NotificationType#tracksDeviceReceipt()}다. */
     static boolean tracksDeviceReceipt(NotificationType type) {
-        return type != null && type.priority() == NotificationPriority.CRITICAL
-                && type.deliveryMode() != DeliveryMode.DATA_ONLY;
+        return type != null && type.tracksDeviceReceipt();
     }
 
     /**
