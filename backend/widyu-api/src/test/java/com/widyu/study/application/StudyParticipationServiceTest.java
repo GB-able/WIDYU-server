@@ -341,10 +341,15 @@ class StudyParticipationServiceTest {
         StudyParticipation participation = activeParticipation();
         given(studyParticipationRepository.findByParticipationIdForUpdate(PARTICIPATION_ID))
                 .willReturn(Optional.of(participation));
-        LocalDate tomorrow = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(1);
+        // 서비스가 오늘을 따로 읽으므로 자정을 넘겨도 앞날인 모레를 쓴다. 「내일은 거절」 경계는 아래에서 고정 날짜로 본다.
+        LocalDate dayAfterTomorrow = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(2);
+        LocalDate fixedToday = CONSENTED_AT.plusDays(30);
 
         // when & then
-        for (LocalDate invalid : List.of(CONSENTED_AT.minusDays(1), tomorrow)) {
+        assertThatThrownBy(() -> participation.end(fixedToday.plusDays(1), fixedToday))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.STUDY_END_DATE_INVALID);
+        for (LocalDate invalid : List.of(CONSENTED_AT.minusDays(1), dayAfterTomorrow)) {
             assertThatThrownBy(() -> studyParticipationService.end(
                     PARTICIPATION_ID, new StudyParticipationEndRequest(invalid)))
                     .isInstanceOf(BusinessException.class)

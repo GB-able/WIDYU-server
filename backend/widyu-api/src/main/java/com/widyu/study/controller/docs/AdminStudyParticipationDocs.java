@@ -1,5 +1,6 @@
 package com.widyu.study.controller.docs;
 
+import jakarta.validation.Valid;
 import com.widyu.global.response.ApiResponseTemplate;
 import com.widyu.study.dto.request.StudyParticipationCreateRequest;
 import com.widyu.study.dto.request.StudyParticipationEndRequest;
@@ -110,7 +111,8 @@ public interface AdminStudyParticipationDocs {
                             """)
             })
     )
-    ApiResponseTemplate<StudyParticipationResponse> end(String participationId, StudyParticipationEndRequest request);
+    ApiResponseTemplate<StudyParticipationResponse> end(
+            String participationId, @Valid StudyParticipationEndRequest request);
 
     @Operation(
             summary = "수동 삭제 처리 완료 기록",
