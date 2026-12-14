@@ -37,7 +37,7 @@ public interface FallImpactRepository extends JpaRepository<FallImpact, Long> {
 
     /**
      * 대기 사건을 부르기로 잡는다. 이미 다른 상태면 0건이라 두 번 부르지 않는다. 폴링이 읽은 뒤 더 센 충격이 합쳐져 가장 센
-     * 초나 첫 초가 바뀌었어도 0건이다. 옛 창으로 부르지 않고 다음 폴링이 새 값으로 다시 본다.
+     * 초, 그 크기, 첫 초가 바뀌었어도 0건이다. 옛 창으로 부르지 않고 다음 폴링이 새 값으로 다시 본다.
      */
     @Transactional
     @Modifying(clearAutomatically = true)
@@ -47,12 +47,12 @@ public interface FallImpactRepository extends JpaRepository<FallImpact, Long> {
                    f.calledAtMs = :calledAtMs, f.postReady = :postReady, f.updatedAt = :now
              WHERE f.id = :id
                AND f.status = com.widyu.decision.FallImpact.Status.PENDING
-               AND f.peakMs = :peakMs
-               AND f.firstOverMs = :firstOverMs
+               AND f.peakMs = :#{#read.peakMs}
+               AND f.peakMg = :#{#read.peakMg}
+               AND f.firstOverMs = :#{#read.firstOverMs}
             """)
-    int markCalled(@Param("id") Long id, @Param("peakMs") long peakMs, @Param("firstOverMs") long firstOverMs,
-                   @Param("calledAtMs") long calledAtMs, @Param("postReady") boolean postReady,
-                   @Param("now") LocalDateTime now);
+    int markCalled(@Param("id") Long id, @Param("read") FallImpact read, @Param("calledAtMs") long calledAtMs,
+                   @Param("postReady") boolean postReady, @Param("now") LocalDateTime now);
 
     /** 대기 사건을 늦음으로 둔다. 폴링이 읽은 뒤 가장 센 초가 바뀌었으면 0건이고 다음 폴링이 다시 본다. */
     @Transactional

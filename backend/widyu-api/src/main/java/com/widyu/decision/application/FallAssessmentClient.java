@@ -1,5 +1,6 @@
 package com.widyu.decision.application;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import com.widyu.global.properties.AiProperties;
 import com.widyu.global.properties.SensorProperties;
 import java.util.Map;
@@ -40,7 +41,7 @@ public class FallAssessmentClient {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         ResponseEntity<Map> entity = restTemplate.postForEntity(
-                baseUrl() + sensorProperties.fallAi().path(), new HttpEntity<>(body, headers), Map.class);
+                baseUrl() + sensorProperties.fallAi().path(), new HttpEntity<>(new Body(body), headers), Map.class);
         if (entity.getStatusCode().value() != HTTP_OK) {
             throw new IllegalArgumentException("fall AI status is not 200: " + entity.getStatusCode().value());
         }
@@ -54,6 +55,18 @@ public class FallAssessmentClient {
         Object triggerPath = response.get("trigger_path");
         return new Result(decision, deciderId, deciderVersion,
                 optionalString(severity), optionalString(triggerPath));
+    }
+
+    /**
+     * 요청 본문을 감싼다. JSON은 안의 맵 그대로 나간다. RestTemplate은 DEBUG에서 요청 본문을 {@code toString()}으로 남기는데,
+     * 맵을 그대로 넘기면 회원 번호와 가속, 기압, 심박 원값이 찍힌다(#639).
+     */
+    private record Body(@JsonValue Map<String, Object> fields) {
+
+        @Override
+        public String toString() {
+            return "FallRequest[값 생략]";
+        }
     }
 
     private String baseUrl() {

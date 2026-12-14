@@ -92,8 +92,7 @@ class FallImpactFlowTest {
 
         // when
         detect(service, senior, "01j8zfall00000000000000011", PEAK, 2_500);
-        fallImpactRepository.markCalled(opened.getId(), opened.getPeakMs(), opened.getFirstOverMs(), PEAK + 15_000L, true,
-                java.time.LocalDateTime.now());
+        fallImpactRepository.markCalled(opened.getId(), opened, PEAK + 15_000L, true, java.time.LocalDateTime.now());
         detect(service, senior, "01j8zfall00000000000000012", PEAK, 2_500);
 
         // then
@@ -175,15 +174,16 @@ class FallImpactFlowTest {
         Member senior = senior();
         FallAssessmentService service = service(new Mocks(), PEAK + 30_000L);
         detect(service, senior, "01j8zfall00000000000000031", PEAK, 2_500);
-        FallImpact read = fallImpactRepository.findAll().get(0);
-        long readPeakMs = read.getPeakMs();
-        long readFirstOverMs = read.getFirstOverMs();
+        FallImpact opened = fallImpactRepository.findAll().get(0);
+        // 폴링이 읽어 둔 값. 영속 엔티티는 아래 합치기가 바꾸므로 따로 떠 둔다.
+        FallImpact read = FallImpact.open(senior.getId(), opened.getTriggerBatchId(), opened.getFirstOverMs(),
+                opened.getLastOverMs(), opened.getPeakMs(), opened.getPeakMg(), FallImpact.Status.PENDING);
         detect(service, senior, "01j8zfall00000000000000032", PEAK + 10_000L, 4_000);
 
         // when
-        int called = fallImpactRepository.markCalled(read.getId(), readPeakMs, readFirstOverMs, PEAK + 15_000L, true,
+        int called = fallImpactRepository.markCalled(opened.getId(), read, PEAK + 15_000L, true,
                 java.time.LocalDateTime.now());
-        int late = fallImpactRepository.markLate(read.getId(), readPeakMs, java.time.LocalDateTime.now());
+        int late = fallImpactRepository.markLate(opened.getId(), read.getPeakMs(), java.time.LocalDateTime.now());
 
         // then
         assertThat(called).isZero();
@@ -191,6 +191,30 @@ class FallImpactFlowTest {
         FallImpact impact = fallImpactRepository.findAll().get(0);
         assertThat(impact.getStatus()).isEqualTo(FallImpact.Status.PENDING);
         assertThat(impact.getPeakMs()).isEqualTo(PEAK + 10_000L);
+    }
+
+    @Test
+    @DisplayName("폴링이 읽은 뒤 같은 초에 더 센 표본이 합쳐진 사건은 옛 크기로 부르기로 잡히지 않는다")
+    void 읽은_뒤_가장_센_초의_크기가_바뀐_사건은_옛_값으로_잡히지_않는다() {
+        // given
+        Member senior = senior();
+        FallAssessmentService service = service(new Mocks(), PEAK + 30_000L);
+        detect(service, senior, "01j8zfall00000000000000051", PEAK, 2_500);
+        FallImpact opened = fallImpactRepository.findAll().get(0);
+        FallImpact read = FallImpact.open(senior.getId(), opened.getTriggerBatchId(), opened.getFirstOverMs(),
+                opened.getLastOverMs(), opened.getPeakMs(), opened.getPeakMg(), FallImpact.Status.PENDING);
+        detect(service, senior, "01j8zfall00000000000000052", PEAK, 3_000);
+
+        // when
+        int called = fallImpactRepository.markCalled(opened.getId(), read, PEAK + 15_000L, true,
+                java.time.LocalDateTime.now());
+
+        // then
+        assertThat(called).isZero();
+        FallImpact impact = fallImpactRepository.findAll().get(0);
+        assertThat(impact.getStatus()).isEqualTo(FallImpact.Status.PENDING);
+        assertThat(impact.getPeakMs()).isEqualTo(PEAK);
+        assertThat(impact.getPeakMg()).isEqualTo(3_000);
     }
 
     @Test

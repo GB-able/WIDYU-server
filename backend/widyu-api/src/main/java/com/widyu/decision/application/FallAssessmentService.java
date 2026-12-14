@@ -285,8 +285,7 @@ public class FallAssessmentService {
         }
         // 부르기 전에 잡는다. 판정 도중 서버가 죽으면 이 사건은 판정 없이 CALLED로 남는다(두 번 띄우지 않는다).
         // 읽은 뒤 더 센 충격이 합쳐졌으면 잡히지 않는다. 옛 창으로 부르지 않고 다음 폴링이 다시 본다.
-        if (fallImpactRepository.markCalled(impact.getId(), peakMs, impact.getFirstOverMs(), nowMs, ready,
-                LocalDateTime.now()) != 1) {
+        if (fallImpactRepository.markCalled(impact.getId(), impact, nowMs, ready, LocalDateTime.now()) != 1) {
             return;
         }
         assess(impact, ready);
