@@ -72,6 +72,7 @@ class SensorBatchServiceTest {
     @Mock private S3Service s3Service;
     @Mock private SensorDroppedRangeService sensorDroppedRangeService;
     @Mock private SensorBatchRejectionRecorder rejectionRecorder;
+    @Mock private com.widyu.heart.application.Stage0SampleBuffer stage0SampleBuffer;
     private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
     @Test
@@ -290,6 +291,50 @@ class SensorBatchServiceTest {
                 .record(eq(MEMBER_ID), eq(BATCH_ID), eq("imu_watch"), any(SensorBatchRequest.Clock.class), acc.capture(),
                         isNull());
         assertThat(acc.getValue().n()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("워치 IMU 배치를 저장하면 가속과 착용, 묶음 측정 시작 시각을 ver3 버퍼에 넘긴다")
+    void 워치_IMU_배치를_저장하면_가속과_착용을_ver3_버퍼에_넘긴다() {
+        // given
+        givenMemberExists();
+
+        // when
+        SensorBatchResultResponse response = service().ingest(
+                MEMBER_ID, batch(ACC, "null").getBytes(UTF_8), SensorIngestChannel.REST);
+
+        // then
+        assertThat(response.result()).isEqualTo(SensorBatchResult.STORED);
+        ArgumentCaptor<SensorBatchRequest.Axis> acc = ArgumentCaptor.forClass(SensorBatchRequest.Axis.class);
+        ArgumentCaptor<Long> startMs = ArgumentCaptor.forClass(Long.class);
+        then(stage0SampleBuffer).should().addWatchImu(eq(MEMBER_ID), any(SensorBatchRequest.Clock.class),
+                acc.capture(), startMs.capture(), eq(true), isNull());
+        assertThat(acc.getValue().n()).isEqualTo(3);
+        assertThat(startMs.getValue()).isEqualTo(savedBatch().getMeasuredAtStartMs());
+    }
+
+    @Test
+    @DisplayName("폰 IMU 배치와 DUPLICATE 배치는 ver3 버퍼에 넘기지 않는다")
+    void 폰_IMU_배치와_DUPLICATE_배치는_ver3_버퍼에_넘기지_않는다() {
+        // given
+        givenMemberExists();
+        byte[] phone = batch(ACC, "null")
+                .replace("\"stream\": \"imu_watch\"", "\"stream\": \"imu_phone\"")
+                .replace("\"source\": \"watch\"", "\"source\": \"phone\"")
+                .getBytes(UTF_8);
+        byte[] duplicate = batch(ACC, "null").getBytes(UTF_8);
+        given(sensorBatchRepository.findByBatchId(BATCH_ID))
+                .willReturn(Optional.empty())
+                .willReturn(Optional.of(storedBatchWithHash(duplicate)));
+
+        // when
+        SensorBatchResultResponse phoneResponse = service().ingest(MEMBER_ID, phone, SensorIngestChannel.REST);
+        SensorBatchResultResponse duplicateResponse = service().ingest(MEMBER_ID, duplicate, SensorIngestChannel.REST);
+
+        // then
+        assertThat(phoneResponse.result()).isEqualTo(SensorBatchResult.STORED);
+        assertThat(duplicateResponse.result()).isEqualTo(SensorBatchResult.DUPLICATE);
+        then(stage0SampleBuffer).should(never()).addWatchImu(any(), any(), any(), anyLong(), any(), any());
     }
 
     @Test
@@ -1479,6 +1524,53 @@ class SensorBatchServiceTest {
         assertThat(received("REST", "imu_watch", "FAILED")).isEqualTo(1.0);
     }
 
+    @Test
+    @DisplayName("심박 배치를 저장하면 모든 표본과 착용 값을 ver3 버퍼에 넘긴다")
+    void 심박_배치를_저장하면_모든_표본과_착용_값을_ver3_버퍼에_넘긴다() {
+        // given
+        Member member = Member.createMember(MemberType.SENIOR, "시니어", "01012345678");
+        given(memberRepository.findById(MEMBER_ID)).willReturn(Optional.of(member));
+        given(sensorBatchRepository.findByBatchId(SensorBatchFixture.HR_BATCH_ID)).willReturn(Optional.empty());
+        given(heartRateBatchService.storeAndAssess(eq(member), eq(SensorBatchFixture.HR_BATCH_ID), any(), any(), any(),
+                any(), anyLong()))
+                .willReturn(new com.widyu.heart.application.HeartRateBatchService.BatchOutcome(1, 0, 1));
+        String samples = """
+                [
+                  { "bpm": 71, "ts_ms": 1760000000123, "accuracy": "HIGH" },
+                  { "bpm": 0,  "ts_ms": 1760000001120, "accuracy": "NO_CONTACT" }
+                ]""";
+        byte[] payload = SensorBatchFixture.heartRateBatch(samples).getBytes(UTF_8);
+
+        // when
+        SensorBatchResultResponse response = service().ingest(MEMBER_ID, payload, SensorIngestChannel.REST);
+
+        // then
+        assertThat(response.result()).isEqualTo(SensorBatchResult.STORED);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.List<com.widyu.sensor.dto.request.HeartRateBatchRequest.Sample>> sent =
+                ArgumentCaptor.forClass(java.util.List.class);
+        then(stage0SampleBuffer).should().addHeartRate(eq(MEMBER_ID), sent.capture(), eq(true), isNull());
+        assertThat(sent.getValue()).extracting(com.widyu.sensor.dto.request.HeartRateBatchRequest.Sample::accuracy)
+                .containsExactly("HIGH", "NO_CONTACT");
+    }
+
+    @Test
+    @DisplayName("같은 심박 배치가 다시 오면 DUPLICATE로 끝나고 ver3 버퍼에 넘기지 않는다")
+    void 같은_심박_배치가_다시_오면_ver3_버퍼에_넘기지_않는다() {
+        // given
+        givenMemberExists();
+        byte[] payload = SensorBatchFixture.heartRateBatch(SensorBatchFixture.HR_SAMPLES).getBytes(UTF_8);
+        given(sensorBatchRepository.findByBatchId(SensorBatchFixture.HR_BATCH_ID))
+                .willReturn(Optional.of(storedBatchWithHash(payload)));
+
+        // when
+        SensorBatchResultResponse response = service().ingest(MEMBER_ID, payload, SensorIngestChannel.REST);
+
+        // then
+        assertThat(response.result()).isEqualTo(SensorBatchResult.DUPLICATE);
+        then(stage0SampleBuffer).should(never()).addHeartRate(any(), any(), any(), any());
+    }
+
     private SensorBatchService service() {
         return service(SensorConfigFixture.properties());
     }
@@ -1498,7 +1590,8 @@ class SensorBatchServiceTest {
                 new ObjectMapper(),
                 sensorDroppedRangeService,
                 rejectionRecorder,
-                meterRegistry);
+                meterRegistry,
+                stage0SampleBuffer);
     }
 
     private double received(String channel, String stream, String result) {

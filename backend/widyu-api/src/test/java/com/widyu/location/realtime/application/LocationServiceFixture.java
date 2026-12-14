@@ -25,7 +25,8 @@ final class LocationServiceFixture {
                                         LocationProjectionService projectionService,
                                         PlatformTransactionManager transactionManager) {
         return new LocationIngestService(validator, sequencer,
-                transactional(judgeService, transactionManager), projectionService, null, null);
+                transactional(judgeService, transactionManager), projectionService, null, null,
+                stage0SampleBuffer());
     }
 
     /** 비동기 수신 경로(submit) 조립. 우편함과 응답 전송기를 받는다(LLD-0144). */
@@ -34,7 +35,14 @@ final class LocationServiceFixture {
                                         PlatformTransactionManager transactionManager, MemberLocationMailbox mailbox,
                                         com.widyu.global.websocket.WebSocketWorkDispatcher workDispatcher) {
         return new LocationIngestService(validator, sequencer, transactional(judgeService, transactionManager),
-                projectionService, mailbox, workDispatcher);
+                projectionService, mailbox, workDispatcher, stage0SampleBuffer());
+    }
+
+    /** 주소가 비어 있어 아무것도 넣지 않는 ver3 버퍼(LLD-0220). 위치 처리 테스트가 ver3 전송에 영향을 받지 않게 한다. */
+    static com.widyu.heart.application.Stage0SampleBuffer stage0SampleBuffer() {
+        return new com.widyu.heart.application.Stage0SampleBuffer(
+                new com.widyu.global.properties.Stage0Properties(null, null, null),
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     }
 
     @SuppressWarnings("unchecked")

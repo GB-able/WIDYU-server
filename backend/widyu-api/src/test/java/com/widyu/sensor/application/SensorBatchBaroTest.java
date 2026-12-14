@@ -225,6 +225,8 @@ class SensorBatchBaroTest {
                 new ObjectMapper(),
                 sensorDroppedRangeService,
                 rejectionRecorder,
-                new SimpleMeterRegistry());
+                new SimpleMeterRegistry(),
+                new com.widyu.heart.application.Stage0SampleBuffer(
+                        new com.widyu.global.properties.Stage0Properties(null, null, null), new SimpleMeterRegistry()));
     }
 }

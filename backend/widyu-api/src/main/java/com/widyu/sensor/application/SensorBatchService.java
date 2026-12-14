@@ -18,6 +18,7 @@ import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.decision.application.FallAssessmentService;
 import com.widyu.heart.application.HeartRateBatchService;
+import com.widyu.heart.application.Stage0SampleBuffer;
 import com.widyu.member.Member;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.run.CollectionRun;
@@ -90,6 +91,7 @@ public class SensorBatchService {
     private final SensorDroppedRangeService sensorDroppedRangeService;
     private final SensorBatchRejectionRecorder rejectionRecorder;
     private final MeterRegistry meterRegistry;
+    private final Stage0SampleBuffer stage0SampleBuffer;
 
     public SensorBatchService(
             SensorBatchRepository sensorBatchRepository,
@@ -105,7 +107,8 @@ public class SensorBatchService {
             ObjectMapper objectMapper,
             SensorDroppedRangeService sensorDroppedRangeService,
             SensorBatchRejectionRecorder rejectionRecorder,
-            MeterRegistry meterRegistry
+            MeterRegistry meterRegistry,
+            Stage0SampleBuffer stage0SampleBuffer
     ) {
         this.sensorBatchRepository = sensorBatchRepository;
         this.clockMappingService = clockMappingService;
@@ -116,11 +119,12 @@ public class SensorBatchService {
         this.s3Service = s3Service;
         this.batchValidator = new SensorBatchValidator(validator);
         this.heartRateBatchIngest = new HeartRateBatchIngest(sensorBatchRepository, clockMappingService,
-                heartRateBatchService, collectionRunService, s3Service, batchValidator);
+                heartRateBatchService, collectionRunService, s3Service, batchValidator, stage0SampleBuffer);
         this.sensorProperties = sensorProperties;
         this.sensorDroppedRangeService = sensorDroppedRangeService;
         this.rejectionRecorder = rejectionRecorder;
         this.meterRegistry = meterRegistry;
+        this.stage0SampleBuffer = stage0SampleBuffer;
         // 나노초 필드는 64비트 정밀도를 지키려고 JSON 문자열로 받는다. Jackson 기본값은 number를
         // String 필드에 조용히 넣어주므로, 문자열 대상 강제 변환을 꺼서 number면 파싱이 실패하게 한다(검사기 A3).
         this.payloadMapper = objectMapper.copy()
@@ -311,6 +315,11 @@ public class SensorBatchService {
             // 실패해도 예외를 던지지 않는다. 묶음 저장과 응답은 그대로다(LLD-0138 6절).
             activityStateService.record(memberId, request.batchId(), request.stream(), request.clock(), request.acc(),
                     request.resend());
+            // ver3로 보낼 워치 가속과 착용. 예외를 던지지 않는다(LLD-0220 5.1).
+            if (STREAM_WATCH.equals(request.stream())) {
+                stage0SampleBuffer.addWatchImu(memberId, request.clock(), request.acc(),
+                        validatedBatch.measuredTimeRange().startMs(), request.onBody(), request.wearState());
+            }
         } catch (DataIntegrityViolationException e) {
             // UK 경합이면 같은 batch_id 행이 이미 있다. FK 오류나 스키마 불일치까지 DUPLICATE로
             // 응답하면 클라이언트가 재전송을 멈춰 그 배치가 유실되므로, 행이 확인될 때만 중복으로 본다.

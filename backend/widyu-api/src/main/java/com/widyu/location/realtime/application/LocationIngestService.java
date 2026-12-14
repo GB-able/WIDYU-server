@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.websocket.WebSocketWorkDispatcher;
+import com.widyu.heart.application.Stage0SampleBuffer;
 import com.widyu.location.realtime.application.MemberLocationMailbox.Outcome;
 import com.widyu.location.realtime.dto.LocationAckResponse;
 import com.widyu.location.realtime.dto.LocationAckResult;
@@ -62,6 +63,7 @@ public class LocationIngestService {
     private final LocationProjectionService projectionService;
     private final MemberLocationMailbox mailbox;
     private final WebSocketWorkDispatcher workDispatcher;
+    private final Stage0SampleBuffer stage0SampleBuffer;
     // 미지정 필드를 무시하고 페이로드를 읽는 전용 매퍼. 주입받지 않는 이유는 Redis·응답 직렬화와
     // 설정을 공유하면 안 되기 때문이다(초기화 필드라 생성자 주입 대상에서 빠진다).
     private final ObjectMapper payloadMapper = new ObjectMapper()
@@ -152,6 +154,8 @@ public class LocationIngestService {
                     authenticatedMemberId, request.seq(), e.getClass().getSimpleName());
             throw e;
         }
+        // 여기까지 왔으면 판정 트랜잭션이나 requireSenior가 시니어임을 확인했다.
+        recordForStage0(request, authenticatedMemberId);
         if (isApplied(response)) {
             return LocationAckResponse.of(response, request, LocationAckResult.APPLIED);
         }
@@ -191,6 +195,18 @@ public class LocationIngestService {
             projectionService.project(request, response, orderAtMs, serverReceivedAtMs);
             return response;
         }, () -> superseded(request, serverReceivedAtMs));
+    }
+
+    /**
+     * {@link #process}에서 시니어로 확인된 v2 위치(APPLIED, SKIPPED)의 시각, 속도, 정확도를 ver3 버퍼에 넣는다(LLD-0220 4.5).
+     * 실시간 반영 여부와 관계없이 실제로 잰 위치다. 좌표는 넘기지 않고, 모의 위치는 기존 차량 판정처럼 뺀다. 버퍼는 예외를
+     * 던지지 않는다. 시니어 확인 전({@link #prepare})이나 우편함 정리에서 넣으면 보호자가 보낸 위치도 ver3로 나갈 수 있다.
+     */
+    private void recordForStage0(LocationUpdateRequest request, Long memberId) {
+        if (Boolean.TRUE.equals(request.isMock())) {
+            return;
+        }
+        stage0SampleBuffer.addLocation(memberId, request.tsMs(), request.speedMps(), request.accuracyM());
     }
 
     /** 이 경로의 업무 예외는 요청 자체의 문제(좌표, 필드 검증, 본인 아님, 시니어 아님)라 다시 보내도 같다. */
@@ -397,6 +413,9 @@ public class LocationIngestService {
             log.info("위치 실시간 반영 생략(더 최근 위치 반영됨): memberId={}, seq={}", prepared.memberId(), request.seq());
             LocationUpdateResponse response = requestOnly(request, prepared.receivedAtMs());
             if (request.isV2()) {
+                // ponytail: 밀려서 실행 없이 끝난 위치는 ver3 버퍼에 넣지 않는다. 정리한 결과(SKIPPED)가 시니어 확인 없이
+                // 끝난 구형 위치일 수 있어 시니어임을 보장하지 못한다. 위치가 몰릴 때의 중간 속도 점만 빠진다. ver3 이동 판정
+                // 120초 창에서 표본이 모자라는 것이 확인되면 이 경로에 시니어 확인을 더해 넣는다(LLD-0220 8.5).
                 send(LocationAckResponse.of(response, request, LocationAckResult.SKIPPED));
                 return;
             }

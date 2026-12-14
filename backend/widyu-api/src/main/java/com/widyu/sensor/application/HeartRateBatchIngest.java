@@ -13,6 +13,7 @@ import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.heart.application.HeartRateBatchService;
+import com.widyu.heart.application.Stage0SampleBuffer;
 import com.widyu.member.Member;
 import com.widyu.run.application.CollectionRunService;
 import com.widyu.sensor.SensorBatch;
@@ -45,6 +46,7 @@ final class HeartRateBatchIngest {
     private final CollectionRunService collectionRunService;
     private final S3Service s3Service;
     private final SensorBatchValidator batchValidator;
+    private final Stage0SampleBuffer stage0SampleBuffer;
 
     HeartRateBatchIngest(
             SensorBatchRepository sensorBatchRepository,
@@ -52,7 +54,8 @@ final class HeartRateBatchIngest {
             HeartRateBatchService heartRateBatchService,
             CollectionRunService collectionRunService,
             S3Service s3Service,
-            SensorBatchValidator batchValidator
+            SensorBatchValidator batchValidator,
+            Stage0SampleBuffer stage0SampleBuffer
     ) {
         this.sensorBatchRepository = sensorBatchRepository;
         this.clockMappingService = clockMappingService;
@@ -60,6 +63,7 @@ final class HeartRateBatchIngest {
         this.collectionRunService = collectionRunService;
         this.s3Service = s3Service;
         this.batchValidator = batchValidator;
+        this.stage0SampleBuffer = stage0SampleBuffer;
     }
 
     SensorBatchResultResponse ingest(Member member, Long memberId, byte[] payload, HeartRateBatchRequest request,
@@ -109,6 +113,8 @@ final class HeartRateBatchIngest {
             }
             return duplicateOrRejectHeartRate(memberId, request, payloadSha256, concurrentlyStored.get());
         }
+        // ver3로 보낼 심박(NO_CONTACT 포함, DB에 없는 표본도 여기서는 있다)과 착용. 예외를 던지지 않는다(LLD-0220 5.1).
+        stage0SampleBuffer.addHeartRate(memberId, samples, request.onBody(), request.wearState());
         return loggedHeartRate(memberId, request, outcome.aiSkipped(), SensorBatchResult.STORED);
     }
 
