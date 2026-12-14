@@ -23,6 +23,8 @@ public record StudyParticipationEndRequest(
      */
     static final class IsoDateOnly extends StdScalarDeserializer<LocalDate> {
 
+        private static final int ISO_DATE_LENGTH = "yyyy-MM-dd".length();
+
         IsoDateOnly() {
             super(LocalDate.class);
         }
@@ -33,6 +35,10 @@ public record StudyParticipationEndRequest(
                 return (LocalDate) context.handleUnexpectedToken(LocalDate.class, parser);
             }
             String text = parser.getText();
+            // LocalDate.parse는 "+02026-12-01"처럼 부호와 다섯 자리 연도도 받는다. 열 글자가 아니면 yyyy-MM-dd가 아니다.
+            if (text.length() != ISO_DATE_LENGTH) {
+                return (LocalDate) context.handleWeirdStringValue(LocalDate.class, text, "yyyy-MM-dd 형식이 아닙니다");
+            }
             try {
                 return LocalDate.parse(text);
             } catch (DateTimeException e) {

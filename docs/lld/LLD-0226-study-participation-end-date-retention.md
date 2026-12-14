@@ -90,7 +90,7 @@
 | `WITHDRAWN` | 400 `STUDY_4001`(`STUDY_PARTICIPATION_NOT_ACTIVE`). 철회한 참여는 삭제 처리 기록으로 정리 대상에 돌아온다(9절 3번) |
 
 - 날짜 검사: `consented_at <= endedOn <= 오늘(KST)`. 어기면 400 `STUDY_4003`(`STUDY_END_DATE_INVALID`, 새 코드). 서명 전에 끝날 수 없고, 앞날을 넣으면 실제로 끝나기 전에 `ENDED`가 되어 연구 회차를 열 수 없게 된다(9절 4번).
-- `endedOn`이 없으면 400 `REQ_4001`(요청 검증), 날짜 형식이 틀리면 400 `REQ_4002`. `yyyy-MM-dd` 문자열만 받는다. Jackson 기본 변환은 배열 `[2026, 12, 1]`과 정수(1970-01-01부터 센 날 수)도 날짜로 바꾸므로 이 요청 전용 변환기(`StudyParticipationEndRequest.IsoDateOnly`)로 막는다.
+- `endedOn`이 없으면 400 `REQ_4001`(요청 검증), 날짜 형식이 틀리면 400 `REQ_4002`. `yyyy-MM-dd` 문자열만 받는다. Jackson 기본 변환은 배열 `[2026, 12, 1]`과 정수(1970-01-01부터 센 날 수)도 날짜로 바꾸므로 이 요청 전용 변환기(`StudyParticipationEndRequest.IsoDateOnly`)로 막는다. `+02026-12-01`처럼 열 글자가 아닌 문자열도 거절한다.
 - 처리마다 같은 트랜잭션에서 `ENDED` 이력 스냅숏(`ended_on` 포함)과 관리자 감사 로그 `STUDY_PARTICIPATION_END`(detail은 식별자만)를 남긴다. 등록, 철회와 같은 방식이다(LLD-0052 5절).
 - 응답은 다른 실증 참여 API와 같은 `StudyParticipationResponse`이고 `endedOn`(날짜, 없으면 null)이 늘었다. 등록, 조회, 보관 계획 수정, 철회, 삭제 처리 기록 응답에도 실린다.
 

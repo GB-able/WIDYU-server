@@ -69,7 +69,7 @@ class AdminStudyParticipationControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"[2026, 12, 1]", "20423", "\"2026/12/01\"", "\"2026-02-30\"", "\"\""})
+    @ValueSource(strings = {"[2026, 12, 1]", "20423", "\"2026/12/01\"", "\"2026-02-30\"", "\"+02026-12-01\"", "\"2026-12-1\"", "\"\""})
     @DisplayName("종료일이 yyyy-MM-dd 문자열이 아니면 서비스를 부르지 않고 400 REQ_4002를 반환한다")
     void 종료일이_날짜_문자열이_아니면_400을_반환한다(String endedOn) throws Exception {
         // when & then
