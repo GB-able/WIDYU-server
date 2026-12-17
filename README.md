@@ -1,5 +1,7 @@
 # WIDYU-server
 
+[![CI](https://github.com/GB-able/WIDYU-server/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/GB-able/WIDYU-server/actions/workflows/ci.yml)
+
 시니어(부모)와 보호자(자녀, 가족)가 사진과 영상을 공유하고, 보호자가 어르신의 실시간 위치와 심박 이상을 알림으로 받는 서비스의 백엔드입니다. 시니어 앱(위듀), 보호자 앱(위듀케어), 관리자 화면이 이 서버를 씁니다.
 
 ## 기술 스택
@@ -59,6 +61,7 @@ flowchart TB
 | --- | --- |
 | [Architecture](docs/architecture/README.md) | 현재 흐름, 정합성 경계, 장애 대응과 한계 |
 | [ADR](docs/adr/README.md) | 중요한 선택마다 문제, 실제 검토한 대안, 선택 이유 |
+| [ERD](docs/erd/ERD-0001-initial-domain.md) | 실제 테이블, 컬럼, enum, 인덱스. 엔티티를 바꿀 때 함께 고칩니다 |
 | [LLD](docs/lld/README.md) | API, 테이블, 상태 전이, 예외, 인수조건. PR 본문의 기준 |
 
 ## 개발 방식
