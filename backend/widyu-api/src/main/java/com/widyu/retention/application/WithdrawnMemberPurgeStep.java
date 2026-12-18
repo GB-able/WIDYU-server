@@ -85,6 +85,8 @@ public enum WithdrawnMemberPurgeStep {
     DEVICE_HEARTBEAT("device_heartbeat", "member_id = :memberId"),
     DEVICE_EVENT("device_event", "member_id = :memberId"),
     ACTIVITY_WINDOW("activity_window", "member_id = :memberId"),
+    // 서버가 찾은 넘어짐 충격 사건(LLD-0221). 가리키는 FK도 가리켜지는 FK도 없다.
+    FALL_IMPACT("fall_impact", "member_id = :memberId"),
     SENSOR_DROPPED_RANGE("sensor_dropped_range", "member_id = :memberId"),
     SENSOR_BATCH_REJECTION("sensor_batch_rejection", "member_id = :memberId"),
     LOCATION_FIX("location_fix", "member_id = :memberId"),

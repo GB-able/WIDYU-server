@@ -92,9 +92,18 @@ sensor:
     # 어르신이 설문을 닫을 수 있는지. 실증 기간에는 false(닫기 막음), 정식 배포 때 true. 카드 응답 closeAllowed로 내려간다(LLD-0209).
     close-allowed: ${SENSOR_FOLLOWUP_CLOSE_ALLOWED:false}
 
+  # 넘어짐 판정(LLD-0221). 켜면 워치 가속에서 충격을 찾고, 충격 15초 뒤(충격 뒤 10초 가속이 아직이면 최대 60초 뒤) 한 번 부른다.
   fall-ai:
     enabled: ${SENSOR_FALL_AI_ENABLED:false}
+    # 비우면 심박 판정과 같은 ai.server.url로 부른다. ver3 서버로 옮길 때 그 주소를 준다.
+    url: ${SENSOR_FALL_AI_URL:}
     path: ${SENSOR_FALL_AI_PATH:/api/fall}
-    window-before-sec: ${SENSOR_FALL_AI_WINDOW_BEFORE_SEC:2}
+    # 창 = [충격 첫 초 - before, 가장 센 초 + after]. 판정 서버의 앞 5분 걸음 칸이 첫 초 앞 300초를 본다.
+    window-before-sec: ${SENSOR_FALL_AI_WINDOW_BEFORE_SEC:300}
+    window-after-sec: ${SENSOR_FALL_AI_WINDOW_AFTER_SEC:15}
+    # 충격 뒤 10초 가속을 가장 센 초부터 이만큼 기다리고, 지나면 있는 자료로 부른다.
+    wait-max-sec: ${SENSOR_FALL_AI_WAIT_MAX_SEC:60}
+    # 가장 센 초에서 이만큼 지나서야 부를 수 있는 사건(늦게 도착한 충격 등)은 부르지 않는다.
+    late-sec: ${SENSOR_FALL_AI_LATE_SEC:300}
     server-decider-id: ${SENSOR_FALL_AI_SERVER_DECIDER_ID:widyu-server}
     server-decider-version: ${SENSOR_FALL_AI_SERVER_DECIDER_VERSION:abstain-v1}

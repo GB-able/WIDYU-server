@@ -209,10 +209,11 @@ public class RunExportAssembler {
 
     /**
      * 판정이 무엇을 보고 그렇게 말했는지. 심박 값이나 사유가 있는 행에만 붙는다(LLD-0053 3절, LLD-0126 5.4).
-     * 착용이 불확실해 판단하지 않은 행은 사유만 갖는다. 낙상 행에는 없다.
+     * 착용이 불확실해 판단하지 않은 행은 사유만 갖는다. 낙상 행은 판정한 사건의 가장 센 초와 부를 때 충격 뒤 10초 가속이
+     * 있었는지를 싣는다. 기다린 시간은 {@code input_cutoff_ms - evidence.fall_peak_ms}다(LLD-0221 5.5).
      */
     private void putEvidence(ObjectNode node, DecisionRecord record) {
-        if (record.getHrBpm() == null && record.getReason() == null) {
+        if (record.getHrBpm() == null && record.getReason() == null && record.getFallPeakMs() == null) {
             return;
         }
         ObjectNode evidence = node.putObject("evidence");
@@ -220,6 +221,15 @@ public class RunExportAssembler {
             evidence.put("hr_bpm", record.getHrBpm());
             putNullableLong(evidence, "hr_measured_at_ms", record.getHrMeasuredAtMs());
             putNullableString(evidence, "hr_accuracy", record.getHrAccuracy());
+        }
+        if (record.getFallPeakMs() != null) {
+            evidence.put("fall_peak_ms", record.getFallPeakMs());
+            if (record.getFallPostReady() == null) {
+                evidence.putNull("fall_post_ready");
+            } else {
+                evidence.put("fall_post_ready", record.getFallPostReady());
+            }
+            return;
         }
         putNullableString(evidence, "reason", record.getReason());
     }

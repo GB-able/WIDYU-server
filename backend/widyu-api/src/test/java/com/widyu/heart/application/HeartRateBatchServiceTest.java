@@ -301,7 +301,7 @@ class HeartRateBatchServiceTest {
         // sensor.heart-ai 설정이 빠진 환경이다. 판정기 이름을 읽다 터진다.
         SensorProperties withoutHeartAi = new SensorProperties(
                 32_768, null, null,
-                new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
+                new SensorProperties.FallAi(false, "", "/api/fall", 300, 15, 60, 300, "widyu-server", "abstain-v1"),
                 null,
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
                 new SensorProperties.Followup(false, false, false),
@@ -909,7 +909,7 @@ class HeartRateBatchServiceTest {
     private SensorProperties propertiesWithActivityContext() {
         return new SensorProperties(
                 32_768, null, null,
-                new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
+                new SensorProperties.FallAi(false, "", "/api/fall", 300, 15, 60, 300, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", false, true),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
                 new SensorProperties.Followup(false, false, false),
@@ -919,7 +919,7 @@ class HeartRateBatchServiceTest {
     private SensorProperties propertiesWithWearGate() {
         return new SensorProperties(
                 32_768, null, null,
-                new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
+                new SensorProperties.FallAi(false, "", "/api/fall", 300, 15, 60, 300, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", true, false),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
                 new SensorProperties.Followup(false, false, false),
@@ -947,7 +947,7 @@ class HeartRateBatchServiceTest {
     private SensorProperties properties() {
         return new SensorProperties(
                 32_768, null, null,
-                new SensorProperties.FallAi(false, "/api/fall", 2, "widyu-server", "abstain-v1"),
+                new SensorProperties.FallAi(false, "", "/api/fall", 300, 15, 60, 300, "widyu-server", "abstain-v1"),
                 new SensorProperties.HeartAi("widyu-ai-hr", "ver7", false, false),
                 new SensorProperties.Incident(60, 5000L, false, 5, 90),
                 new SensorProperties.Followup(false, false, false),
