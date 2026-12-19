@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 
 class NotificationTypeTest {
     @Test
-    @DisplayName("폰 도착을 재는 종류를 고르면 본인확인, 심박 위급, 도움 요청 셋을 반환하고 데이터 전용 긴급 신호는 빠진다")
-    void 폰_도착을_재는_종류는_본인확인과_심박_위급과_도움_요청이다() {
+    @DisplayName("폰 도착을 재는 종류를 고르면 본인확인, 심박 위급, 넘어짐 위급, 도움 요청 넷을 반환하고 데이터 전용 긴급 신호는 빠진다")
+    void 폰_도착을_재는_종류는_본인확인과_심박_위급과_넘어짐_위급과_도움_요청이다() {
         // given / when
         List<NotificationType> tracked = Arrays.stream(NotificationType.values())
                 .filter(NotificationType::tracksDeviceReceipt)
@@ -19,7 +19,8 @@ class NotificationTypeTest {
 
         // then
         assertThat(tracked).containsExactlyInAnyOrder(NotificationType.SAFETY_SELF_CHECK,
-                NotificationType.HEART_RATE_EMERGENCY, NotificationType.SELF_HELP_REQUESTED);
+                NotificationType.HEART_RATE_EMERGENCY, NotificationType.FALL_EMERGENCY,
+                NotificationType.SELF_HELP_REQUESTED);
         assertThat(NotificationType.WALK_DATA_SYNC.tracksDeviceReceipt()).isFalse();
     }
 
@@ -30,7 +31,7 @@ class NotificationTypeTest {
         NotificationType[] types = NotificationType.values();
 
         // then
-        assertThat(types).hasSize(40);
+        assertThat(types).hasSize(41);
         assertThat(Arrays.stream(types).map(NotificationType::deliveryMode).distinct())
                 .containsExactlyInAnyOrder(DeliveryMode.values());
         assertThat(Arrays.stream(types).map(NotificationType::name))
@@ -57,6 +58,13 @@ class NotificationTypeTest {
         assertThat(NotificationType.SELF_HELP_REQUESTED.priority()).isEqualTo(NotificationPriority.CRITICAL);
         assertThat(NotificationType.SELF_HELP_REQUESTED.foregroundPresentation()).isEqualTo("MODAL");
         assertThat(NotificationType.SELF_HELP_REQUESTED.settingGroup()).isEqualTo(PushSettingGroup.SAFETY);
+        assertThat(NotificationType.FALL_EMERGENCY.centerFilter()).isEqualTo("LOCATION");
+        assertThat(NotificationType.FALL_EMERGENCY.priority()).isEqualTo(NotificationPriority.CRITICAL);
+        assertThat(NotificationType.FALL_EMERGENCY.foregroundPresentation()).isEqualTo("MODAL");
+        assertThat(NotificationType.FALL_EMERGENCY.settingGroup()).isEqualTo(PushSettingGroup.SAFETY);
+        assertThat(NotificationType.FALL_EMERGENCY.retentionClass()).isEqualTo(RetentionClass.HEART_EMERGENCY_180D);
+        assertThat(NotificationType.FALL_EMERGENCY.deliveryMode()).isEqualTo(DeliveryMode.PUSH_AND_CENTER);
+        assertThat(NotificationType.FALL_EMERGENCY.deepLinkTemplate()).isEqualTo("/location?seniorId={seniorId}");
         assertThat(NotificationType.SELF_HELP_REQUEST_CANCELLED.priority())
                 .isEqualTo(NotificationPriority.INTERACTION);
         assertThat(NotificationType.SELF_HELP_REQUEST_CANCELLED.settingGroup())
@@ -199,7 +207,7 @@ class NotificationTypeTest {
                 NotificationIcon.LOCATION, List.of(NotificationType.SAFE_ZONE_EXITED, NotificationType.SAFE_ZONE_ENTERED,
                         NotificationType.LOCATION_ACCESS_NOTICE, NotificationType.LOCATION_ACCESS_DIGEST),
                 NotificationIcon.HEART_DANGER, List.of(NotificationType.HEART_RATE_EMERGENCY,
-                        NotificationType.SELF_HELP_REQUESTED, NotificationType.SELF_HELP_REQUEST_CANCELLED,
+                        NotificationType.FALL_EMERGENCY, NotificationType.SELF_HELP_REQUESTED, NotificationType.SELF_HELP_REQUEST_CANCELLED,
                         NotificationType.SAFETY_SENIOR_OK_NOTICE_HEART, NotificationType.SAFETY_SELF_CHECK,
                         NotificationType.FOLLOWUP_SURVEY_REQUESTED),
                 NotificationIcon.ALBUM, List.of(NotificationType.ALBUM_UPLOAD_COMPLETE, NotificationType.ALBUM_UNLOCKED,

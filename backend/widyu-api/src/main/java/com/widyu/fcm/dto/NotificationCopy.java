@@ -76,6 +76,10 @@ public record NotificationCopy(String title, String body) {
             copy("S04", "{시니어 이름} 님의 심박 상태를 확인해주세요.", "평소와 다른 심박이 감지됐어요. 현재 상태와 위치를 확인해주세요."),
             copy("S06", "아직 보호자 대응이 확인되지 않았어요.", "{시니어 이름} 님의 심박 상태와 위치를 바로 확인해주세요."),
             copy("S08", "{시니어 이름} 님의 신체 지표가 평소와 달랐어요.", "본인은 괜찮다고 하셨어요. 필요하면 연락해보세요."),
+            copy("S04-FALL", "{시니어 이름} 님이 넘어지셨을 수 있어요.",
+                    "큰 충격이 있었는데 어르신이 답하지 않으셨어요. 지금 상태와 위치를 확인해주세요."),
+            copy("S06-FALL", "아직 보호자 대응이 확인되지 않았어요.",
+                    "{시니어 이름} 님이 넘어지셨을 수 있어요. 상태와 위치를 바로 확인해주세요."),
             copy("Z01", "{시니어 이름} 님이 안심구역을 벗어났어요.", null),
             copy("Z02", "{시니어 이름} 님이 안심구역으로 돌아왔어요.", null),
             copy("S10", "괜찮다고 보호자에게 전해드렸어요.", null),
@@ -165,6 +169,9 @@ public record NotificationCopy(String title, String body) {
         }
         if (type == NotificationType.HEART_RATE_EMERGENCY) {
             return code.equals("S01") || code.equals("S03") || code.equals("S04") || code.equals("S06");
+        }
+        if (type == NotificationType.FALL_EMERGENCY) {
+            return code.equals("S04-FALL") || code.equals("S06-FALL");
         }
         if (type == NotificationType.SAFE_ZONE_EXITED) {
             return code.equals("Z01");

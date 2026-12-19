@@ -200,7 +200,8 @@ public class IncidentService {
                 .kind(kind)
                 .level(decision.getSeverity())
                 .openedAtMs(openedAtMs)
-                .respondByMs(openedAtMs + sensorProperties.incident().selfCheckSec() * MILLIS_PER_SECOND)
+                // 심박과 같다. 확인 화면 수신이 오면 그 시각 + selfCheckSec로 옮긴다(LLD-0085, LLD-0223 5.6).
+                .respondByMs(openedAtMs + sensorProperties.incident().promptWaitSec() * MILLIS_PER_SECOND)
                 .build());
 
         fcmService.sendMessageToUser(incident.getMemberId(), selfCheckMessage(incident));
@@ -287,7 +288,7 @@ public class IncidentService {
 
     /**
      * 확인 화면 수신 완료(LLD-0085). 마감 전 첫 수신이면 마감을 수신 시각 + selfCheckSec로 옮긴다.
-     * 두 번째 수신·마감 뒤·응답 뒤·심박 외 사건은 바꾸지 않고 현재 값을 돌려준다.
+     * 두 번째 수신, 마감 뒤, 응답 뒤, 심박과 넘어짐 외 사건은 바꾸지 않고 현재 값을 돌려준다.
      */
     @Transactional
     public PromptDisplayedResult markPromptDisplayed(Long memberId, String incidentRef,

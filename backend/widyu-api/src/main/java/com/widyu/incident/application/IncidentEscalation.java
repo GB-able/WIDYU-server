@@ -61,11 +61,6 @@ public class IncidentEscalation {
         return true;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public int escalateFallTimedOut(long nowMs) {
-        return incidentRepository.escalateFallTimedOut(nowMs);
-    }
-
     /** 사건 행 잠금으로 보호자 멈춤과 ② 게이트의 커밋 순서를 정한다. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean sendSecondAlertIfDue(Long id) {
@@ -79,7 +74,10 @@ public class IncidentEscalation {
         }
         long windowMs = sensorProperties.incident().situationWindowMin() * 60_000L;
         boolean supportedKind = incident.getKind() == IncidentKind.HR_ANOMALY
-                || incident.getKind() == IncidentKind.SELF_HELP_REQUEST;
+                || incident.getKind() == IncidentKind.SELF_HELP_REQUEST
+                || incident.getKind() == IncidentKind.FALL_SUSPECTED;
+        // 시간 창은 감지가 이어지는 심박만이다. 넘어짐은 도움 요청처럼 창이 없다. 넘어짐 마감이 화면 수신으로
+        // 늦어지면 2차가 연 뒤 5분을 넘을 수 있어 창을 걸면 2차가 사라진다(LLD-0223 5.3).
         boolean expiredHeart = incident.getKind() == IncidentKind.HR_ANOMALY
                 && incident.lastDetectedAtOrOpenedAt() + windowMs <= nowMs;
         if (!supportedKind
@@ -121,10 +119,11 @@ public class IncidentEscalation {
         return true;
     }
 
-    /** 심박 S04와 워치 도움 요청 K01이 방장 선택을 공유한다. */
+    /** 심박 S04, 워치 도움 요청 K01, 넘어짐 S04-FALL이 방장 선택을 공유한다. */
     void enqueueInitialAlert(Incident incident) {
         if (incident.getKind() != IncidentKind.HR_ANOMALY
-                && incident.getKind() != IncidentKind.SELF_HELP_REQUEST) {
+                && incident.getKind() != IncidentKind.SELF_HELP_REQUEST
+                && incident.getKind() != IncidentKind.FALL_SUSPECTED) {
             throw new IllegalArgumentException("최초 보호자 알림을 지원하지 않는 사건 종류입니다.");
         }
         Member senior = memberRepository.findById(incident.getMemberId())
@@ -169,6 +168,14 @@ public class IncidentEscalation {
         if (incident.getKind() == IncidentKind.SELF_HELP_REQUEST) {
             type = NotificationType.SELF_HELP_REQUESTED;
             copyCode = "K01";
+        }
+        // 넘어짐은 심박과 문구, 앱 화면이 다르고 저하 경로 중복 차단(HEART_RATE_EMERGENCY 전용)에 걸리면 안 된다(LLD-0223 3.1).
+        if (incident.getKind() == IncidentKind.FALL_SUSPECTED) {
+            type = NotificationType.FALL_EMERGENCY;
+            copyCode = "S04-FALL";
+            if ("SECOND_ALERT".equals(stage)) {
+                copyCode = "S06-FALL";
+            }
         }
         NotificationCopy copy = NotificationCopy.of(type, copyCode, Map.of("시니어 이름", senior.getName()));
         // 앱 위급 화면이 누구의 위급인지 보여 주도록 이름을 싣는다. 전화번호는 싣지 않는다(#1099).

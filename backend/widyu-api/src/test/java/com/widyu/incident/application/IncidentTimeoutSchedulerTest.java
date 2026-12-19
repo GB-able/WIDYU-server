@@ -58,7 +58,6 @@ class IncidentTimeoutSchedulerTest {
         assertThat(now.getValue()).isBetween(before, System.currentTimeMillis());
         then(escalation).should().escalateIfDue(eq(1L), eq(now.getValue()));
         then(escalation).should().escalateIfDue(eq(2L), eq(now.getValue()));
-        then(escalation).should().escalateFallTimedOut(eq(now.getValue()));
     }
 
     @Test
@@ -73,7 +72,6 @@ class IncidentTimeoutSchedulerTest {
 
         // then
         then(escalation).should(never()).escalateIfDue(anyLong(), anyLong());
-        then(escalation).should().escalateFallTimedOut(anyLong());
     }
 
     @Test
@@ -97,6 +95,5 @@ class IncidentTimeoutSchedulerTest {
         then(incidentRepository).should().findDueIds(eq(now.getValue()), eq(100L), any(Pageable.class));
         then(escalation).should().escalateIfDue(eq(2L), eq(now.getValue()));
         then(escalation).should().escalateIfDue(eq(101L), eq(now.getValue()));
-        then(escalation).should().escalateFallTimedOut(eq(now.getValue()));
     }
 }

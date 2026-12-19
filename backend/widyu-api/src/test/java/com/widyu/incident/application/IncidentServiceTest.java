@@ -215,8 +215,8 @@ class IncidentServiceTest {
     }
 
     @Test
-    @DisplayName("낙상 판정으로 사건을 열면 일반 본인확인 문구에 본인확인 타입과 사건 ID를 싣는다")
-    void 낙상_판정으로_사건을_열면_일반_문구에_본인확인_타입과_사건_ID를_싣는다() {
+    @DisplayName("넘어짐 판정으로 사건을 열면 90초 마감과 일반 본인확인 문구에 본인확인 타입과 사건 ID를 싣는다")
+    void 넘어짐_판정으로_사건을_열면_90초_마감과_일반_문구에_본인확인_타입과_사건_ID를_싣는다() {
         // given
         given(incidentRepository.findByDecisionId(DECISION_ID)).willReturn(Optional.empty());
         givenRepositoryReturnsSavedIncident();
@@ -226,8 +226,8 @@ class IncidentServiceTest {
 
         // then
         assertThat(opened.getPolicyRevision()).isEqualTo(20261005L);
-        // 낙상은 화면 수신 대기 없이 기존 60초 마감을 유지한다(LLD-0085 범위 밖).
-        assertThat(opened.getRespondByMs() - opened.getOpenedAtMs()).isEqualTo(SELF_CHECK_MS);
+        // 넘어짐도 심박처럼 처음 마감은 화면 수신 대기 90초다. 수신이 오면 그 시각 + 60초로 옮긴다(LLD-0223 5.6).
+        assertThat(opened.getRespondByMs() - opened.getOpenedAtMs()).isEqualTo(PROMPT_WAIT_MS);
         ArgumentCaptor<FcmSendDto> message = ArgumentCaptor.forClass(FcmSendDto.class);
         then(fcmService).should().sendMessageToUser(eq(SENIOR_ID), message.capture());
         assertThat(message.getValue().title()).isEqualTo("괜찮으세요?");

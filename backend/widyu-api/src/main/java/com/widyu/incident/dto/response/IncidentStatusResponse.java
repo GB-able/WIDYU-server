@@ -62,7 +62,9 @@ public record IncidentStatusResponse(
                 || incident.getState() == IncidentState.CANCELLED_BY_SENIOR) {
             return true;
         }
-        if (incident.getKind() == IncidentKind.SELF_HELP_REQUEST) {
+        // 시간 창은 감지가 이어지는 심박만이다. 도움 요청과 넘어짐은 응답이나 사후 판정으로만 끝난다(LLD-0223).
+        if (incident.getKind() == IncidentKind.SELF_HELP_REQUEST
+                || incident.getKind() == IncidentKind.FALL_SUSPECTED) {
             return false;
         }
         return nowMs >= incident.lastDetectedAtOrOpenedAt() + windowMs;

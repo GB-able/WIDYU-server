@@ -129,7 +129,7 @@ class NotificationContractsTest {
         // then
         assertThat(mustHandle).containsExactlyInAnyOrder(
                 NotificationType.HEART_RATE_EMERGENCY, NotificationType.SELF_HELP_REQUESTED,
-                NotificationType.MEDICATION_SCHEDULE_SYNC, NotificationType.WALK_DATA_SYNC,
+                NotificationType.FALL_EMERGENCY, NotificationType.MEDICATION_SCHEDULE_SYNC, NotificationType.WALK_DATA_SYNC,
                 NotificationType.SAFETY_SELF_CHECK);
     }
 }

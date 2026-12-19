@@ -166,6 +166,10 @@ public final class NotificationContracts {
                 cond("decisionId", DECISION_ID, "정상 경로이고 배치 판정으로 만든 사건일 때만"));
         put(NotificationType.SELF_HELP_REQUESTED, guardian, req("entityId", INCIDENT_REF), req("seniorId", MEMBER_ID),
                 req("safetyEventId", INCIDENT_REF), req("deliveryStage", NONE), req("seniorName", NONE));
+        // 넘어짐 사건은 늘 판정에서 열려 decisionId가 있다. 저하 경로가 없어 모든 키가 늘 실린다(LLD-0223).
+        put(NotificationType.FALL_EMERGENCY, guardian, req("entityId", INCIDENT_REF), req("seniorId", MEMBER_ID),
+                req("safetyEventId", INCIDENT_REF), req("deliveryStage", NONE), req("seniorName", NONE),
+                req("decisionId", DECISION_ID));
         put(NotificationType.SELF_HELP_REQUEST_CANCELLED, guardian, req("entityId", INCIDENT_REF),
                 req("seniorId", MEMBER_ID));
         put(NotificationType.SAFETY_SENIOR_OK_NOTICE_HEART, guardian, req("entityId", INCIDENT_REF),
