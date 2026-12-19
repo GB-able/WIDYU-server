@@ -197,6 +197,11 @@ public class Stage0SampleBuffer {
         }
     }
 
+    /** 탈퇴 30일 삭제 때 그 회원 항목을 표본째 지운다(LLD-0225). 보내지 못한 표본이 남아 ver3 삭제 뒤에 다시 가지 않게 한다. */
+    void remove(Long memberId) {
+        members.remove(memberId);
+    }
+
     /** 버퍼가 비었고 오래 조용한 회원 항목을 지운다. 그 사이 표본이 들어왔으면 남긴다. */
     void evictIfIdle(Long memberId) {
         long now = clock.millis();

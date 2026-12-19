@@ -19,12 +19,25 @@ public class WithdrawnMemberPurgeRepository {
     /** 다른 가족 앨범에 단 댓글은 답글이 매달려 있어 지우지 않고 내용만 가린다(LLD-0187 5.3). */
     public static final String MASKED_COMMENT = "탈퇴한 회원의 댓글입니다.";
 
+    /** 12주 실증 서면 동의서 붙임1 선택 동의 5번(성함을 뗀 심박, 움직임 기록의 다른 연구기관 제공). 2026-12-13 PM이 정한 키다. */
+    public static final String PSEUDONYMIZED_RESEARCH_USE = "pseudonymized_research_use";
+
     /** 다른 가족 앨범에 단 탈퇴자 댓글. 자기 앨범 댓글은 앨범과 함께 지운다. */
     private static final String OTHERS_ALBUM_COMMENTS = "member_id = :memberId AND content <> :masked"
             + " AND album_id NOT IN (SELECT album_id FROM album WHERE member_id = :memberId)";
 
     /** 이름 뒤에 붙은 「이전상태 → 새상태」. 이름 없는 지금 형식은 맞지 않는다. 이름에 공백, 줄바꿈이 있어도 끝의 두 상태만 잡는다. */
     private static final Pattern NAMED_STATUS_DETAIL = Pattern.compile(".+ (\\S+ → \\S+)", Pattern.DOTALL);
+
+    /**
+     * 정리 대상 회원(별칭 {@code m}): 탈퇴 시각이 컷오프보다 앞서고 아직 지우지 않았으며, 회차 내보내기가 대기 중이거나 만드는
+     * 중이 아니고 소셜 연동 해제가 대기 중이 아니다(LLD-0187 5.1). 고를 때와 판정 서버를 부르기 직전(LLD-0225 5.1)에 같이 쓴다.
+     */
+    private static final String DUE_MEMBER = "m.withdrawn_at < :cutoff AND m.personal_data_purged_at IS NULL"
+            + " AND NOT EXISTS (SELECT 1 FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
+            + " WHERE r.member_id = m.id AND e.status IN ('QUEUED', 'RUNNING'))"
+            + " AND NOT EXISTS (SELECT 1 FROM social_unlink_task t"
+            + " WHERE t.member_id = m.id AND t.status = 'PENDING')";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -35,16 +48,19 @@ public class WithdrawnMemberPurgeRepository {
      */
     public List<Long> findDueMemberIds(LocalDateTime cutoff, long afterId, int limit) {
         return jdbc.queryForList(
-                "SELECT m.id FROM member m WHERE m.withdrawn_at < :cutoff AND m.personal_data_purged_at IS NULL"
-                        + " AND m.id > :afterId"
-                        + " AND NOT EXISTS (SELECT 1 FROM run_export e JOIN collection_run r ON e.run_id = r.run_id"
-                        + " WHERE r.member_id = m.id AND e.status IN ('QUEUED', 'RUNNING'))"
-                        + " AND NOT EXISTS (SELECT 1 FROM social_unlink_task t"
-                        + " WHERE t.member_id = m.id AND t.status = 'PENDING')"
-                        + " ORDER BY m.id LIMIT :limit",
+                "SELECT m.id FROM member m WHERE " + DUE_MEMBER + " AND m.id > :afterId ORDER BY m.id LIMIT :limit",
                 new MapSqlParameterSource().addValue("cutoff", cutoff).addValue("afterId", afterId)
                         .addValue("limit", limit),
                 Long.class);
+    }
+
+    /**
+     * 고른 뒤 판정 서버를 부르기 직전에 아직 정리 대상인지 다시 본다(LLD-0225 5.1). 잠그지 않는다. 고른 뒤 관리자가 되살렸거나
+     * 회차 내보내기, 소셜 연동 해제가 대기에 들어간 회원의 판정 서버 자료를 먼저 지우지 않기 위해서다.
+     */
+    public boolean isDue(Long memberId, LocalDateTime cutoff) {
+        return !jdbc.queryForList("SELECT m.id FROM member m WHERE m.id = :memberId AND " + DUE_MEMBER,
+                member(memberId).addValue("cutoff", cutoff), Long.class).isEmpty();
     }
 
     /**
@@ -170,6 +186,35 @@ public class WithdrawnMemberPurgeRepository {
         return jdbc.update(
                 "UPDATE album_comment SET content = :masked WHERE " + OTHERS_ALBUM_COMMENTS,
                 member(memberId).addValue("masked", MASKED_COMMENT));
+    }
+
+    /**
+     * 판정 서버 삭제 때 가명 사본을 남길지(LLD-0225 4절). 서면 동의서 선택 동의 5번 {@link #PSEUDONYMIZED_RESEARCH_USE}에
+     * 동의한(값 true) 참여 기록이 하나라도 있고, 그 회원의 어떤 참여 기록도 이 항목을 철회하지 않았을 때만 true다. 전체 철회,
+     * 이 항목을 담은 일부 철회는 철회로 본다. 철회 범위가 비어 있는 철회 행도 철회로 본다. 참여 기록이 없으면 false.
+     * 참여 기록은 이 작업이 지우므로 지우기 전에 읽는다.
+     *
+     * <p>동의 키는 자바에서 글자 그대로 견준다. MySQL 정렬 규칙({@code utf8mb4_unicode_ci})은 대소문자와 악센트를 구분하지
+     * 않아 {@code pseudonymizéd_research_use} 같은 다른 키를 같은 키로 읽는다. 철회 쪽은 SQL 비교를 그대로 둔다. 거기서는
+     * 비슷한 키를 철회로 읽는 쪽이 「남기지 않음」이라 안전하다.
+     */
+    public boolean keepsPseudonymized(Long memberId) {
+        MapSqlParameterSource params = member(memberId).addValue("key", PSEUDONYMIZED_RESEARCH_USE);
+        List<String> grantedKeys = jdbc.queryForList(
+                "SELECT c.consent_key FROM study_participation p JOIN study_participation_consent c"
+                        + " ON c.study_participation_id = p.study_participation_id"
+                        + " WHERE p.member_id = :memberId AND c.granted = TRUE",
+                params, String.class);
+        if (!grantedKeys.contains(PSEUDONYMIZED_RESEARCH_USE)) {
+            return false;
+        }
+        Long withdrawn = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM study_participation p WHERE p.member_id = :memberId AND p.status = 'WITHDRAWN'"
+                        + " AND (p.withdrawal_scope IS NULL OR p.withdrawal_scope <> 'SELECTED_CONSENTS'"
+                        + " OR EXISTS (SELECT 1 FROM study_participation_withdrawal_item w"
+                        + " WHERE w.study_participation_id = p.study_participation_id AND w.consent_key = :key))",
+                params, Long.class);
+        return withdrawn != null && withdrawn == 0;
     }
 
     public void markPurged(Long memberId, LocalDateTime now) {

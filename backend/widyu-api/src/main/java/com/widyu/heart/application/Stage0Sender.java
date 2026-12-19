@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -178,12 +179,25 @@ public class Stage0Sender {
         }
     }
 
+    /**
+     * 송신 주기({@code sendCycle})와 같은 잠금 안에서 실행한다. 실행하는 동안 어느 회원의 수집 요청도 나가지 않는다.
+     * 탈퇴 30일 삭제가 ver3 삭제와 그 회원 버퍼 정리를 송신과 겹치지 않게 할 때 쓴다(LLD-0225 5.4).
+     */
+    synchronized <T> T whileSendingPaused(Supplier<T> action) {
+        return action.get();
+    }
+
     private String ingestUrl() {
-        String base = properties.url().strip();
-        while (base.endsWith("/")) {
-            base = base.substring(0, base.length() - 1);
+        return urlOf(properties.url(), INGEST_PATH);
+    }
+
+    /** 주소 끝의 공백과 {@code /}를 떼고 경로를 붙인다. */
+    static String urlOf(String base, String path) {
+        String trimmed = base.strip();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
-        return base + INGEST_PATH;
+        return trimmed + path;
     }
 
     /**
