@@ -43,12 +43,12 @@ public interface IncidentDocs {
     ApiResponseTemplate<HelpRequestCancelResult> cancelHelpRequest(String incidentRef);
 
     @Operation(summary = "본인확인 화면 수신 완료", description = """
-            시니어 앱(폰·워치)이 심박 위급 확인 화면을 띄우는 즉시 호출합니다.
+            시니어 앱(폰, 워치)이 심박이나 낙상 위급 확인 화면을 띄우는 즉시 호출합니다.
 
             - 마감 전 첫 호출이면 응답 마감을 서버 수신 시각 + 60초로 옮기고 `deadlineExtended=true`입니다.
               앱은 응답의 `respondByMs`로 남은 시간을 표시합니다.
             - 이 호출이 열린 시각 + 90초 안에 없으면 화면을 받지 못한 것으로 보고 무응답 처리합니다.
-            - 두 번째 호출(다른 기기 포함)·마감 뒤·응답 뒤·심박 외 사건은 값을 바꾸지 않고
+            - 두 번째 호출(다른 기기 포함), 마감 뒤, 응답 뒤, 심박과 낙상이 아닌 사건은 값을 바꾸지 않고
               `deadlineExtended=false`와 현재 값을 돌려줍니다. 다시 보내도 안전합니다.
             - 본인 사건이 아니면 404(`INCIDENT_4040`)입니다.
             """)
@@ -64,9 +64,8 @@ public interface IncidentDocs {
 
                     - `OK`면 상태가 `OK_CLOSED`, `HELP`면 `ESCALATED`가 됩니다.
                     - 원 단말 클릭 시각 `deviceRespondedAtMs`는 선택값입니다. 서버 수신 시각으로 마감을 판단합니다.
-                    - 심박 응답 마감은 확인 화면 수신 전 열린 시각 + 90초, 수신 뒤 수신 시각 + 60초입니다
-                      (낙상은 열린 시각 + 60초). 마감과 같은 시각 또는 그 뒤에 온 `OK`는
-                      응답만 남기고 `ESCALATED`를 유지합니다.
+                    - 심박과 낙상의 응답 마감은 확인 화면 수신 전 열린 시각 + 90초, 수신 뒤 수신 시각 + 60초입니다.
+                      마감과 같은 시각 또는 그 뒤에 온 `OK`는 응답만 남기고 `ESCALATED`를 유지합니다.
                     - 마감 안의 심박 `OK`는 보호자에게 S08 일반 안내를 예약하고
                       `okNoticeSentAtMs`에 예약 시각을 기록합니다. 늦은 `OK`에는 안내가 없습니다.
                     - 운영 전환 플래그가 켜져 있으면 보호자 최초 알림은 마감 뒤 사건 스케줄러가 보냅니다.
@@ -103,8 +102,8 @@ public interface IncidentDocs {
 
     @Operation(summary = "보호자 상황 상태 조회", description = """
             알림의 사건이 이어지는지 조회합니다. `status=OPEN|ENDED`는 저장된 종료 시각,
-            OK_CLOSED/RESOLVED/CANCELLED_BY_SENIOR 상태 또는 심박·낙상의 마지막 감지 뒤
-            5분 경과로 계산하며 DB를 갱신하지 않습니다. 열린 워치 도움 요청은 5분만으로 종료되지 않습니다.
+            OK_CLOSED/RESOLVED/CANCELLED_BY_SENIOR 상태 또는 심박의 마지막 감지 뒤
+            5분 경과로 계산하며 DB를 갱신하지 않습니다. 열린 낙상 사건과 워치 도움 요청은 5분만으로 종료되지 않습니다.
             `endedAtMs`와 `endedReason`은 OPEN일 때 null입니다. `state`는 DB 원래 값이고
             `myResponse`에는 요청 보호자 자신의 멈춤 종류만 담깁니다. 다른 보호자의 멈춤은
             종료 조건이 아닙니다. 사건 없음·타 가족·시니어 요청은 404(`INCIDENT_4040`),
