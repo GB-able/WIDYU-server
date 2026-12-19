@@ -5,5 +5,7 @@ public enum StudyParticipationHistoryType {
     REGISTERED,
     RETENTION_CHANGED,
     WITHDRAWN,
-    DELETION_PROCESSED
+    DELETION_PROCESSED,
+    /** 참여 종료일을 넣거나 고쳤다(LLD-0226). */
+    ENDED
 }

@@ -4,6 +4,7 @@ import com.widyu.global.response.ApiResponseTemplate;
 import com.widyu.study.application.StudyParticipationService;
 import com.widyu.study.controller.docs.AdminStudyParticipationDocs;
 import com.widyu.study.dto.request.StudyParticipationCreateRequest;
+import com.widyu.study.dto.request.StudyParticipationEndRequest;
 import com.widyu.study.dto.request.StudyRetentionChangeRequest;
 import com.widyu.study.dto.request.StudyWithdrawalRequest;
 import com.widyu.study.dto.response.StudyParticipationResponse;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -63,6 +65,16 @@ public class AdminStudyParticipationController implements AdminStudyParticipatio
                 .code("200")
                 .message("연구 참여 철회 처리 성공")
                 .body(studyParticipationService.withdraw(participationId, request));
+    }
+
+    @Override
+    @PutMapping("/{participationId}/end")
+    public ApiResponseTemplate<StudyParticipationResponse> end(
+            @PathVariable String participationId, @Valid @RequestBody StudyParticipationEndRequest request) {
+        return ApiResponseTemplate.ok()
+                .code("200")
+                .message("연구 참여 종료일 기록 성공")
+                .body(studyParticipationService.end(participationId, request));
     }
 
     @Override

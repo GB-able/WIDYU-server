@@ -138,6 +138,13 @@ public class StudyParticipation extends BaseTimeEntity {
     @Column(name = "deletion_processed_at")
     private LocalDateTime deletionProcessedAt;
 
+    /**
+     * 실증 참여를 마친 날(한국 날짜). 보관 정리는 이 날에서 1년이 지난 참여를 참가자로 보지 않는다(LLD-0226).
+     * IRB 보관 계획({@code research_until})과 다른 사실이라 따로 둔다.
+     */
+    @Column(name = "ended_on")
+    private LocalDate endedOn;
+
     @Builder(access = AccessLevel.PRIVATE)
     private StudyParticipation(
             String studyId,
@@ -231,6 +238,21 @@ public class StudyParticipation extends BaseTimeEntity {
                 throw new BusinessException(ErrorCode.STUDY_WITHDRAWAL_CONSENT_INVALID);
             }
         }
+    }
+
+    /**
+     * 참여 종료일을 넣는다(LLD-0226 4.2). ACTIVE면 ENDED로 바꾸고, ENDED면 잘못 넣은 날짜를 고친다.
+     * 철회한 참여는 삭제 처리 기록으로 정리 대상에 돌아오므로 받지 않는다. 서명 전이나 앞날은 받지 않는다.
+     */
+    public void end(LocalDate endedOn, LocalDate today) {
+        if (status == StudyParticipationStatus.WITHDRAWN) {
+            throw new BusinessException(ErrorCode.STUDY_PARTICIPATION_NOT_ACTIVE);
+        }
+        if (endedOn.isBefore(consentedAt) || endedOn.isAfter(today)) {
+            throw new BusinessException(ErrorCode.STUDY_END_DATE_INVALID);
+        }
+        changeStatus(StudyParticipationStatus.ENDED);
+        this.endedOn = endedOn;
     }
 
     public void markDeletionProcessed(LocalDateTime processedAt) {

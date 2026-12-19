@@ -121,10 +121,12 @@ public class RetentionPurgeRepository {
         return count;
     }
 
-    private static MapSqlParameterSource params(long bound, LocalDateTime cutoff, LocalDateTime now) {
+    /** 조건 문장의 파라미터. 참가자를 빼지 않는 표는 {@code keepEndedFrom}을 쓰지 않는다. */
+    static MapSqlParameterSource params(long bound, LocalDateTime cutoff, LocalDateTime now) {
         return new MapSqlParameterSource()
                 .addValue("bound", bound)
                 .addValue("cutoff", cutoff)
-                .addValue("now", now);
+                .addValue("now", now)
+                .addValue("keepEndedFrom", RetentionTarget.keepEndedFrom(now));
     }
 }

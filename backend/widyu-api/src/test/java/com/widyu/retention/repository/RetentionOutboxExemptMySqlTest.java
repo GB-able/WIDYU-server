@@ -130,8 +130,7 @@ class RetentionOutboxExemptMySqlTest {
             jdbcTemplate.execute("ANALYZE TABLE fcm_outbox, study_participation, member_fcm_token, member");
             LocalDateTime cutoff = TARGET.cutoff(NOW);
             long bound = retentionPurgeRepository.findBoundary(TARGET, cutoff);
-            MapSqlParameterSource params = new MapSqlParameterSource()
-                    .addValue("bound", bound).addValue("cutoff", cutoff).addValue("now", NOW);
+            MapSqlParameterSource params = RetentionPurgeRepository.params(bound, cutoff, NOW);
 
             // when
             long targets = retentionPurgeRepository.countTargets(TARGET, bound, cutoff, NOW);

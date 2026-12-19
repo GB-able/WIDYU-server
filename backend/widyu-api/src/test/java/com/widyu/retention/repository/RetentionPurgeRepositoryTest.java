@@ -3,6 +3,7 @@ package com.widyu.retention.repository;
 import static com.widyu.retention.repository.RetentionFixture.accessLog;
 import static com.widyu.retention.repository.RetentionFixture.activeParticipation;
 import static com.widyu.retention.repository.RetentionFixture.deletionProcessedParticipation;
+import static com.widyu.retention.repository.RetentionFixture.endedParticipation;
 import static com.widyu.retention.repository.RetentionFixture.fcmToken;
 import static com.widyu.retention.repository.RetentionFixture.followupAnswer;
 import static com.widyu.retention.repository.RetentionFixture.followupCard;
@@ -32,6 +33,7 @@ import com.widyu.incident.IncidentLabel;
 import com.widyu.member.Member;
 import com.widyu.retention.application.RetentionTarget;
 import com.widyu.retention.repository.RetentionPurgeRepository.TargetObject;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -116,6 +118,120 @@ class RetentionPurgeRepositoryTest {
         // then
         assertThat(targets).isEqualTo(2);
         assertThat(exempt).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("종료일이 오늘 한국 날짜에서 1년 전인 참여는 남기고 그보다 하루 앞선 참여는 대상으로 센다")
+    void 종료일이_1년_전인_참여는_남기고_하루_앞선_참여는_대상으로_센다() {
+        // given
+        RetentionTarget target = RetentionTarget.HEART_RATE_EVENT;
+        LocalDateTime expired = target.cutoff(NOW).minusDays(1);
+        LocalDate keepEndedFrom = RetentionTarget.keepEndedFrom(NOW);
+        Member lastDay = entityManager.persist(senior("01011140001"));
+        Member dayAfter = entityManager.persist(senior("01011140002"));
+        entityManager.persist(endedParticipation(lastDay, "part-0301", keepEndedFrom));
+        entityManager.persist(endedParticipation(dayAfter, "part-0302", keepEndedFrom.minusDays(1)));
+        persistHeartRate(lastDay, expired);
+        persistHeartRate(dayAfter, expired.plusSeconds(1));
+
+        // when
+        long targets = countTargets(target);
+        long exempt = countExempt(target);
+
+        // then
+        assertThat(targets).isEqualTo(1);
+        assertThat(exempt).isEqualTo(1);
+        assertThat(findTargetIds(target)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("1년 지난 종료 참여와 진행 중이거나 1년 안 지난 참여를 함께 가진 회원의 자료는 남기고 1년 지난 종료 참여만 가진 회원의 자료는 센다")
+    void 참여_기록이_여럿이면_하나라도_보관_중이면_회원의_자료를_남긴다() {
+        // given
+        RetentionTarget target = RetentionTarget.HEART_RATE_EVENT;
+        LocalDateTime expired = target.cutoff(NOW).minusDays(1);
+        LocalDate longAgo = RetentionTarget.keepEndedFrom(NOW).minusMonths(2);
+        LocalDate recently = RetentionTarget.keepEndedFrom(NOW).plusMonths(2);
+        Member rejoined = entityManager.persist(senior("01011140003"));
+        Member endedTwice = entityManager.persist(senior("01011140004"));
+        Member longEnded = entityManager.persist(senior("01011140005"));
+        Member endedAndProcessed = entityManager.persist(senior("01011140006"));
+        entityManager.persist(endedParticipation(rejoined, "part-0303", longAgo));
+        entityManager.persist(activeParticipation(rejoined, "part-0304"));
+        entityManager.persist(endedParticipation(endedTwice, "part-0305", longAgo));
+        entityManager.persist(endedParticipation(endedTwice, "part-0306", recently));
+        entityManager.persist(endedParticipation(longEnded, "part-0307", longAgo));
+        entityManager.persist(endedParticipation(endedAndProcessed, "part-0308", longAgo));
+        entityManager.persist(deletionProcessedParticipation(endedAndProcessed, "part-0309"));
+        persistHeartRate(rejoined, expired);
+        persistHeartRate(endedTwice, expired.plusSeconds(1));
+        persistHeartRate(longEnded, expired.plusSeconds(2));
+        persistHeartRate(endedAndProcessed, expired.plusSeconds(3));
+
+        // when
+        long targets = countTargets(target);
+        long exempt = countExempt(target);
+
+        // then
+        assertThat(targets).isEqualTo(2);
+        assertThat(exempt).isEqualTo(2);
+        assertThat(targets + exempt).isEqualTo(rows("heart_rate_event"));
+    }
+
+    @Test
+    @DisplayName("참여 종료일 기준은 긴급 알림 발송 행에도 같이 걸려 1년 지난 참가자 것은 대상으로 세고 1년 안 지난 참가자 것은 남긴다")
+    void 참여_종료일_기준은_긴급_알림_발송_행에도_같이_걸린다() {
+        // given
+        RetentionTarget target = RetentionTarget.FCM_OUTBOX;
+        LocalDateTime expired = target.cutoff(NOW).minusDays(1);
+        LocalDate keepEndedFrom = RetentionTarget.keepEndedFrom(NOW);
+        Member longEnded = entityManager.persist(senior("01011140007"));
+        Member recentlyEnded = entityManager.persist(senior("01011140008"));
+        Member guardian = entityManager.persist(guardian("01011140009"));
+        entityManager.persist(endedParticipation(longEnded, "part-0310", keepEndedFrom.minusDays(1)));
+        entityManager.persist(endedParticipation(recentlyEnded, "part-0311", keepEndedFrom));
+        MemberFcmToken seniorToken = entityManager.persist(fcmToken(longEnded, "token-senior"));
+        MemberFcmToken guardianToken = entityManager.persist(fcmToken(guardian, "token-guardian"));
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, longEnded.getId(),
+                FcmOutbox.State.SENT, expired);
+        persistTypedOutbox(seniorToken, NotificationType.SAFETY_SELF_CHECK, null, FcmOutbox.State.SENT,
+                expired.plusSeconds(1));
+        persistTypedOutbox(guardianToken, NotificationType.HEART_RATE_EMERGENCY, recentlyEnded.getId(),
+                FcmOutbox.State.SENT, expired.plusSeconds(2));
+
+        // when
+        long targets = countTargets(target);
+        long exempt = countExempt(target);
+
+        // then
+        assertThat(targets).isEqualTo(2);
+        assertThat(exempt).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("고르고 지울 때도 종료일 기준을 같이 걸어 1년 지난 참가자 행만 지우고 1년 안 지난 참가자 행은 남긴다")
+    void 고르고_지울_때도_종료일_기준을_같이_건다() {
+        // given
+        RetentionTarget target = RetentionTarget.HEART_RATE_EVENT;
+        LocalDateTime cutoff = target.cutoff(NOW);
+        LocalDate keepEndedFrom = RetentionTarget.keepEndedFrom(NOW);
+        Member longEnded = entityManager.persist(senior("01011140010"));
+        Member recentlyEnded = entityManager.persist(senior("01011140011"));
+        entityManager.persist(endedParticipation(longEnded, "part-0312", keepEndedFrom.minusDays(1)));
+        entityManager.persist(endedParticipation(recentlyEnded, "part-0313", keepEndedFrom));
+        persistHeartRate(longEnded, cutoff.minusDays(1));
+        persistHeartRate(recentlyEnded, cutoff.minusDays(1).plusSeconds(1));
+        long bound = retentionPurgeRepository.findBoundary(target, cutoff);
+        List<Long> ids = retentionPurgeRepository.findTargetIds(target, bound, cutoff, NOW, 0L, 1000);
+
+        // when
+        long deleted = retentionPurgeRepository.deleteByIds(target, ids, bound, cutoff, NOW);
+
+        // then
+        assertThat(ids).hasSize(1);
+        assertThat(deleted).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForList("SELECT member_id FROM heart_rate_event", Long.class))
+                .containsExactly(recentlyEnded.getId());
     }
 
     @Test

@@ -77,6 +77,10 @@ public class StudyParticipationHistory extends BaseTimeEntity {
     @Column(name = "deletion_processed_at")
     private LocalDateTime deletionProcessedAt;
 
+    /** 그때의 참여 종료일. 날짜를 고쳐도 앞 날짜가 이력에 남는다(LLD-0226). */
+    @Column(name = "ended_on")
+    private LocalDate endedOn;
+
     /** 일부 철회로 어떤 항목을 거뒀는지. JSON 배열 문자열이며 전체 철회·철회 전에는 null이다. */
     @Column(name = "withdrawn_consent_keys", columnDefinition = "TEXT")
     private String withdrawnConsentKeys;
@@ -87,7 +91,7 @@ public class StudyParticipationHistory extends BaseTimeEntity {
             String dataPolicy, LocalDate identifiedUntil, LocalDate pseudonymizedAt,
             LocalDate researchUntil, StudyParticipationStatus status, LocalDateTime withdrawnAt,
             WithdrawalScope withdrawalScope, LocalDateTime deletionProcessedAt,
-            String withdrawnConsentKeys) {
+            LocalDate endedOn, String withdrawnConsentKeys) {
         this.participation = participation;
         this.historyType = historyType;
         this.dataPolicy = dataPolicy;
@@ -98,6 +102,7 @@ public class StudyParticipationHistory extends BaseTimeEntity {
         this.withdrawnAt = withdrawnAt;
         this.withdrawalScope = withdrawalScope;
         this.deletionProcessedAt = deletionProcessedAt;
+        this.endedOn = endedOn;
         this.withdrawnConsentKeys = withdrawnConsentKeys;
     }
 
@@ -114,6 +119,7 @@ public class StudyParticipationHistory extends BaseTimeEntity {
                 .withdrawnAt(participation.getWithdrawnAt())
                 .withdrawalScope(participation.getWithdrawalScope())
                 .deletionProcessedAt(participation.getDeletionProcessedAt())
+                .endedOn(participation.getEndedOn())
                 .withdrawnConsentKeys(toJsonArray(participation.getWithdrawalConsentKeys()))
                 .build();
     }

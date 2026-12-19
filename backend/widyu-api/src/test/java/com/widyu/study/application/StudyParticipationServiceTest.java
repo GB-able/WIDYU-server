@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 import com.widyu.admin.AdminAction;
 import com.widyu.admin.application.AdminAuditLogService;
@@ -22,6 +23,7 @@ import com.widyu.study.StudyParticipationHistoryType;
 import com.widyu.study.StudyParticipationStatus;
 import com.widyu.study.WithdrawalScope;
 import com.widyu.study.dto.request.StudyParticipationCreateRequest;
+import com.widyu.study.dto.request.StudyParticipationEndRequest;
 import com.widyu.study.dto.request.StudyRetentionChangeRequest;
 import com.widyu.study.dto.request.StudyWithdrawalRequest;
 import com.widyu.study.dto.response.StudyParticipationResponse;
@@ -29,6 +31,7 @@ import com.widyu.study.repository.StudyParticipationHistoryRepository;
 import com.widyu.study.repository.StudyParticipationRepository;
 import java.lang.reflect.RecordComponent;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -261,6 +264,132 @@ class StudyParticipationServiceTest {
         assertThat(response.deletionProcessedAt()).isNotNull();
         assertThat(savedHistoryTypes()).containsExactly(StudyParticipationHistoryType.DELETION_PROCESSED);
         thenAudited(AdminAction.STUDY_PARTICIPATION_DELETION_PROCESSED);
+    }
+
+    @Test
+    @DisplayName("진행 중인 참여에 종료일을 넣으면 ENDED로 바뀌고 종료일과 종료 이력과 감사 로그를 남긴다")
+    void 진행_중인_참여에_종료일을_넣으면_ENDED로_바뀌고_종료_이력을_남긴다() {
+        // given
+        StudyParticipation participation = activeParticipation();
+        given(studyParticipationRepository.findByParticipationIdForUpdate(PARTICIPATION_ID))
+                .willReturn(Optional.of(participation));
+        LocalDate endedOn = CONSENTED_AT.plusDays(10);
+
+        // when
+        StudyParticipationResponse response = studyParticipationService.end(
+                PARTICIPATION_ID, new StudyParticipationEndRequest(endedOn));
+
+        // then
+        assertThat(response.status()).isEqualTo(StudyParticipationStatus.ENDED);
+        assertThat(response.endedOn()).isEqualTo(endedOn);
+        assertThat(participation.getActiveKey()).isNull();
+        StudyParticipationHistory history = savedHistory();
+        assertThat(history.getHistoryType()).isEqualTo(StudyParticipationHistoryType.ENDED);
+        assertThat(history.getEndedOn()).isEqualTo(endedOn);
+        assertThat(history.getStatus()).isEqualTo(StudyParticipationStatus.ENDED);
+        thenAudited(AdminAction.STUDY_PARTICIPATION_END);
+    }
+
+    @Test
+    @DisplayName("이미 끝난 참여에 다른 종료일을 넣으면 상태는 그대로이고 종료일만 고치며 이력을 하나 더 남긴다")
+    void 이미_끝난_참여에_다른_종료일을_넣으면_종료일만_고친다() {
+        // given
+        StudyParticipation participation = activeParticipation();
+        given(studyParticipationRepository.findByParticipationIdForUpdate(PARTICIPATION_ID))
+                .willReturn(Optional.of(participation));
+        LocalDate wrong = CONSENTED_AT.plusDays(30);
+        LocalDate corrected = CONSENTED_AT.plusDays(20);
+        studyParticipationService.end(PARTICIPATION_ID, new StudyParticipationEndRequest(wrong));
+
+        // when
+        StudyParticipationResponse response = studyParticipationService.end(
+                PARTICIPATION_ID, new StudyParticipationEndRequest(corrected));
+
+        // then
+        assertThat(response.status()).isEqualTo(StudyParticipationStatus.ENDED);
+        assertThat(response.endedOn()).isEqualTo(corrected);
+        ArgumentCaptor<StudyParticipationHistory> saved = ArgumentCaptor.forClass(StudyParticipationHistory.class);
+        then(studyParticipationHistoryRepository).should(times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(StudyParticipationHistory::getEndedOn)
+                .containsExactly(wrong, corrected);
+    }
+
+    @Test
+    @DisplayName("철회한 참여에 종료일을 넣으면 예외가 발생하고 이력과 감사 로그를 남기지 않는다")
+    void 철회한_참여에_종료일을_넣으면_예외가_발생한다() {
+        // given
+        StudyParticipation participation = activeParticipation();
+        participation.withdraw(WithdrawalScope.ALL, null, java.time.LocalDateTime.now());
+        given(studyParticipationRepository.findByParticipationIdForUpdate(PARTICIPATION_ID))
+                .willReturn(Optional.of(participation));
+
+        // when & then
+        assertThatThrownBy(() -> studyParticipationService.end(
+                PARTICIPATION_ID, new StudyParticipationEndRequest(CONSENTED_AT.plusDays(10))))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.STUDY_PARTICIPATION_NOT_ACTIVE);
+        assertThat(participation.getStatus()).isEqualTo(StudyParticipationStatus.WITHDRAWN);
+        assertThat(participation.getEndedOn()).isNull();
+        then(studyParticipationHistoryRepository).should(never()).save(any());
+        then(adminAuditLogService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("서명일보다 앞이거나 오늘보다 뒤인 종료일을 넣으면 예외가 발생하고 상태와 날짜가 그대로다")
+    void 서명일보다_앞이거나_오늘보다_뒤인_종료일을_넣으면_예외가_발생한다() {
+        // given
+        StudyParticipation participation = activeParticipation();
+        given(studyParticipationRepository.findByParticipationIdForUpdate(PARTICIPATION_ID))
+                .willReturn(Optional.of(participation));
+        // 서비스가 오늘을 따로 읽으므로 자정을 넘겨도 앞날인 모레를 쓴다. 「내일은 거절」 경계는 아래에서 고정 날짜로 본다.
+        LocalDate dayAfterTomorrow = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(2);
+        LocalDate fixedToday = CONSENTED_AT.plusDays(30);
+
+        // when & then
+        assertThatThrownBy(() -> participation.end(fixedToday.plusDays(1), fixedToday))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.STUDY_END_DATE_INVALID);
+        for (LocalDate invalid : List.of(CONSENTED_AT.minusDays(1), dayAfterTomorrow)) {
+            assertThatThrownBy(() -> studyParticipationService.end(
+                    PARTICIPATION_ID, new StudyParticipationEndRequest(invalid)))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.STUDY_END_DATE_INVALID);
+        }
+        assertThat(participation.getStatus()).isEqualTo(StudyParticipationStatus.ACTIVE);
+        assertThat(participation.getEndedOn()).isNull();
+        then(studyParticipationHistoryRepository).should(never()).save(any());
+    }
+
+    @Test
+    @DisplayName("서명일 당일과 오늘을 종료일로 넣으면 받는다")
+    void 서명일_당일과_오늘을_종료일로_넣으면_받는다() {
+        // given
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        StudyParticipation onConsent = activeParticipation();
+        StudyParticipation onToday = activeParticipation();
+
+        // when
+        onConsent.end(CONSENTED_AT, today);
+        onToday.end(today, today);
+
+        // then
+        assertThat(onConsent.getEndedOn()).isEqualTo(CONSENTED_AT);
+        assertThat(onToday.getEndedOn()).isEqualTo(today);
+    }
+
+    @Test
+    @DisplayName("종료한 참여 기록으로 연구 회차를 열려고 하면 예외가 발생한다")
+    void 종료한_참여_기록으로_연구_회차를_열려고_하면_예외가_발생한다() {
+        // given
+        StudyParticipation participation = activeParticipation();
+        participation.end(CONSENTED_AT.plusDays(10), CONSENTED_AT.plusDays(10));
+        given(studyParticipationRepository.findByParticipationIdForUpdate(PARTICIPATION_ID))
+                .willReturn(Optional.of(participation));
+
+        // when & then
+        assertThatThrownBy(() -> studyParticipationService.requireActiveForRun(PARTICIPATION_ID, MEMBER_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.STUDY_PARTICIPATION_NOT_ACTIVE);
     }
 
     @Test

@@ -708,6 +708,7 @@ erDiagram
         LocalDate researchUntil
         String consentVersion
         StudyParticipationStatus status
+        LocalDate endedOn
     }
 
     AdminAuditLog {
@@ -865,9 +866,9 @@ erDiagram
 | `FcmCategory` | `ALL`, `ALBUM`, `TARGET`, `HEALTH_SCHEDULE`, `WALK`, `MEDICINE_SCHEDULE`, `HEART_MESSAGE`, `SAFE_ZONE`, `INCIDENT_SELF_CHECK`, `LOCATION_NOTICE`, `ETC` |
 | `StudyParticipationStatus` | `ACTIVE`, `ENDED`, `WITHDRAWN` |
 | `WithdrawalScope` | `ALL`, `SELECTED_CONSENTS` |
-| `StudyParticipationHistoryType` | `REGISTERED`, `RETENTION_CHANGED`, `WITHDRAWN`, `DELETION_PROCESSED` |
+| `StudyParticipationHistoryType` | `REGISTERED`, `RETENTION_CHANGED`, `WITHDRAWN`, `DELETION_PROCESSED`, `ENDED` |
 | `SensorIngestChannel` | `WS`, `REST` (VARCHAR 매핑, `sensor_batch.ingest_channel`·`sensor_batch_rejection.ingest_channel`) |
-| `AdminAction` | `ADMIN_LOGIN`, `MEMBER_STATUS_CHANGE`, `FCM_TEST_SEND`, `COLLECTION_RUN_OPEN`, `COLLECTION_RUN_CLOSE`, `STUDY_PARTICIPATION_REGISTER`, `STUDY_PARTICIPATION_PERIOD_CHANGE`, `STUDY_PARTICIPATION_WITHDRAW`, `STUDY_PARTICIPATION_DELETION_PROCESSED`, `MEMBER_WITHDRAWAL_REQUEST_PROCESSED`, `MEMBER_WITHDRAWAL_REQUEST_CANCELLED` |
+| `AdminAction` | `ADMIN_LOGIN`, `MEMBER_STATUS_CHANGE`, `FCM_TEST_SEND`, `COLLECTION_RUN_OPEN`, `COLLECTION_RUN_CLOSE`, `STUDY_PARTICIPATION_REGISTER`, `STUDY_PARTICIPATION_PERIOD_CHANGE`, `STUDY_PARTICIPATION_WITHDRAW`, `STUDY_PARTICIPATION_DELETION_PROCESSED`, `STUDY_PARTICIPATION_END`, `MEMBER_WITHDRAWAL_REQUEST_PROCESSED`, `MEMBER_WITHDRAWAL_REQUEST_CANCELLED` |
 
 ## 주요 인덱스
 
@@ -981,6 +982,7 @@ erDiagram
 | 날짜 | 테이블 | 변경 내용 | DDL |
 |------|--------|-----------|-----|
 | 2026-12-13 | `fall_impact`, `decision_record` | `fall_impact` 신규 테이블 (LLD-0221). 서버가 워치 가속에서 찾은 충격 한 사건(충격 초 범위, 가장 센 초와 크기, `status` VARCHAR `PENDING`/`CALLED`/`LATE`, 부른 시각, 충격 뒤 10초 가속 도착 여부). `decision_record`에 낙상 행 근거 `fall_peak_ms`, `fall_post_ready` 추가(심박 행과 기존 행은 NULL) | `db/migration/V21__fall_impact.sql` |
+| 2026-12-13 | `study_participation`, `study_participation_history` | `ended_on DATE NULL` 추가 (LLD-0226). 실증 참여를 마친 날(한국 날짜)과 그 이력. 보관 정리는 이 날에서 1년이 지난 참여를 참가자로 보지 않는다. 기존 행 NULL | `db/migration/V22__study_participation_ended_on.sql` |
 | 2026-11-30 | `heart_baseline` | 신규 테이블 (LLD-0208). 회원별 낮, 밤(`period` VARCHAR) 평소 심박(`usual_bpm`), 변동 폭(`spread_bpm`), 기준이 선 날짜(`established_on`, 서기 전 NULL). AI가 계산해 응답으로 준 값을 저장한다 | `db/migration/V17__heart_baseline.sql` |
 | 2026-11-13 | `senior_stay_state` | 신규 테이블 (LLD-0141). 체류, 안전구역 판정 상태와 30분 알림 묶음. `alert_state` VARCHAR. 배포 때 서버가 예전 Redis 체류 키를 한 번 옮긴다(`location.stay-state.import-legacy-redis`) | `scripts/mysql/create_senior_stay_state.sql` |
 | 2026-11-23 | `member_withdrawal_request` | 표 삭제 (LLD-0186). 어르신 탈퇴가 본인 즉시 탈퇴로 바뀌어 운영자 처리 요청을 기록하지 않는다 | `db/migration/V10__drop_member_withdrawal_request.sql` |
