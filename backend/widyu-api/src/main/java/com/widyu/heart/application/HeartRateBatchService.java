@@ -200,6 +200,8 @@ public class HeartRateBatchService {
         // 저장 트랜잭션이 커넥션을 돌려준 뒤 사건을 연다(LLD-0160).
         if (emergency) {
             heartRatePersistenceService.notifyEmergency(member.getId(), decision);
+            // 알림을 먼저 내고 주소는 그 뒤에 채운다. 카카오가 늦어도 알림은 늦어지지 않는다.
+            heartRatePersistenceService.fillEmergencyAddress(member.getId(), measuredAt);
         }
         return true;
     }

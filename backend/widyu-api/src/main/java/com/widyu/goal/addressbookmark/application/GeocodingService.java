@@ -3,8 +3,10 @@ package com.widyu.goal.addressbookmark.application;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.goal.addressbookmark.client.KakaoGeocodingClient;
+import com.widyu.goal.addressbookmark.dto.external.KakaoCoordToAddressResponse;
 import com.widyu.goal.addressbookmark.dto.external.KakaoGeocodingResponse;
 import com.widyu.goal.addressbookmark.dto.response.GeocodingResponse;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -32,5 +34,25 @@ public class GeocodingService {
         }
 
         return GeocodingResponse.from(response.documents().get(0));
+    }
+
+    /**
+     * 좌표를 주소로 바꾼다. 도로명 주소가 있으면 그것을, 없으면 지번 주소를 준다. 찾지 못하면 비운다.
+     * 호출 실패는 그대로 던진다. 부르는 쪽이 실패를 어떻게 다룰지 정한다.
+     */
+    public Optional<String> findAddress(double latitude, double longitude) {
+        KakaoCoordToAddressResponse response =
+                kakaoGeocodingClient.coordToAddress("KakaoAK " + apiKey, longitude, latitude);
+        if (response == null || response.documents() == null || response.documents().isEmpty()) {
+            return Optional.empty();
+        }
+        KakaoCoordToAddressResponse.Document document = response.documents().get(0);
+        if (document.roadAddress() != null && document.roadAddress().addressName() != null) {
+            return Optional.of(document.roadAddress().addressName());
+        }
+        if (document.address() != null) {
+            return Optional.ofNullable(document.address().addressName());
+        }
+        return Optional.empty();
     }
 }
