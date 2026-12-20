@@ -152,7 +152,7 @@ class HeartRateLiveStatusTest {
     }
 
     @Test
-    @DisplayName("보호자 조회에서 마지막 샘플이 30초보다 오래됐으면 UNKNOWN과 빈 심박수를 반환한다")
+    @DisplayName("보호자 조회에서 마지막 샘플이 30초보다 오래됐으면 UNKNOWN과 빈 심박수, 마지막 측정 시각을 반환한다")
     void 마지막_샘플이_30초보다_오래됐으면_UNKNOWN을_반환한다() {
         // given
         Member senior = senior("01011950006");
@@ -167,11 +167,11 @@ class HeartRateLiveStatusTest {
         assertThat(response.memberId()).isEqualTo(senior.getId());
         assertThat(response.heartRateStatus()).isEqualTo(HeartRateStatus.UNKNOWN);
         assertThat(response.heartRate()).isNull();
-        assertThat(response.measuredAt()).isNull();
+        assertThat(response.measuredAt()).isEqualTo(T0);
     }
 
     @Test
-    @DisplayName("보호자 조회에서 샘플이 하나도 없으면 UNKNOWN을 반환한다")
+    @DisplayName("보호자 조회에서 샘플이 하나도 없으면 UNKNOWN과 빈 측정 시각을 반환한다")
     void 샘플이_없으면_UNKNOWN을_반환한다() {
         // given
         Member senior = senior("01011950007");
@@ -184,6 +184,7 @@ class HeartRateLiveStatusTest {
         // then
         assertThat(response.heartRateStatus()).isEqualTo(HeartRateStatus.UNKNOWN);
         assertThat(response.heartRate()).isNull();
+        assertThat(response.measuredAt()).isNull();
     }
 
     @Test

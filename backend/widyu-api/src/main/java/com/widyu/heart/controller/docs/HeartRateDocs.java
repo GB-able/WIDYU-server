@@ -27,9 +27,11 @@ public interface HeartRateDocs {
                     2. 분석 결과가 만료·부재 시: 가장 최근 심박수 이벤트(DB) 값으로 대체 반환
                     3. 이벤트도 없으면 `UNKNOWN` 반환
 
-                    **고른 값의 측정 시각이 최근 30초 밖이면 미착용으로 보고 `UNKNOWN`, `heartRate: null`,
-                    `measuredAt: null`을 반환합니다.** 홈 카드의 착용 판정과 같은 기준입니다.
+                    **고른 값의 측정 시각이 최근 30초 밖이면 미착용으로 보고 `UNKNOWN`, `heartRate: null`을
+                    반환합니다.** 홈 카드의 착용 판정과 같은 기준입니다.
                     오래전 위급 값이 지금의 상태로 보이지 않게 하기 위해서입니다.
+                    이때 `measuredAt`은 마지막 측정 시각이라 언제 끊겼는지 띄울 수 있습니다.
+                    측정 기록이 아예 없으면 `measuredAt`도 null입니다.
 
                     **조회자에 따라 고르는 값이 다릅니다**:
                     - 보호자 조회: 약 10초 늦은 1초 단위 재생 값. 워치는 심박을 약 5초씩 묶어 보내므로 최신값은
@@ -82,6 +84,21 @@ public interface HeartRateDocs {
                                                 "heartRateStatus": "EMERGENCY",
                                                 "heartRate": 180,
                                                 "measuredAt": "2026-02-01T15:48:00"
+                                              }
+                                            }
+                                            """
+                            ),
+                            @ExampleObject(
+                                    name = "끊김 (30초 넘게 측정 없음)",
+                                    value = """
+                                            {
+                                              "code": "HEART_2001",
+                                              "message": "심박수 이상치 조회 완료",
+                                              "data": {
+                                                "memberId": 1023,
+                                                "heartRateStatus": "UNKNOWN",
+                                                "heartRate": null,
+                                                "measuredAt": "2026-12-10T16:34:00"
                                               }
                                             }
                                             """

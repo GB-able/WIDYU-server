@@ -154,11 +154,14 @@ public class HeartRateService {
         return HeartRateStatusResponse.of(memberId, judged.status(), request.heartRate(), request.measuredAt());
     }
 
-    /** 최근 30초 안에 잰 값이 없으면 미착용으로 보고 UNKNOWN을 준다. 홈 카드와 같은 기준이다(#1023). */
+    /**
+     * 최근 30초 안에 잰 값이 없으면 미착용으로 보고 UNKNOWN을 준다. 홈 카드와 같은 기준이다(#1023). 심박은 비우고
+     * 측정 시각은 마지막 측정 시각으로 둬 앱이 끊긴 시각을 띄운다. 측정 기록이 없으면 시각도 null이다(#1285).
+     */
     public HeartRateStatusResponse getHeartRateStatus(Long memberId) {
         HeartRateStatusResponse latest = findLatestStatus(memberId);
         if (!HeartRateFreshness.isFresh(latest.measuredAt(), LocalDateTime.now(clock))) {
-            return HeartRateStatusResponse.unknown(memberId);
+            return HeartRateStatusResponse.unknownSince(memberId, latest.measuredAt());
         }
         return latest;
     }

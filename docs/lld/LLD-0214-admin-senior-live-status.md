@@ -57,8 +57,8 @@
 | --- | --- |
 | `memberId` | 어르신 회원 ID |
 | `location` | 보호자 마지막 위치 조회와 같은 `LocationUpdateResponse`(좌표, `measuredAtMs`, `receivedAtMs`, `locationSource`, `ageSeconds`, 안심구역 상태). Redis 최신 위치가 없으면 체류 좌표(`STAY`), 그것도 없으면 **null**(보호자 조회는 404) |
-| `heartRate` | `HeartRateStatusResponse`(`heartRateStatus`, `heartRate`, `measuredAt`). 최근 30초 안에 잰 값이 없으면 `UNKNOWN`과 null(#1023). 보호자 화면의 10초 지연 재생은 적용하지 않는다 |
-| `isWearing` | `heartRate.measuredAt`이 있으면 true. 홈 카드의 「최근 30초 안 심박 수신」과 같은 기준 |
+| `heartRate` | `HeartRateStatusResponse`(`heartRateStatus`, `heartRate`, `measuredAt`). 최근 30초 안에 잰 값이 없으면 `UNKNOWN`과 `heartRate: null`(#1023). `measuredAt`은 마지막 측정 시각이고 기록이 없으면 null(#1285). 보호자 화면의 10초 지연 재생은 적용하지 않는다 |
+| `isWearing` | `heartRate.heartRate`가 있으면 true(#1285 전에는 `measuredAt` 기준). 홈 카드의 「최근 30초 안 심박 수신」과 같은 기준 |
 
 오류: 목록 조건(어르신, `ACTIVE`, 탈퇴 시각 없음)이 아닌 회원은 404 `NOT_FOUND`다. 탈퇴해도 어르신 프로필이 남으므로 중계 서버가 받아 둔 ID로 탈퇴 직전 심박을 읽지 않게 회원 상태를 먼저 본다. 반대로 방장이 가족에서 뺀 어르신은 프로필만 지워지고 회원은 활성으로 남아 목록에 나오므로, 상태 조회는 프로필을 요구하지 않고 회원으로 위치를 읽는다. 관리자 토큰이 아니면 403.
 
