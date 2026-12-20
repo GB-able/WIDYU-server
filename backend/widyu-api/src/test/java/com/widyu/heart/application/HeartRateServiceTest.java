@@ -659,6 +659,8 @@ class HeartRateServiceTest {
         inOrder.verify(heartRatePersistenceService).notifyEmergency(memberId, null);
         inOrder.verify(heartRatePersistenceService)
                 .updateLatestResult(memberId, HeartRateStatus.EMERGENCY, 185, measuredAt);
+        // 주소 채우기는 카카오를 기다리므로 최신값 갱신 뒤에 한다(#1287).
+        inOrder.verify(heartRatePersistenceService).fillEmergencyAddress(memberId, measuredAt);
     }
 
     @Test

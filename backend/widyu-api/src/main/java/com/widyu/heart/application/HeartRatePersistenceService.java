@@ -165,7 +165,8 @@ public class HeartRatePersistenceService {
      * 채워, 카카오 호출은 위급상황마다 한 번이다. 최신 위치가 위급 시각과 5분 넘게 떨어지면(늦게 온 재전송 배치 등)
      * 그때 위치가 아니므로 비운다.
      *
-     * <p>단건, 배치 모두 저장이 커밋되고 위급 알림을 낸 뒤 트랜잭션 없이 부른다. 카카오를 기다리는 동안 DB 커넥션을
+     * <p>단건, 배치 모두 저장이 커밋되고 위급 알림과 최신값 갱신을 마친 뒤 트랜잭션 없이 부른다. 최신값보다 먼저 부르면
+     * 카카오를 기다리는 동안 상태 조회가 이전 값을 돌려준다. 카카오를 기다리는 동안 DB 커넥션을
      * 잡지 않는다. 실패는 던지지 않는다. 심박과 알림은 이미 처리됐고 주소는 비어도 된다. 좌표는 로그에 남기지 않는다.
      */
     public void fillEmergencyAddress(Long memberId, LocalDateTime measuredAt) {
@@ -195,9 +196,12 @@ public class HeartRatePersistenceService {
     }
 
     private static boolean takenNear(SeniorLocation location, LocalDateTime measuredAt) {
+        // 위급 시각은 워치가 잰 기기 시각이라 위치도 앱이 잰 기기 시각과 비교한다. 순서 시각(min(기기, 수신))을 쓰면
+        // 기기 시계가 앞선 만큼 두 시각이 어긋난다.
         LocalDateTime takenAt = location.getUpdatedAt();
-        if (location.getMeasuredAtMs() != null) {
-            takenAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(location.getMeasuredAtMs()), HEART_RATE_ZONE);
+        Long takenAtMs = location.displayMeasuredAtMs();
+        if (takenAtMs != null) {
+            takenAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(takenAtMs), HEART_RATE_ZONE);
         }
         if (takenAt == null) {
             return false;

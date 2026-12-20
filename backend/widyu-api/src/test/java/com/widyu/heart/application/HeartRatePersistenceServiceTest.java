@@ -311,6 +311,25 @@ class HeartRatePersistenceServiceTest {
         assertThat(meterRegistry.counter("heart.emergency.address.failed").count()).isEqualTo(1.0);
     }
 
+    @Test
+    @DisplayName("위치 시각은 순서 시각이 아니라 앱이 잰 기기 시각으로 위급 시각과 비교한다")
+    void 위치_시각은_기기_시각으로_비교한다() {
+        // given: 기기 시계가 6분 앞서 순서 시각(min(기기, 수신))은 수신 시각이 됐다. 위급 시각도 같은 기기 시계다.
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 20, 10, 6);
+        HeartRateEmergency emergency = givenFirstEmergency(measuredAt);
+        long deviceMs = measuredAt.atZone(ZoneId.of("Asia/Seoul")).toInstant().toEpochMilli();
+        long receivedMs = deviceMs - 6 * 60 * 1000;
+        given(seniorLocationRepository.findBySeniorId(1L)).willReturn(Optional.of(
+                SeniorLocation.of(1L, 37.5, 127.0, receivedMs, deviceMs, receivedMs)));
+        given(geocodingService.findAddress(37.5, 127.0)).willReturn(Optional.of("서울 강남구 테헤란로 1"));
+
+        // when
+        heartRatePersistenceService.fillEmergencyAddress(1L, measuredAt);
+
+        // then
+        assertThat(emergency.getLocation()).isEqualTo("서울 강남구 테헤란로 1");
+    }
+
     private HeartRateEmergency givenFirstEmergency(LocalDateTime measuredAt) {
         Member member = Member.createMember(MemberType.SENIOR, "시니어", "01012345678");
         HeartRateEmergency emergency = HeartRateEmergency.of(member, 180, measuredAt, null);

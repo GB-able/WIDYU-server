@@ -15,6 +15,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -96,6 +97,7 @@ public class HeartRateBatchService {
         Integer lastHeartRate = null;
         LocalDateTime lastMeasuredAt = null;
         HeartRateStatus lastStatus = null;
+        List<LocalDateTime> storedEmergencies = new ArrayList<>();
 
         for (HeartRateBatchRequest.Sample sample : sortedByMeasuredTime(samples)) {
             // 피부에 닿지 않은 표본은 심박이 아니다. 원문(S3)에만 남기고 심박 행, 판정, 최신값에 넣지 않는다(LLD-0200).
@@ -149,6 +151,9 @@ public class HeartRateBatchService {
                         member.getId(), decision.getDecisionId(), decision.getDecisionOutput(), batchId);
             }
             stored++;
+            if (emergency) {
+                storedEmergencies.add(measuredAt);
+            }
             lastHeartRate = sample.bpm();
             lastMeasuredAt = measuredAt;
             lastStatus = status;
@@ -161,6 +166,10 @@ public class HeartRateBatchService {
         if (lastMeasuredAt != null) {
             heartRatePersistenceService.updateLatestResult(
                     member.getId(), lastStatus, lastHeartRate, lastMeasuredAt);
+        }
+        // 주소는 모든 샘플의 저장, 알림, 최신값 갱신이 끝난 뒤 채운다. 카카오를 기다려도 이것들은 늦어지지 않는다.
+        for (LocalDateTime emergencyAt : storedEmergencies) {
+            heartRatePersistenceService.fillEmergencyAddress(member.getId(), emergencyAt);
         }
         if (wearUncertain && stored > 0) {
             // 회차가 없는 배치는 판정 행이 없으므로 이 카운터가 유일한 관측 수단이다(LLD-0126 5.2).
@@ -200,8 +209,6 @@ public class HeartRateBatchService {
         // 저장 트랜잭션이 커넥션을 돌려준 뒤 사건을 연다(LLD-0160).
         if (emergency) {
             heartRatePersistenceService.notifyEmergency(member.getId(), decision);
-            // 알림을 먼저 내고 주소는 그 뒤에 채운다. 카카오가 늦어도 알림은 늦어지지 않는다.
-            heartRatePersistenceService.fillEmergencyAddress(member.getId(), measuredAt);
         }
         return true;
     }
