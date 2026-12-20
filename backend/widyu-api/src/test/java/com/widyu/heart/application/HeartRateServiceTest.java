@@ -2,6 +2,7 @@ package com.widyu.heart.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -202,13 +203,15 @@ class HeartRateServiceTest {
     }
 
     @Test
-    @DisplayName("위급 이력의 지속 시간은 첫 감지부터 마지막 감지까지의 분이다")
+    @DisplayName("5분 안에 이어진 감지는 위급상황 한 번이고 지속 시간은 첫 감지부터 마지막 감지까지의 분이다")
     void 위급이력의_지속시간은_첫_감지부터_마지막_감지까지다() {
         // given
         Long memberId = 1L;
-        LocalDateTime firstDetectedAt = LocalDateTime.now().minusMinutes(11);
-        LocalDateTime secondDetectedAt = LocalDateTime.now().minusMinutes(7);
-        LocalDateTime lastDetectedAt = LocalDateTime.now().minusMinutes(3);
+        // 기준 시각을 한 번만 잡는다. now()를 따로 부르면 그 사이 마이크로초가 지속 시간 올림에 걸린다.
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime firstDetectedAt = now.minusMinutes(11);
+        LocalDateTime secondDetectedAt = now.minusMinutes(7);
+        LocalDateTime lastDetectedAt = now.minusMinutes(3);
 
         given(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId))
                 .willReturn(List.of(
@@ -230,18 +233,24 @@ class HeartRateServiceTest {
 
         // then
         assertThat(response.emergencyHistory().totalDuration()).isEqualTo(8);
-        assertThat(response.emergencyHistory().emergencyCount()).isEqualTo(3);
+        assertThat(response.emergencyHistory().emergencyCount()).isEqualTo(1);
+        assertThat(response.emergencyHistory().events()).singleElement()
+                .satisfies(event -> {
+                    assertThat(event.heartRate()).isEqualTo(180);
+                    assertThat(event.measuredAt()).isEqualTo(firstDetectedAt);
+                });
     }
 
     @Test
-    @DisplayName("진행 중인 사이클이 없으면 위급 이력의 지속 시간은 0이다")
-    void 진행중인_사이클이_없으면_지속시간은_0이다() {
+    @DisplayName("5초마다 이어진 위급 감지 12건은 위급상황 한 번으로 묶고 첫 감지 값을 보여 준다")
+    void 오초마다_이어진_위급_감지는_위급상황_한_번이다() {
         // given
         Long memberId = 1L;
-        LocalDateTime expiredAt = LocalDateTime.now().minusMinutes(30);
-
-        given(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId))
-                .willReturn(List.of(heartRateEmergency(170, expiredAt)));
+        LocalDateTime startedAt = LocalDateTime.now().minusMinutes(20);
+        List<HeartRateEmergency> samplesDesc = Stream.iterate(11, i -> i >= 0, i -> i - 1)
+                .map(i -> heartRateEmergency(180 + i, startedAt.plusSeconds(5L * i)))
+                .toList();
+        given(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId)).willReturn(samplesDesc);
         given(heartRateResultRepository.findByMemberId(memberId)).willReturn(Optional.empty());
         given(heartRateEventRepository.findFirstByMemberIdOrderByMeasuredAtDesc(memberId)).willReturn(Optional.empty());
 
@@ -249,8 +258,73 @@ class HeartRateServiceTest {
         HeartGraphPageResponse response = heartRateService.getHeartGraph(memberId);
 
         // then
-        assertThat(response.emergencyHistory().totalDuration()).isZero();
         assertThat(response.emergencyHistory().emergencyCount()).isEqualTo(1);
+        assertThat(response.emergencyHistory().events()).singleElement()
+                .satisfies(event -> {
+                    assertThat(event.heartRate()).isEqualTo(180);
+                    assertThat(event.measuredAt()).isEqualTo(startedAt);
+                    assertThat(event.location()).isEqualTo("서울시 강남구");
+                });
+        // 첫 감지부터 마지막 감지까지 55초라 올림해 1분이다.
+        assertThat(response.emergencyHistory().totalDuration()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("5분 넘게 떨어진 위급은 따로 세고 최신 위급상황이 먼저 오며 끝난 위급의 지속 시간도 더한다")
+    void 오분_넘게_떨어진_위급은_따로_세고_끝난_위급의_지속시간도_더한다() {
+        // given
+        Long memberId = 1L;
+        LocalDateTime recentStart = LocalDateTime.now().minusMinutes(40);
+        LocalDateTime olderStart = LocalDateTime.now().minusDays(2);
+        given(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId))
+                .willReturn(List.of(
+                        heartRateEmergency(185, recentStart.plusSeconds(90)),
+                        heartRateEmergency(180, recentStart),
+                        heartRateEmergency(38, olderStart.plusSeconds(30)),
+                        heartRateEmergency(39, olderStart)
+                ));
+        given(heartRateResultRepository.findByMemberId(memberId)).willReturn(Optional.empty());
+        given(heartRateEventRepository.findFirstByMemberIdOrderByMeasuredAtDesc(memberId)).willReturn(Optional.empty());
+
+        // when
+        HeartGraphPageResponse response = heartRateService.getHeartGraph(memberId);
+
+        // then
+        assertThat(response.heartGraph().events()).isEmpty();
+        assertThat(response.emergencyHistory().emergencyCount()).isEqualTo(2);
+        assertThat(response.emergencyHistory().events())
+                .extracting(event -> event.heartRate(), event -> event.measuredAt())
+                .containsExactly(
+                        tuple(180, recentStart),
+                        tuple(39, olderStart));
+        // 90초 + 30초 = 120초라 2분이다. 진행 중인 위급이 없어도 0이 되지 않는다.
+        assertThat(response.emergencyHistory().totalDuration()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("지속 시간은 초 미만까지 더한 뒤 올림하고 정확히 5분 간격인 감지는 같은 위급상황이다")
+    void 지속시간은_초_미만까지_더해_올림하고_정확히_5분_간격은_같은_위급상황이다() {
+        // given
+        Long memberId = 1L;
+        LocalDateTime start = LocalDateTime.now().minusHours(1);
+        LocalDateTime olderStart = LocalDateTime.now().minusDays(1);
+        given(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId))
+                .willReturn(List.of(
+                        heartRateEmergency(181, start.plusMinutes(5)),
+                        heartRateEmergency(180, start),
+                        heartRateEmergency(42, olderStart.plusSeconds(60).plusNanos(500_000_000)),
+                        heartRateEmergency(39, olderStart)
+                ));
+        given(heartRateResultRepository.findByMemberId(memberId)).willReturn(Optional.empty());
+        given(heartRateEventRepository.findFirstByMemberIdOrderByMeasuredAtDesc(memberId)).willReturn(Optional.empty());
+
+        // when
+        HeartGraphPageResponse response = heartRateService.getHeartGraph(memberId);
+
+        // then
+        assertThat(response.emergencyHistory().emergencyCount()).isEqualTo(2);
+        // 5분 + 60.5초 = 6분 0.5초라 7분이다. 위급상황별로 초를 먼저 버리면 6분이 된다.
+        assertThat(response.emergencyHistory().totalDuration()).isEqualTo(7);
     }
 
     @Test

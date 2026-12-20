@@ -64,7 +64,7 @@
   - 단건 경로만 지원하며 결과 ACK는 발신 세션에만 전달한다 → ADR-0017, LLD-0023
   - WebSocket 심박·센서 처리는 수신 스레드가 아니라 전용 실행기(`WebSocketExecutorConfig`, `websocket.executor.*`)에서 돌고 ACK는 처리 후 `WebSocketWorkDispatcher.sendToSession`으로 보낸다. 대기열이 가득 차면 실행하지 않고 발신 세션 `/user/queue/errors`에 `TEMPORARILY_BUSY`를 보낸다. 작업 중 예외는 `WebSocketExceptionHandler.handle`로 같은 로그 형식을 남긴다 → LLD-0091
 - **위급 사이클**: 위험 감지 후 5분 유지, 그 안에 재감지되면 마지막 감지 기준 연장. "마지막 감지 + 5분" == "최근 5분 내 감지 존재"이므로 상태를 저장하지 않고 조회 윈도우로만 판정. **그래프 조회 범위 산정에만 사용**하며, `/emergency/recent`는 사이클과 무관하게 최근 15분 내 기록 유무만 반환
-- **조회 범위 규칙**: 그래프는 응급 화면이므로 events·max·min·firstEmergency가 **진행 중인 사이클 시작 5분 전 ~ 현재**. 사이클 없으면 빈 배열. `emergencyHistory`의 count·events는 전체 기간이지만 `totalDuration`은 현재 사이클 지속 시간(첫 감지~마지막 감지, 분). 갱신(`/graph/refresh`)은 `since` 지정 시 그 이후 신규 이벤트만, 미지정 시 최근 5개
+- **조회 범위 규칙**: 그래프는 응급 화면이므로 events·max·min·firstEmergency가 **진행 중인 사이클 시작 5분 전 ~ 현재**. 사이클 없으면 빈 배열. `emergencyHistory`는 전체 기간(위급 보관 180일)이고 한 줄이 위급상황 한 번이다: 위급 기록을 사이클과 같은 5분 간격 규칙으로 묶어 첫 감지 값을 싣고, count는 위급상황 수, `totalDuration`은 위급상황마다 첫 감지~마지막 감지를 더해 분 단위 올림(#1286). 워치 묶음 위급은 `location`이 null이다(#1287). 갱신(`/graph/refresh`)은 `since` 지정 시 그 이후 신규 이벤트만, 미지정 시 최근 5개
 - **배치 v2(#646)는 sensor 파이프라인을 탄다**: `stream: "hr"`로 같은 endpoint에 오고 원문은 S3, 봉투는 `sensor_batch`, 샘플은 `heart_rate_event`(+`accuracy`·`batch_id`)에 저장된다 → ADR-0031, LLD-0047
 - **저장이 판정에 앞선다**: 값이 이상해도 저장하고(정책 1.2.1) AI가 실패하면 `UNKNOWN`으로 저장한 뒤 그 배치의 남은 샘플은 AI를 건너뛴다(단락). `bpm`이 1~299 밖이거나 `accuracy=UNRELIABLE`이면 저장만 하고 AI를 부르지 않는다
 - 샘플은 `(member_id, measured_at)` UK로 멱등이라 재전송·단건 중복은 스킵된다. `measured_at`은 Asia/Seoul 환산이고 원 시각은 S3 원문과 인덱스 행에 남는다

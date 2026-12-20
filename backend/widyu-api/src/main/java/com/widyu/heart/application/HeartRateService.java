@@ -26,6 +26,7 @@ import com.widyu.member.repository.MemberRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
@@ -213,11 +214,11 @@ public class HeartRateService {
 
     @Transactional(readOnly = true)
     public HeartGraphPageResponse getHeartGraph(Long memberId) {
-        List<HeartRateEmergency> emergencies = heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId);
-        EmergencyCycle cycle = findActiveCycle(emergencies);
+        List<EmergencyCycle> cycles = toCycles(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId));
+        EmergencyCycle cycle = findActiveCycle(cycles);
 
         if (cycle == null) {
-            return emptyGraph(memberId, HeartGraphResponse::forInitialEmpty, emergencies);
+            return emptyGraph(memberId, HeartGraphResponse::forInitialEmpty, cycles);
         }
 
         LocalDateTime windowStart = cycle.graphWindowStart();
@@ -236,16 +237,16 @@ public class HeartRateService {
         HeartGraphResponse heartGraph = HeartGraphResponse.forInitial(
                 buildCurrent(memberId, windowStart), firstEmergency, events);
 
-        return HeartGraphPageResponse.of(heartGraph, buildEmergencyHistory(emergencies, cycle.durationMinutes()));
+        return HeartGraphPageResponse.of(heartGraph, buildEmergencyHistory(cycles));
     }
 
     @Transactional(readOnly = true)
     public HeartGraphPageResponse getHeartGraphRefresh(Long memberId, LocalDateTime since) {
-        List<HeartRateEmergency> emergencies = heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId);
-        EmergencyCycle cycle = findActiveCycle(emergencies);
+        List<EmergencyCycle> cycles = toCycles(heartRateEmergencyRepository.findByMemberIdOrderByMeasuredAtDesc(memberId));
+        EmergencyCycle cycle = findActiveCycle(cycles);
 
         if (cycle == null) {
-            return emptyGraph(memberId, HeartGraphResponse::forRefreshEmpty, emergencies);
+            return emptyGraph(memberId, HeartGraphResponse::forRefreshEmpty, cycles);
         }
 
         LocalDateTime windowStart = cycle.graphWindowStart();
@@ -257,63 +258,71 @@ public class HeartRateService {
 
         HeartGraphResponse heartGraph = HeartGraphResponse.forRefresh(buildCurrent(memberId, windowStart), events);
 
-        return HeartGraphPageResponse.of(heartGraph, buildEmergencyHistory(emergencies, cycle.durationMinutes()));
+        return HeartGraphPageResponse.of(heartGraph, buildEmergencyHistory(cycles));
     }
 
     /**
-     * 최신 기록부터 과거로 훑으며 간격이 {@link #EMERGENCY_CYCLE_WINDOW} 이내로 이어지는 구간을 찾는다.
-     * 가장 최근 감지가 이미 만료됐으면 진행 중인 사이클이 없다.
+     * 최신 기록부터 과거로 훑으며 앞 감지와 {@link #EMERGENCY_CYCLE_WINDOW}보다 멀리 떨어지면 새 위급상황으로 나눈다.
+     * 워치는 5초마다 판정하므로 위급 한 번이 기록 여러 줄이 된다(#1286). 최신 위급상황이 먼저 온다.
      */
-    private EmergencyCycle findActiveCycle(List<HeartRateEmergency> emergenciesDesc) {
-        LocalDateTime expiredBefore = LocalDateTime.now().minus(EMERGENCY_CYCLE_WINDOW);
-        LocalDateTime startedAt = null;
+    private List<EmergencyCycle> toCycles(List<HeartRateEmergency> emergenciesDesc) {
+        List<EmergencyCycle> cycles = new ArrayList<>();
+        HeartRateEmergency first = null;
         LocalDateTime lastDetectedAt = null;
-        LocalDateTime newer = null;
 
         for (HeartRateEmergency emergency : emergenciesDesc) {
-            LocalDateTime measuredAt = emergency.getMeasuredAt();
-            if (newer == null) {
-                if (!measuredAt.isAfter(expiredBefore)) {
-                    return null;
-                }
-                lastDetectedAt = measuredAt;
-            } else if (newer.minus(EMERGENCY_CYCLE_WINDOW).isAfter(measuredAt)) {
-                break;
+            if (first != null && first.getMeasuredAt().minus(EMERGENCY_CYCLE_WINDOW).isAfter(emergency.getMeasuredAt())) {
+                cycles.add(new EmergencyCycle(first, lastDetectedAt));
+                lastDetectedAt = null;
             }
-            startedAt = measuredAt;
-            newer = measuredAt;
+            if (lastDetectedAt == null) {
+                lastDetectedAt = emergency.getMeasuredAt();
+            }
+            first = emergency;
         }
 
-        if (startedAt == null) {
+        if (first != null) {
+            cycles.add(new EmergencyCycle(first, lastDetectedAt));
+        }
+        return cycles;
+    }
+
+    /** 가장 최근 위급상황의 마지막 감지가 {@link #EMERGENCY_CYCLE_WINDOW} 안이면 진행 중이다. */
+    private EmergencyCycle findActiveCycle(List<EmergencyCycle> cyclesDesc) {
+        if (cyclesDesc.isEmpty()) {
             return null;
         }
-        return new EmergencyCycle(startedAt, lastDetectedAt);
+        EmergencyCycle latest = cyclesDesc.getFirst();
+        if (!latest.lastDetectedAt().isAfter(LocalDateTime.now().minus(EMERGENCY_CYCLE_WINDOW))) {
+            return null;
+        }
+        return latest;
     }
 
     /**
-     * 진행 중인 위급 사이클 구간. 그래프는 이 구간을 보여주는 화면이므로,
-     * 사이클 시작에서 {@link #GRAPH_LEAD_IN}만큼 앞선 지점부터 조회한다.
+     * 위급상황 한 번. 그래프는 진행 중인 위급상황을 보여주는 화면이므로,
+     * 시작에서 {@link #GRAPH_LEAD_IN}만큼 앞선 지점부터 조회한다.
      * 이상해지기 직전의 정상 구간을 함께 보여주기 위해서다.
      */
-    private record EmergencyCycle(LocalDateTime startedAt, LocalDateTime lastDetectedAt) {
+    private record EmergencyCycle(HeartRateEmergency first, LocalDateTime lastDetectedAt) {
 
         private LocalDateTime graphWindowStart() {
-            return startedAt.minus(GRAPH_LEAD_IN);
+            return first.getMeasuredAt().minus(GRAPH_LEAD_IN);
         }
 
-        /** 첫 감지부터 마지막 감지까지 위험이 이어진 시간. 단발 감지이면 0분이다. */
-        private int durationMinutes() {
-            return (int) Duration.between(startedAt, lastDetectedAt).toMinutes();
+        /** 첫 감지부터 마지막 감지까지 위험이 이어진 시간. 단발 감지이면 0이다. */
+        private Duration duration() {
+            return Duration.between(first.getMeasuredAt(), lastDetectedAt);
         }
     }
 
     private HeartGraphPageResponse emptyGraph(
             Long memberId,
             Function<HeartGraphCurrentResponse, HeartGraphResponse> graphFactory,
-            List<HeartRateEmergency> emergencies
+            List<EmergencyCycle> cycles
     ) {
         HeartGraphResponse heartGraph = graphFactory.apply(buildCurrentWithoutRange(memberId));
-        return HeartGraphPageResponse.of(heartGraph, buildEmergencyHistory(emergencies, 0));
+        return HeartGraphPageResponse.of(heartGraph, buildEmergencyHistory(cycles));
     }
 
     /**
@@ -379,14 +388,26 @@ public class HeartRateService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
     }
 
-    /** totalDuration은 진행 중인 위급 사이클의 지속 시간(분)이다. 사이클이 없으면 0이다. */
-    private EmergencyHistoryResponse buildEmergencyHistory(
-            List<HeartRateEmergency> emergenciesDesc,
-            int cycleDurationMinutes
-    ) {
-        List<EmergencyEventResponse> emergencyEvents = emergenciesDesc.stream()
-                .map(EmergencyEventResponse::from)
+    /**
+     * 한 줄이 위급상황 한 번이고 그 첫 감지의 심박, 시각, 위치를 싣는다. totalDuration은 위급상황마다 이어진 시간을
+     * 더해 분 단위로 올림한다(55초도 1분). 기간 제한 없이 위급 보관 기간(180일) 전체다.
+     *
+     * <p>ponytail: 위급 기록 행을 전부 읽어 묶는다. 한 회원의 180일 행이 수만 건이 되면 조회 기간을 두거나 묶음을 저장한다.
+     */
+    private EmergencyHistoryResponse buildEmergencyHistory(List<EmergencyCycle> cyclesDesc) {
+        List<EmergencyEventResponse> emergencyEvents = cyclesDesc.stream()
+                .map(cycle -> EmergencyEventResponse.from(cycle.first()))
                 .toList();
-        return EmergencyHistoryResponse.of(emergenciesDesc.size(), cycleDurationMinutes, emergencyEvents);
+        Duration total = cyclesDesc.stream().map(EmergencyCycle::duration).reduce(Duration.ZERO, Duration::plus);
+        return EmergencyHistoryResponse.of(cyclesDesc.size(), ceilMinutes(total), emergencyEvents);
+    }
+
+    /** 초 미만(측정 시각은 밀리초, 마이크로초까지 저장된다)도 버리지 않고 분 단위로 올림한다. */
+    private static int ceilMinutes(Duration duration) {
+        long minutes = duration.toMinutes();
+        if (duration.compareTo(Duration.ofMinutes(minutes)) > 0) {
+            minutes++;
+        }
+        return (int) minutes;
     }
 }
