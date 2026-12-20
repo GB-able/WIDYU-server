@@ -43,4 +43,9 @@ public record HeartRateStatusResponse(
                 null
         );
     }
+
+    /** 30초 넘게 측정이 없을 때. 앱이 끊긴 시각을 띄우도록 마지막 측정 시각만 싣는다(#1285). */
+    public static HeartRateStatusResponse unknownSince(Long memberId, LocalDateTime lastMeasuredAt) {
+        return new HeartRateStatusResponse(memberId, HeartRateStatus.UNKNOWN, null, lastMeasuredAt);
+    }
 }

@@ -80,6 +80,25 @@ class AdminSeniorFacadeTest {
     }
 
     @Test
+    @DisplayName("마지막 심박이 30초보다 오래됐으면 측정 시각이 있어도 미착용으로 반환한다")
+    void 마지막_심박이_30초보다_오래됐으면_미착용으로_반환한다() {
+        // given
+        Member senior = activeSenior();
+        LocalDateTime lastMeasuredAt = LocalDateTime.now().minusMinutes(5);
+        given(memberRepository.findById(SENIOR_ID)).willReturn(Optional.of(senior));
+        given(locationQueryService.findLastLocationForAdmin(senior)).willReturn(Optional.empty());
+        given(heartRateService.getHeartRateStatus(SENIOR_ID))
+                .willReturn(HeartRateStatusResponse.unknownSince(SENIOR_ID, lastMeasuredAt));
+
+        // when
+        AdminSeniorLiveStatusResponse response = adminSeniorFacade.getLiveStatus(SENIOR_ID);
+
+        // then
+        assertThat(response.isWearing()).isFalse();
+        assertThat(response.heartRate().measuredAt()).isEqualTo(lastMeasuredAt);
+    }
+
+    @Test
     @DisplayName("탈퇴한 어르신의 상태를 조회하면 위치, 심박을 읽지 않고 NOT_FOUND 예외가 발생한다")
     void 탈퇴한_어르신의_상태를_조회하면_예외가_발생한다() {
         // given

@@ -114,7 +114,7 @@ class HeartRateServiceTest {
     }
 
     @Test
-    @DisplayName("마지막 측정이 30초보다 오래됐으면 심박 상태 조회는 위급이었어도 UNKNOWN과 빈 심박수를 반환한다")
+    @DisplayName("마지막 측정이 30초보다 오래됐으면 심박 상태 조회는 위급이었어도 UNKNOWN과 빈 심박수, 마지막 측정 시각을 반환한다")
     void 마지막_측정이_30초보다_오래됐으면_상태조회는_UNKNOWN을_반환한다() {
         // given
         Long memberId = 1L;
@@ -129,7 +129,7 @@ class HeartRateServiceTest {
         assertThat(response.memberId()).isEqualTo(memberId);
         assertThat(response.heartRateStatus()).isEqualTo(HeartRateStatus.UNKNOWN);
         assertThat(response.heartRate()).isNull();
-        assertThat(response.measuredAt()).isNull();
+        assertThat(response.measuredAt()).isEqualTo(staleAt);
     }
 
     @Test
