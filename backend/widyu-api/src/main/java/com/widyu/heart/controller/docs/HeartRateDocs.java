@@ -189,10 +189,13 @@ public interface HeartRateDocs {
                     `heartRate`·`measuredAt`은 null입니다(홈 카드와 같은 기준). 위급 이력과 이벤트는 과거 기록이라 그대로 반환합니다.
 
                     `heartGraph`의 이벤트·최대/최소·최초 이상치는 모두 사이클 범위 기준입니다.
-                    `emergencyHistory`의 `emergencyCount`·`events`는 기간 제한 없는 전체 위급상황 이력이라
-                    사이클과 무관하게 항상 반환됩니다.
-                    `emergencyHistory.totalDuration`은 **진행 중인 사이클의 지속 시간(분)** 으로,
-                    첫 감지부터 마지막 감지까지의 간격입니다. 단발 감지이거나 사이클이 없으면 0입니다.
+                    `emergencyHistory`는 위급 보관 기간(180일) 전체 이력이라 사이클과 무관하게 항상 반환됩니다.
+                    **`events` 한 줄은 위급상황 한 번입니다.** 앞 감지와 5분 넘게 떨어지면 새 위급상황으로 나누고
+                    (그래프 사이클과 같은 규칙), 최신 위급상황이 먼저 옵니다. 한 줄의 `heartRate`·`measuredAt`·`location`은
+                    그 위급상황의 첫 감지 값입니다. 워치 묶음으로 들어온 위급은 주소가 없어 `location`이 null입니다.
+                    `emergencyCount`는 위급상황 수입니다.
+                    `emergencyHistory.totalDuration`은 **위급상황마다 첫 감지부터 마지막 감지까지 이어진 시간을 더한 분**이며
+                    분 단위로 올림합니다(55초면 1). 단발 감지만 있으면 0입니다.
 
                     **접근 권한**:
                     - memberId 미입력 시: 본인 조회
