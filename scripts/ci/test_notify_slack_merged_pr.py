@@ -89,6 +89,10 @@ class SendRuleTest(unittest.TestCase):
         self.assertEqual(apps({"PR_BODY": center}), ["센터"])
         self.assertEqual(notify_slack.mention_of(["센터"], {"SLACK_MENTION_CENTER": "U777"}), "<@U777>")
         self.assertIn("앱 대응 - 센터", markdown_of(PR_BODY=center))
+        # 앱 이름 뒤 괄호 설명이 있어도 상태를 읽는다(#1296)
+        noted = "## 앱 대응\n**위듀(시니어 앱): 수정 필요**\n- `app_build`를 싣는다\n\n**위듀케어: 수정 불필요**"
+        self.assertEqual(apps({"PR_BODY": noted}), ["위듀"])
+        self.assertIn("## 앱 대응 - 위듀\n\n- `app_build`를 싣는다", markdown_of(PR_BODY=noted))
 
     def test_deploy_sends_only_prs_with_app_work(self):
         prs = [{"number": n, "title": f"PR {n}", "user": {"login": "dev"}, "body": body}
