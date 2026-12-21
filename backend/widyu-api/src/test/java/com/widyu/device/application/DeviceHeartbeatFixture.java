@@ -9,7 +9,7 @@ final class DeviceHeartbeatFixture {
     static final Long TS_MS = 1_760_000_000_123L;
 
     static final String PHONE = """
-            { "battery_pct": 71, "charging": false, "os": "android/14", "app_ver": "1.4.2",
+            { "battery_pct": 71, "charging": false, "os": "android/14", "app_ver": "1.4.2", "app_build": "42",
               "socket_connected": true, "location_permission": "always",
               "background_restricted": false, "queue_depth": 0 }""";
 
@@ -20,7 +20,7 @@ final class DeviceHeartbeatFixture {
 
     static final String WATCH_CONNECTED = """
             { "connected": true, "device_id": "gw-3f2a", "battery_pct": 63, "app_ver": "1.4.2",
-              "hr_session": "RUNNING", "on_body": true, "last_hr_ts_ms": 1760000000000,
+              "app_build": "1000012", "hr_session": "RUNNING", "on_body": true, "last_hr_ts_ms": 1760000000000,
               "last_imu_ts_ms": 1760000000100, "queue_depth": 0 }""";
 
     static final String WATCH_DISCONNECTED = """

@@ -77,6 +77,10 @@ public class DeviceHeartbeat extends BaseTimeEntity {
     @Column(name = "phone_app_ver", length = 20)
     private String phoneAppVer;
 
+    /** 폰 앱 빌드 번호. 버전 이름은 배포해도 그대로일 수 있어 빌드를 가르는 값이다(#1292). 옛 앱은 null. */
+    @Column(name = "phone_app_build", length = 20)
+    private String phoneAppBuild;
+
     @Column(name = "socket_connected", nullable = false)
     private Boolean socketConnected;
 
@@ -101,6 +105,10 @@ public class DeviceHeartbeat extends BaseTimeEntity {
 
     @Column(name = "watch_app_ver", length = 20)
     private String watchAppVer;
+
+    /** 워치 앱 빌드 번호(versionCode). 옛 앱은 null(#1292). */
+    @Column(name = "watch_app_build", length = 20)
+    private String watchAppBuild;
 
     @Column(name = "hr_session", length = 20)
     private String hrSession;
@@ -139,10 +147,10 @@ public class DeviceHeartbeat extends BaseTimeEntity {
     private DeviceHeartbeat(
             Long memberId, String deviceId, String sessionId, Long tsMs,
             String studyId, String participationId, String runId,
-            Integer phoneBatteryPct, Boolean phoneCharging, String phoneOs, String phoneAppVer,
+            Integer phoneBatteryPct, Boolean phoneCharging, String phoneOs, String phoneAppVer, String phoneAppBuild,
             Boolean socketConnected, String locationPermission, Boolean backgroundRestricted,
             Integer phoneQueueDepth,
-            Boolean watchConnected, String watchDeviceId, Integer watchBatteryPct, String watchAppVer,
+            Boolean watchConnected, String watchDeviceId, Integer watchBatteryPct, String watchAppVer, String watchAppBuild,
             String hrSession, Boolean watchOnBody, Long lastHrTsMs, Long lastImuTsMs,
             Integer watchQueueDepth,
             Long serverReceivedAtMs, Long acceptedAtMs, Long persistedAtMs,
@@ -159,6 +167,7 @@ public class DeviceHeartbeat extends BaseTimeEntity {
         this.phoneCharging = phoneCharging;
         this.phoneOs = phoneOs;
         this.phoneAppVer = phoneAppVer;
+        this.phoneAppBuild = phoneAppBuild;
         this.socketConnected = socketConnected;
         this.locationPermission = locationPermission;
         this.backgroundRestricted = backgroundRestricted;
@@ -167,6 +176,7 @@ public class DeviceHeartbeat extends BaseTimeEntity {
         this.watchDeviceId = watchDeviceId;
         this.watchBatteryPct = watchBatteryPct;
         this.watchAppVer = watchAppVer;
+        this.watchAppBuild = watchAppBuild;
         this.hrSession = hrSession;
         this.watchOnBody = watchOnBody;
         this.lastHrTsMs = lastHrTsMs;

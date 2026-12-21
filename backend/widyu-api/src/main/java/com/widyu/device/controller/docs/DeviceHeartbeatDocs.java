@@ -29,6 +29,10 @@ public interface DeviceHeartbeatDocs {
                     **워치가 끊겼을 때**: `watch.connected=false`로 보내고 나머지 `watch.*`는 null로
                     둡니다. **0으로 채우지 마십시오** — 배터리 0%·큐 0으로 읽힙니다.
 
+                    **앱 버전**: `app_ver`는 버전 이름(예 `1.0.0`), `app_build`는 빌드 번호(Android versionCode,
+                    iOS CFBundleVersion)입니다. 버전 이름은 배포해도 그대로일 수 있어, 어느 빌드의 자료인지는
+                    `app_build`로 가릅니다. 워치 값은 워치 앱이 폰에 넘긴 것을 싣습니다. 모르면 null로 둡니다.
+
                     **모르는 필드**는 거절하지 않습니다. 원문 바이트가 그대로 보관됩니다.
                     """,
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(
@@ -53,6 +57,7 @@ public interface DeviceHeartbeatDocs {
                                                         "charging": false,
                                                         "os": "android/14",
                                                         "app_ver": "1.4.2",
+                                                        "app_build": "42",
                                                         "socket_connected": true,
                                                         "location_permission": "always",
                                                         "background_restricted": false,
@@ -63,6 +68,7 @@ public interface DeviceHeartbeatDocs {
                                                         "device_id": "gw-3f2a",
                                                         "battery_pct": 63,
                                                         "app_ver": "1.4.2",
+                                                        "app_build": "1000012",
                                                         "hr_session": "RUNNING",
                                                         "on_body": true,
                                                         "last_hr_ts_ms": 1760000000000,

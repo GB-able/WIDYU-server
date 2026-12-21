@@ -91,6 +91,7 @@ class DeviceHeartbeatServiceTest {
         assertThat(saved.getPhoneCharging()).isFalse();
         assertThat(saved.getPhoneOs()).isEqualTo("android/14");
         assertThat(saved.getPhoneAppVer()).isEqualTo("1.4.2");
+        assertThat(saved.getPhoneAppBuild()).isEqualTo("42");
         assertThat(saved.getSocketConnected()).isTrue();
         assertThat(saved.getLocationPermission()).isEqualTo("always");
         assertThat(saved.getBackgroundRestricted()).isFalse();
@@ -99,6 +100,7 @@ class DeviceHeartbeatServiceTest {
         assertThat(saved.getWatchDeviceId()).isEqualTo("gw-3f2a");
         assertThat(saved.getWatchBatteryPct()).isEqualTo(63);
         assertThat(saved.getWatchAppVer()).isEqualTo("1.4.2");
+        assertThat(saved.getWatchAppBuild()).isEqualTo("1000012");
         assertThat(saved.getHrSession()).isEqualTo("RUNNING");
         assertThat(saved.getWatchOnBody()).isTrue();
         assertThat(saved.getLastHrTsMs()).isEqualTo(1_760_000_000_000L);
@@ -240,6 +242,8 @@ class DeviceHeartbeatServiceTest {
         assertThat(saved.getWatchConnected()).isTrue();
         assertThat(saved.getHrSession()).isEqualTo("STOPPED");
         assertThat(saved.getWatchQueueDepth()).isEqualTo(12);
+        // 빌드 번호를 싣지 않는 옛 워치 앱도 그대로 받고 빈 값으로 남긴다(#1292).
+        assertThat(saved.getWatchAppBuild()).isNull();
     }
 
     @Test

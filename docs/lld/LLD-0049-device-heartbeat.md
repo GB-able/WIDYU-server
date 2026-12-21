@@ -48,17 +48,17 @@ POST /api/v1/device/heartbeats
 | `phone.socket_connected`, `phone.queue_depth` | O | bool / `>= 0` |
 | `phone.charging`, `phone.background_restricted` | X | bool |
 | `phone.os` | X | 40자 이하 |
-| `phone.app_ver`, `phone.location_permission` | X | 20자 이하 (컬럼 폭과 맞춘다) |
+| `phone.app_ver`, `phone.app_build`, `phone.location_permission` | X | 20자 이하 (컬럼 폭과 맞춘다) |
 | `watch` | O | 객체 자체는 필수다 — `watch_connected`가 NOT NULL 컬럼이다 |
 | `watch.connected` | O | bool |
-| `watch.*` 나머지 | X | null 허용(`watch.connected=false`면 전부 null이다. 0으로 채우지 않는다). `hr_session`·`app_ver` 20자 이하 |
+| `watch.*` 나머지 | X | null 허용(`watch.connected=false`면 전부 null이다. 0으로 채우지 않는다). `hr_session`·`app_ver`·`app_build` 20자 이하 |
 | 모르는 필드 | | 거절하지 않음(원문 보존) |
 
 컨트롤러는 `@RequestBody byte[]`로 원문을 받는다(LLD-0041 패턴). 응답(`ApiResponseTemplate`) `data`: `{ "tsMs": 1760000000123, "result": "STORED" }` — `result ∈ STORED | DUPLICATE`.
 
 ## 4. 데이터 모델
 
-`device_heartbeat` (엔티티 `com.widyu.device.DeviceHeartbeat`, widyu-domain): `id`, `member_id`, `device_id`, `session_id`, `ts_ms`, `run_id`·`study_id`·`participation_id` NULL, `phone_battery_pct` INT, `phone_charging` BOOL, `phone_os` VARCHAR(40), `phone_app_ver` VARCHAR(20), `socket_connected` BOOL, `location_permission` VARCHAR(20), `background_restricted` BOOL, `phone_queue_depth` INT, `watch_connected` BOOL, `watch_device_id` VARCHAR(64) NULL, `watch_battery_pct` INT NULL, `watch_app_ver` VARCHAR(20) NULL, `hr_session` VARCHAR(20) NULL, `watch_on_body` BOOL NULL, `last_hr_ts_ms` BIGINT NULL, `last_imu_ts_ms` BIGINT NULL, `watch_queue_depth` INT NULL, `server_received_at_ms`·`accepted_at_ms`·`persisted_at_ms`, `payload` TEXT, `payload_sha256` CHAR(64), `created_at`.
+`device_heartbeat` (엔티티 `com.widyu.device.DeviceHeartbeat`, widyu-domain): `id`, `member_id`, `device_id`, `session_id`, `ts_ms`, `run_id`·`study_id`·`participation_id` NULL, `phone_battery_pct` INT, `phone_charging` BOOL, `phone_os` VARCHAR(40), `phone_app_ver` VARCHAR(20), `phone_app_build` VARCHAR(20) NULL, `socket_connected` BOOL, `location_permission` VARCHAR(20), `background_restricted` BOOL, `phone_queue_depth` INT, `watch_connected` BOOL, `watch_device_id` VARCHAR(64) NULL, `watch_battery_pct` INT NULL, `watch_app_ver` VARCHAR(20) NULL, `watch_app_build` VARCHAR(20) NULL, `hr_session` VARCHAR(20) NULL, `watch_on_body` BOOL NULL, `last_hr_ts_ms` BIGINT NULL, `last_imu_ts_ms` BIGINT NULL, `watch_queue_depth` INT NULL, `server_received_at_ms`·`accepted_at_ms`·`persisted_at_ms`, `payload` TEXT, `payload_sha256` CHAR(64), `created_at`.
 UK `(device_id, session_id, ts_ms)`. 인덱스 `(member_id, ts_ms)`, `(run_id)`. 하루 1,440행/참가자.
 
 ## 5. 처리 흐름
@@ -100,3 +100,7 @@ UK `(device_id, session_id, ts_ms)`. 인덱스 `(member_id, ts_ms)`, `(run_id)`.
 
 - 작업지시서 v2 B7·부록 B 하트비트, 형식서 §3.6, 검사기 B6·F4~F7
 - LLD-0041 v2(원문 바이트 수신), LLD-0045(회차 귀속)
+
+## 변경 이력
+
+- 2026-12-21 (#1292): `phone.app_build`, `watch.app_build`(빌드 번호, 선택)를 더했다. 버전 이름(`app_ver`)은 배포해도 「1.0.0」 그대로라 어느 빌드의 자료인지 가를 수 없었다. Android는 versionCode, iOS는 CFBundleVersion을 문자열로 싣는다. 컬럼 `phone_app_build`, `watch_app_build`(V24), 기간 내보내기 `heartbeat.csv` 끝 칸. 회차 내보내기는 원문 그대로라 바뀌지 않는다. 옛 앱은 null이다.
