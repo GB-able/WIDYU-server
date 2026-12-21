@@ -37,7 +37,7 @@ import org.springframework.stereotype.Component;
 public class Stage0SampleBuffer {
 
     public static final String SAMPLES_METRIC = "heart.stage0.samples";
-    /** 스트림당 표본 상한. 50Hz 가속 3분이다. 정상이면 wait + interval(약 20초) 치만 쌓인다. */
+    /** 스트림당 표본 상한. 50Hz 가속 3분이다. 정상이면 wait + interval(약 65초) 치만 쌓인다. */
     static final int MAX_PER_STREAM = 9_000;
     /** 버퍼가 비고 이만큼 표본이 없으면 회원 항목을 지운다. */
     static final long IDLE_MS = Duration.ofMinutes(10).toMillis();
