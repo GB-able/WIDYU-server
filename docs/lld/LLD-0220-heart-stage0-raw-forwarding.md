@@ -96,14 +96,14 @@ AI 저장소 `HearRate_ver3/app.py`, `stage0_engine.py`, `README.md`(2026-12-12 
 | 키 | 환경변수 | 기본 | 뜻 |
 | --- | --- | --- | --- |
 | `ai.stage0.url` | `AI_STAGE0_URL` | 빈 값 | ver3 주소. 비어 있으면 버퍼에 넣지 않고 보내지 않는다 |
-| `ai.stage0.wait-time` | `AI_STAGE0_WAIT` | `15s` | 늦게 오는 묶음을 기다리는 시간. `until = 지금 − wait` |
+| `ai.stage0.wait-time` | `AI_STAGE0_WAIT` | `60s` | 늦게 오는 묶음을 기다리는 시간. `until = 지금 − wait` |
 | `ai.stage0.interval` | `AI_STAGE0_INTERVAL` | `5s` | 송신 주기(앞 주기가 끝난 뒤 이만큼 쉬고 다시 돈다) |
 
 키 이름이 `wait`가 아니라 `wait-time`인 이유: Java record 칸 이름 `wait`는 `Object.wait()`와 겹쳐 컴파일되지 않는다. 환경변수 이름은 `AI_STAGE0_WAIT` 그대로다.
 
 켜고 끄는 스위치를 따로 두지 않는다(사용자 결정). 주소가 곧 동작 조건이다. ver3는 ver2와 다른 컨테이너라 주소를 따로 받아야 하고(사용자 결정 3), 로컬과 테스트, ver3 컨테이너를 아직 띄우지 않은 서버에는 보낼 곳이 없으므로 기본값을 비워 둔다.
 
-`wait` 15초의 근거: 개발 서버 7일, 심박 묶음 표본 31,748개의 「측정 → 저장」 지연 p99가 9.8초다(`application.yml`의 `heart.status.live-delay` 주석). 워치 IMU 묶음과 위치의 같은 지연은 측정한 기록을 찾지 못했다. 실제 늦은 비율은 `heart.stage0.samples{result=late}`로 보고 고친다(9절 2번).
+`wait` 60초의 근거(2026-12-21, #1293): 15초로 돌린 개발 서버에서 늦게 와 버린 표본(`heart.stage0.samples{result=late}`)이 7~13%였다(AI 담당 관찰). 기록만 하는 단계라 판정이 45초 늦어지는 것보다 표본을 덜 잃는 편을 골랐다. 60초면 버퍼는 가속 약 3,250개로 스트림 상한(9,000개, 3분)과 조용한 회원 정리(10분) 안이다. 처음 15초의 근거: 개발 서버 7일, 심박 묶음 표본 31,748개의 「측정 → 저장」 지연 p99가 9.8초다(`application.yml`의 `heart.status.live-delay` 주석). 워치 IMU 묶음과 위치의 같은 지연은 측정한 기록을 찾지 못했다. 실제 늦은 비율은 `heart.stage0.samples{result=late}`로 보고 고친다(9절 2번).
 
 ver3 호출은 전용 빈 `stage0RestTemplate`(`RestClientConfig`)을 쓴다. JDK `HttpURLConnection`을 쓰는 Spring `SimpleClientHttpRequestFactory`로 만들고(리다이렉트를 따라가지 않게 `prepareConnection`에서 `setInstanceFollowRedirects(false)`를 명시한다. 6.1.14 기본도 GET이 아니면 따라가지 않는다), 주입된 `RestTemplateBuilder`에 요청 팩토리만 넣어 메시지 컨버터와 관측 설정은 다른 빈과 같다. 새 의존성은 없다. 연결과 읽기 시간 제한은 ver2와 같은 `ai.server.connect-timeout`(5초), `ai.server.read-timeout`(10초)이다. 읽기 제한은 소켓 읽기마다 걸려 본문을 읽는 동안에도 적용되고 `SocketTimeoutException`으로 온다. 앞서 고른 JDK `java.net.http.HttpClient`(`JdkClientHttpRequestFactory`)는 시간 제한이 응답 헤더까지만 걸려(spring-web 6.1.14 `JdkClientHttpRequest`는 `sendAsync(..., ofInputStream()).get(timeout)`만 쓴다), 헤더 뒤 본문 전송이 멈추면 단일 송신 스레드가 끝없이 기다려 바꿨다(내장 HTTP 서버로 재현). ver2가 쓰는 `aiRestTemplate`은 실행 클래스패스의 OkHttp를 자동으로 써서 리다이렉트를 따라가므로 ver3에 쓰지 않고, 그 빈은 바꾸지 않는다.
 
@@ -127,7 +127,7 @@ DB 변경 없음. 메모리 구조만 있다.
 
 | 상수 | 값 | 근거 |
 | --- | --- | --- |
-| 스트림당 최대 표본 수 | 9,000 | 50Hz 가속 3분. 정상이면 `wait + interval` 약 20초(가속 약 1,000개)만 쌓인다. ver3가 3분 넘게 멈추면 오래된 표본부터 버리고 센다 |
+| 스트림당 최대 표본 수 | 9,000 | 50Hz 가속 3분. 정상이면 `wait + interval` 약 65초(가속 약 3,250개)만 쌓인다. ver3가 3분 넘게 멈추면 오래된 표본부터 버리고 센다 |
 | 조용한 회원 정리 | 10분 | 버퍼가 비었고 10분 동안 표본이 없으면 회원 항목을 지운다 |
 | 시각 하한 | 1577836800초 | ver3 `STAGE0_MIN_T` 기본값 |
 | 미래 허용 | 600초 | ver3 `STAGE0_MAX_FUTURE_S` 기본값 |
@@ -355,7 +355,7 @@ ver3 주소가 비어 있으면 동작이 지금과 같다. 버퍼 메서드 첫
 | 환경변수 | 기본 | 비고 |
 | --- | --- | --- |
 | `AI_STAGE0_URL` | 없음(비움) | 값이 있어야 동작한다. ver3 서비스 이름과 포트로 준다. 서비스 이름은 #1265가 정한다 |
-| `AI_STAGE0_WAIT` | `15s` | Spring Duration 형식 |
+| `AI_STAGE0_WAIT` | `60s` | Spring Duration 형식 |
 | `AI_STAGE0_INTERVAL` | `5s` | Spring Duration 형식 |
 
 ver3 컨테이너 쪽 설정은 AI 저장소 `Dockerfile`이 정한다: `STAGE0_STATE_DIR=/data/state`, `STAGE0_LOG_DIR=/data/logs`, `/data` 볼륨. 볼륨이 없으면 재시작 때 본인 기준 7일 치와 판정 기록을 잃는다(ver3 README 「배포와 운영」). 정상 종료에 상태를 저장하므로 `docker stop -t 30` 정도의 종료 유예가 필요하다(README 예시).
@@ -380,7 +380,7 @@ ver3 컨테이너 쪽 설정은 AI 저장소 `Dockerfile`이 정한다: `STAGE0_
 
 - **우편함이 정리한 밀린 위치의 속도 점 누락.** 밀려서 실행 없이 끝난 위치는 시니어임을 보장하지 못해 넣지 않는다. 위치가 몰릴 때의 중간 점만 빠진다. ver3 이동 판정(120초 창, 2점 이상)에서 표본이 모자라는 것이 확인되면 정리 경로에 시니어 확인을 더해 넣는다.
 - **단일 인스턴스 전제.** 버퍼와 `sentUntil`이 프로세스 메모리에 있다. 인스턴스가 둘이면 같은 회원의 표본이 나뉘고 `until`이 서로 앞서 ver3가 상대 표본을 버린다. `MemberLocationSequencer`, `MemberLocationMailbox`와 같은 전제다. 수평 확장 때 회원별 송신 담당을 한 인스턴스로 모으거나 Redis로 옮긴다.
-- **재시작 때 버퍼 유실.** 약 `wait + interval`(20초) 치를 잃는다. 기록만 하는 단계라 감수한다. ver3 응답을 알림에 잇는 단계에서 다시 본다.
+- **재시작 때 버퍼 유실.** 약 `wait + interval`(65초) 치를 잃는다. 기록만 하는 단계라 감수한다. ver3 응답을 알림에 잇는 단계에서 다시 본다.
 - **송신 스레드 하나.** ver3가 응답하지 않으면 한 주기가 회원 수 × 10초까지 걸린다. 그동안 버퍼는 상한까지 쌓인다. 회원 수 × 평균 응답 시간이 `interval`을 넘으면(`heart.stage0.request` 합으로 확인) 시간 초과 뒤 남은 회원 건너뛰기와 시작 회원 돌리기를 넣는다. ver3가 전역 잠금이라 스레드를 늘려도 빨라지지 않는다.
 - **회원 수 상한 없음.** 회원당 최대 약 1MB(추정)다. 개발 서버는 모든 회원을 보낸다(9절 4번). 회원 수가 수백을 넘으면 전체 상한을 둔다.
 - **운영 전 미구현 한 가지.** 운영 서버의 참가자 한정은 결정됐지만 이번에 구현하지 않았다(운영 서버가 아직 없다). 운영에서 `AI_STAGE0_URL`을 주기 전에 후속 이슈로 구현한다(8.4절 5번). 탈퇴 때 ver3 `forget` 호출은 [LLD-0225](LLD-0225-withdrawn-member-ai-forget.md)(#1275)로 구현했다.
@@ -390,7 +390,7 @@ ver3 컨테이너 쪽 설정은 AI 저장소 `Dockerfile`이 정한다: `STAGE0_
 1~5번과 5-1번은 2026-12-12 AI 담당과 PM의 답으로 결정했다. 6번만 미결정이다.
 
 1. **착용(`worn`)의 원천과 값: 결정(2026-12-12, AI 담당 답).** 「worn은 묶음마다 그 묶음의 on_body, wear_state로 한 줄씩 보내 주세요(WEAR_CHANGED는 안 써도 됩니다). WORN_VALID, WORN_INVALID → 1, ACTUAL_NOT_WORN, PLANNED_NOT_WORN → 0, UNKNOWN은 그 줄을 보내지 않음, wear_state가 없는 묶음은 on_body 그대로.」 → 4.4절로 구현했다.
-2. **늦게 온 값: 결정(2026-12-12, AI 담당 답).** 「until = 지금 − 15초로 해 주세요. 오프라인 뒤 늦게 올린 묶음이 실시간 판정에서 빠지는 것은 받아들입니다(첫 단계는 기록만). 응답의 dropped_now를 로그나 지표로 남겨 주세요.」 → `AI_STAGE0_WAIT` 기본 15초, `heart.stage0.ai.dropped` 지표(이미 구현).
+2. **늦게 온 값: 결정(2026-12-12, AI 담당 답).** 「until = 지금 − 15초로 해 주세요. 오프라인 뒤 늦게 올린 묶음이 실시간 판정에서 빠지는 것은 받아들입니다(첫 단계는 기록만). 응답의 dropped_now를 로그나 지표로 남겨 주세요.」 → `AI_STAGE0_WAIT` 기본 15초, `heart.stage0.ai.dropped` 지표(이미 구현). 2026-12-21 AI 담당 제안으로 기본 60초로 늘렸다(#1293). 늦은 표본 7~13%.
 3. **심박 `contact`와 `bpm`: 결정(2026-12-12, AI 담당 답).** 「정확도 NO_CONTACT 표본만 contact 0, 나머지 1. UNRELIABLE, 심박 0 표본도 그대로 보내 주세요. 네 번째 칸에 정확도 문자열을 실어 주세요([t, bpm, contact, accuracy]).」 → 4.3절로 구현했다. `UNRELIABLE`의 bpm을 비우던 제안은 버렸다.
 4. **전송 대상: 결정(2026-12-12, PM 답).** 「개발 서버는 워치 묶음을 올리는 모든 회원, 운영 서버는 실증 참여 등록된 회원만 보내 주세요.」 → 개발 서버 동작은 지금 구현 그대로다. 운영 서버의 참가자 한정은 이번에 구현하지 않는다. 운영 서버가 아직 없고 ver3 주소는 개발 서버에만 준다. 운영에서 `AI_STAGE0_URL`을 주기 전에 후속 이슈로 구현한다(8.4절 5번).
 5. **탈퇴 30일 삭제 때 ver3 볼륨의 자료: 결정(2026-12-12, AI 담당과 PM 답).** 「판정 서버에 회원 삭제 입구(POST /api/stage0/forget {member_id}: 상태 파일과 판정 기록의 그 회원 줄을 지움)를 만들겠습니다. 탈퇴 30일 삭제 때 함께 불러 주세요. 만들면 알려 드립니다. 평소 심박 기준은 기록만 하는 동안 판정 서버 볼륨(/data)에 둡니다.」 → 이 문서에서는 구현하지 않았다. AI 쪽 입구(WIDYU-ai PR #11, main `6ba1abc`)가 생겨 [LLD-0225](LLD-0225-withdrawn-member-ai-forget.md)(#1275)로 구현했다(8.4절 5번).
