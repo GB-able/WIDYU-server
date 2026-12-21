@@ -42,7 +42,8 @@ final class SensorWindowCsv {
     static final String HEARTBEAT_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "watch_device_id",
             "watch_connected", "watch_on_body", "watch_battery_pct", "phone_battery_pct", "phone_charging",
             "socket_connected", "last_hr_ts_ms", "last_imu_ts_ms", "location_permission", "background_restricted",
-            "phone_queue_depth", "watch_queue_depth", "phone_app_ver", "watch_app_ver", "phone_os");
+            "phone_queue_depth", "watch_queue_depth", "phone_app_ver", "watch_app_ver", "phone_os",
+            "phone_app_build", "watch_app_build");
     static final String DEVICE_EVENT_HEADER = line("phase", "ts_kst", "ts_ms", "device_id", "source", "kind",
             "attributes", "session_id", "server_received_at_ms");
 
@@ -90,7 +91,8 @@ final class SensorWindowCsv {
                 heartbeat.getPhoneBatteryPct(), heartbeat.getPhoneCharging(), heartbeat.getSocketConnected(),
                 heartbeat.getLastHrTsMs(), heartbeat.getLastImuTsMs(), heartbeat.getLocationPermission(),
                 heartbeat.getBackgroundRestricted(), heartbeat.getPhoneQueueDepth(), heartbeat.getWatchQueueDepth(),
-                heartbeat.getPhoneAppVer(), heartbeat.getWatchAppVer(), heartbeat.getPhoneOs());
+                heartbeat.getPhoneAppVer(), heartbeat.getWatchAppVer(), heartbeat.getPhoneOs(),
+                heartbeat.getPhoneAppBuild(), heartbeat.getWatchAppBuild());
     }
 
     /** 기기 상태 바뀜 한 건. phase·시각은 바뀐 시각 기준이고 attributes는 JSON 문자열 그대로다(LLD-0129). */

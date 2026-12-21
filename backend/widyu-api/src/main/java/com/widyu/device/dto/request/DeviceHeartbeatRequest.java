@@ -74,6 +74,11 @@ public record DeviceHeartbeatRequest(
             @Size(max = 20, message = "앱 버전은 20자 이하여야 합니다.")
             String appVer,
 
+            /** 빌드 번호(Android versionCode, iOS CFBundleVersion). 버전 이름이 그대로여도 배포마다 바뀐다(#1292). */
+            @JsonProperty("app_build")
+            @Size(max = 20, message = "앱 빌드 번호는 20자 이하여야 합니다.")
+            String appBuild,
+
             @JsonProperty("socket_connected")
             @NotNull(message = "소켓 연결 여부는 필수입니다.")
             Boolean socketConnected,
@@ -110,6 +115,11 @@ public record DeviceHeartbeatRequest(
             @JsonProperty("app_ver")
             @Size(max = 20, message = "앱 버전은 20자 이하여야 합니다.")
             String appVer,
+
+            /** 워치 앱 빌드 번호(versionCode). 배포마다 바뀐다(#1292). */
+            @JsonProperty("app_build")
+            @Size(max = 20, message = "앱 빌드 번호는 20자 이하여야 합니다.")
+            String appBuild,
 
             @JsonProperty("hr_session")
             @Size(max = 20, message = "심박 세션 상태는 20자 이하여야 합니다.")
