@@ -120,6 +120,10 @@ public class HeartRateService {
         // 저장 트랜잭션이 커밋된 뒤라 Redis가 실패해도 심박·위급 알림은 남고, 이 호출은 예외를 내지 않는다(LLD-0102).
         heartRatePersistenceService.updateLatestResult(
                 memberId, result.getStatus(), result.getHeartRate(), result.getMeasuredAt());
+        if (detection.emergency()) {
+            // 앱이 주소를 보냈으면 그대로 두고, 비었으면 최신 위치로 채운다. 카카오를 기다려도 최신값은 이미 반영됐다.
+            heartRatePersistenceService.fillEmergencyAddress(memberId, request.measuredAt());
+        }
         return HeartRateStatusResponse.from(result);
     }
 

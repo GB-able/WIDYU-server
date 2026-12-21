@@ -288,6 +288,9 @@ class HeartRateBatchServiceTest {
                 eq(member), eq(185), any(), eq(HeartRateStatus.EMERGENCY), eq(true),
                 eq("HIGH"), eq(BATCH_ID), eq(passed));
         inOrder.verify(heartRatePersistenceService).notifyEmergency(MEMBER_ID, passed);
+        // 주소 채우기는 카카오를 기다리므로 최신값 갱신 뒤에 한다(#1287).
+        inOrder.verify(heartRatePersistenceService).updateLatestResult(eq(MEMBER_ID), any(), any(), any());
+        inOrder.verify(heartRatePersistenceService).fillEmergencyAddress(eq(MEMBER_ID), any());
     }
 
     @Test

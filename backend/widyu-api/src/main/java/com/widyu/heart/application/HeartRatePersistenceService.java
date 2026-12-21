@@ -6,6 +6,7 @@ import com.widyu.fcm.event.heart.dto.HeartRateEmergencyEvent;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.retry.RetryOnTransientLockFailure;
+import com.widyu.goal.addressbookmark.application.GeocodingService;
 import com.widyu.heart.HeartRateEmergency;
 import com.widyu.heart.HeartRateEvent;
 import com.widyu.heart.HeartRateResult;
@@ -16,9 +17,14 @@ import io.micrometer.core.instrument.MeterRegistry;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
 import com.widyu.heart.repository.HeartRateLatestResultWriter;
+import com.widyu.location.SeniorLocation;
+import com.widyu.location.realtime.repository.SeniorLocationRepository;
 import com.widyu.member.Member;
 import com.widyu.member.repository.MemberRepository;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,6 +35,12 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class HeartRatePersistenceService {
 
+    /** 앞 위급과 이보다 더 떨어지면 새 위급상황이다. 히스토리의 위급상황 구분과 같은 값이다. */
+    private static final Duration EMERGENCY_SITUATION_GAP = Duration.ofMinutes(5);
+    /** 최신 위치가 위급 시각과 이보다 더 떨어지면 위급 당시 위치로 보지 않는다. */
+    private static final Duration EMERGENCY_LOCATION_MAX_SKEW = Duration.ofMinutes(5);
+    private static final ZoneId HEART_RATE_ZONE = ZoneId.of("Asia/Seoul");
+
     private final HeartRateLatestResultWriter latestResultWriter;
     private final HeartRateEventRepository heartRateEventRepository;
     private final HeartRateEmergencyRepository heartRateEmergencyRepository;
@@ -36,6 +48,8 @@ public class HeartRatePersistenceService {
     private final DecisionRecordRepository decisionRecordRepository;
     private final HeartRateEmergencyNotificationService emergencyNotificationService;
     private final MeterRegistry meterRegistry;
+    private final SeniorLocationRepository seniorLocationRepository;
+    private final GeocodingService geocodingService;
 
     /**
      * 측정값 1건의 이벤트를 저장하고 최신값으로 쓸 결과를 돌려준다(LLD-0023). 락 충돌이면 새 트랜잭션으로 다시 시도한다(LLD-0076).
@@ -141,5 +155,57 @@ public class HeartRatePersistenceService {
             log.warn("최신 심박 갱신 실패, 저장·알림은 유지: memberId={}, type={}",
                     memberId, e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 위급상황의 첫 감지이고 주소가 비어 있으면, 어르신 최신 위치를 카카오로 주소로 바꿔 그 행에 남긴다(#1287).
+     *
+     * <p>위치 원본은 더 저장하지 않고(ADR-0045) 최신 위치는 Redis에 5분만 남아, 히스토리를 조회할 때는 위급 당시
+     * 위치를 찾을 수 없다. 그래서 위급을 저장한 직후 채운다. 히스토리는 위급상황마다 첫 감지 행만 보이므로 그 행에만
+     * 채워, 카카오 호출은 위급상황마다 한 번이다. 최신 위치가 위급 시각과 5분 넘게 떨어지면(늦게 온 재전송 배치 등)
+     * 그때 위치가 아니므로 비운다.
+     *
+     * <p>단건, 배치 모두 저장이 커밋되고 위급 알림과 최신값 갱신을 마친 뒤 트랜잭션 없이 부른다. 최신값보다 먼저 부르면
+     * 카카오를 기다리는 동안 상태 조회가 이전 값을 돌려준다. 카카오를 기다리는 동안 DB 커넥션을
+     * 잡지 않는다. 실패는 던지지 않는다. 심박과 알림은 이미 처리됐고 주소는 비어도 된다. 좌표는 로그에 남기지 않는다.
+     */
+    public void fillEmergencyAddress(Long memberId, LocalDateTime measuredAt) {
+        try {
+            if (heartRateEmergencyRepository.existsByMemberIdAndMeasuredAtGreaterThanEqualAndMeasuredAtLessThan(
+                    memberId, measuredAt.minus(EMERGENCY_SITUATION_GAP), measuredAt)) {
+                return;
+            }
+            HeartRateEmergency emergency =
+                    heartRateEmergencyRepository.findByMemberIdAndMeasuredAt(memberId, measuredAt).orElse(null);
+            if (emergency == null || emergency.getLocation() != null) {
+                return;
+            }
+            SeniorLocation location = seniorLocationRepository.findBySeniorId(memberId).orElse(null);
+            if (location == null || !takenNear(location, measuredAt)) {
+                return;
+            }
+            geocodingService.findAddress(location.getLatitude(), location.getLongitude()).ifPresent(address -> {
+                emergency.assignLocation(address);
+                heartRateEmergencyRepository.save(emergency);
+            });
+        } catch (RuntimeException e) {
+            meterRegistry.counter("heart.emergency.address.failed").increment();
+            log.warn("위급 주소 채우기 실패, 주소 없이 둔다: memberId={}, type={}",
+                    memberId, e.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean takenNear(SeniorLocation location, LocalDateTime measuredAt) {
+        // 위급 시각은 워치가 잰 기기 시각이라 위치도 앱이 잰 기기 시각과 비교한다. 순서 시각(min(기기, 수신))을 쓰면
+        // 기기 시계가 앞선 만큼 두 시각이 어긋난다.
+        LocalDateTime takenAt = location.getUpdatedAt();
+        Long takenAtMs = location.displayMeasuredAtMs();
+        if (takenAtMs != null) {
+            takenAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(takenAtMs), HEART_RATE_ZONE);
+        }
+        if (takenAt == null) {
+            return false;
+        }
+        return Duration.between(takenAt, measuredAt).abs().compareTo(EMERGENCY_LOCATION_MAX_SKEW) <= 0;
     }
 }

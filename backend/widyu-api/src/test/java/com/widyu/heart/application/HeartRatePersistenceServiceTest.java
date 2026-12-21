@@ -3,6 +3,7 @@ package com.widyu.heart.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
@@ -19,13 +20,17 @@ import com.widyu.heart.HeartRateStatus;
 import com.widyu.heart.dto.request.HeartRateSingleRequest;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
+import com.widyu.goal.addressbookmark.application.GeocodingService;
 import com.widyu.heart.repository.HeartRateLatestResultWriter;
+import com.widyu.location.SeniorLocation;
+import com.widyu.location.realtime.repository.SeniorLocationRepository;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.MemberRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,6 +55,8 @@ class HeartRatePersistenceServiceTest {
     @Mock private DecisionRecordRepository decisionRecordRepository;
     @Mock private HeartRateEmergencyNotificationService emergencyNotificationService;
     @Spy private MeterRegistry meterRegistry = new SimpleMeterRegistry();
+    @Mock private SeniorLocationRepository seniorLocationRepository;
+    @Mock private GeocodingService geocodingService;
 
     @InjectMocks
     private HeartRatePersistenceService heartRatePersistenceService;
@@ -236,5 +243,105 @@ class HeartRatePersistenceServiceTest {
                 .hrAccuracy("HIGH")
                 .reason("연속 3회 임계 초과")
                 .build();
+    }
+
+    @Test
+    @DisplayName("위급상황의 첫 감지이고 위급 시각 근처의 최신 위치가 있으면 주소로 바꿔 그 행에 남긴다")
+    void 위급상황_첫_감지면_최신_위치를_주소로_바꿔_남긴다() {
+        // given
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 20, 10, 0);
+        HeartRateEmergency emergency = givenFirstEmergency(measuredAt);
+        given(seniorLocationRepository.findBySeniorId(1L))
+                .willReturn(Optional.of(locationAt(measuredAt.minusMinutes(1))));
+        given(geocodingService.findAddress(37.5, 127.0)).willReturn(Optional.of("서울 강남구 테헤란로 1"));
+
+        // when
+        heartRatePersistenceService.fillEmergencyAddress(1L, measuredAt);
+
+        // then
+        assertThat(emergency.getLocation()).isEqualTo("서울 강남구 테헤란로 1");
+        then(heartRateEmergencyRepository).should().save(emergency);
+    }
+
+    @Test
+    @DisplayName("5분 안에 앞 위급이 있으면 같은 위급상황이라 카카오를 부르지 않는다")
+    void 같은_위급상황의_뒤_감지는_주소를_채우지_않는다() {
+        // given
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 20, 10, 0);
+        given(heartRateEmergencyRepository.existsByMemberIdAndMeasuredAtGreaterThanEqualAndMeasuredAtLessThan(
+                1L, measuredAt.minusMinutes(5), measuredAt)).willReturn(true);
+
+        // when
+        heartRatePersistenceService.fillEmergencyAddress(1L, measuredAt);
+
+        // then
+        then(geocodingService).should(never()).findAddress(anyDouble(), anyDouble());
+    }
+
+    @Test
+    @DisplayName("최신 위치가 위급 시각과 5분 넘게 떨어지면 그때 위치가 아니라 주소를 비운다")
+    void 위급_시각과_먼_위치는_쓰지_않는다() {
+        // given
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 20, 10, 0);
+        HeartRateEmergency emergency = givenFirstEmergency(measuredAt);
+        given(seniorLocationRepository.findBySeniorId(1L))
+                .willReturn(Optional.of(locationAt(measuredAt.plusMinutes(5).plusSeconds(1))));
+
+        // when
+        heartRatePersistenceService.fillEmergencyAddress(1L, measuredAt);
+
+        // then
+        assertThat(emergency.getLocation()).isNull();
+        then(geocodingService).should(never()).findAddress(anyDouble(), anyDouble());
+    }
+
+    @Test
+    @DisplayName("카카오 호출이 실패해도 예외를 내지 않고 주소를 비운다")
+    void 카카오_실패는_던지지_않는다() {
+        // given
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 20, 10, 0);
+        HeartRateEmergency emergency = givenFirstEmergency(measuredAt);
+        given(seniorLocationRepository.findBySeniorId(1L)).willReturn(Optional.of(locationAt(measuredAt)));
+        given(geocodingService.findAddress(37.5, 127.0)).willThrow(new IllegalStateException("timeout"));
+
+        // when & then
+        assertThatCode(() -> heartRatePersistenceService.fillEmergencyAddress(1L, measuredAt))
+                .doesNotThrowAnyException();
+        assertThat(emergency.getLocation()).isNull();
+        assertThat(meterRegistry.counter("heart.emergency.address.failed").count()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("위치 시각은 순서 시각이 아니라 앱이 잰 기기 시각으로 위급 시각과 비교한다")
+    void 위치_시각은_기기_시각으로_비교한다() {
+        // given: 기기 시계가 6분 앞서 순서 시각(min(기기, 수신))은 수신 시각이 됐다. 위급 시각도 같은 기기 시계다.
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 20, 10, 6);
+        HeartRateEmergency emergency = givenFirstEmergency(measuredAt);
+        long deviceMs = measuredAt.atZone(ZoneId.of("Asia/Seoul")).toInstant().toEpochMilli();
+        long receivedMs = deviceMs - 6 * 60 * 1000;
+        given(seniorLocationRepository.findBySeniorId(1L)).willReturn(Optional.of(
+                SeniorLocation.of(1L, 37.5, 127.0, receivedMs, deviceMs, receivedMs)));
+        given(geocodingService.findAddress(37.5, 127.0)).willReturn(Optional.of("서울 강남구 테헤란로 1"));
+
+        // when
+        heartRatePersistenceService.fillEmergencyAddress(1L, measuredAt);
+
+        // then
+        assertThat(emergency.getLocation()).isEqualTo("서울 강남구 테헤란로 1");
+    }
+
+    private HeartRateEmergency givenFirstEmergency(LocalDateTime measuredAt) {
+        Member member = Member.createMember(MemberType.SENIOR, "시니어", "01012345678");
+        HeartRateEmergency emergency = HeartRateEmergency.of(member, 180, measuredAt, null);
+        given(heartRateEmergencyRepository.existsByMemberIdAndMeasuredAtGreaterThanEqualAndMeasuredAtLessThan(
+                1L, measuredAt.minusMinutes(5), measuredAt)).willReturn(false);
+        given(heartRateEmergencyRepository.findByMemberIdAndMeasuredAt(1L, measuredAt))
+                .willReturn(Optional.of(emergency));
+        return emergency;
+    }
+
+    private static SeniorLocation locationAt(LocalDateTime takenAt) {
+        long takenAtMs = takenAt.atZone(ZoneId.of("Asia/Seoul")).toInstant().toEpochMilli();
+        return SeniorLocation.of(1L, 37.5, 127.0, takenAtMs);
     }
 }

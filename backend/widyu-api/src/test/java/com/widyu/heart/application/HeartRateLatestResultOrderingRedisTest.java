@@ -17,7 +17,9 @@ import com.widyu.heart.HeartRateStatus;
 import com.widyu.heart.application.HeartRateAnomalyDetector.DetectionResult;
 import com.widyu.heart.dto.request.HeartRateMeasurement;
 import com.widyu.heart.dto.request.HeartRateSingleRequest;
+import com.widyu.goal.addressbookmark.application.GeocodingService;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
+import com.widyu.location.realtime.repository.SeniorLocationRepository;
 import com.widyu.heart.repository.HeartRateEventRepository;
 import com.widyu.heart.repository.HeartRateRedisFixture;
 import com.widyu.member.Member;
@@ -230,7 +232,9 @@ class HeartRateLatestResultOrderingRedisTest {
                 memberRepository,
                 mock(DecisionRecordRepository.class),
                 mock(HeartRateEmergencyNotificationService.class),
-                new SimpleMeterRegistry());
+                new SimpleMeterRegistry(),
+                mock(SeniorLocationRepository.class),
+                mock(GeocodingService.class));
     }
 
     private static LocalDateTime latestMeasuredAt(HeartRateRedisFixture redis, Long memberId) {

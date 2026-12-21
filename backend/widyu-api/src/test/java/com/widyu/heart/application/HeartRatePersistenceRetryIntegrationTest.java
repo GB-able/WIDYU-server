@@ -47,6 +47,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import com.widyu.goal.addressbookmark.application.GeocodingService;
+import com.widyu.location.realtime.repository.SeniorLocationRepository;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -95,6 +97,8 @@ class HeartRatePersistenceRetryIntegrationTest {
     @MockBean private FcmOutboxDispatcher dispatcher;
     @MockBean private MemberUtil memberUtil;
     @MockBean private HeartRateEmergencyNotificationService emergencyNotificationService;
+    @MockBean private SeniorLocationRepository seniorLocationRepository;
+    @MockBean private GeocodingService geocodingService;
 
     @AfterEach
     void cleanup() {

@@ -209,7 +209,8 @@ public interface HeartRateDocs {
                     `emergencyHistory`는 위급 보관 기간(180일) 전체 이력이라 사이클과 무관하게 항상 반환됩니다.
                     **`events` 한 줄은 위급상황 한 번입니다.** 앞 감지와 5분 넘게 떨어지면 새 위급상황으로 나누고
                     (그래프 사이클과 같은 규칙), 최신 위급상황이 먼저 옵니다. 한 줄의 `heartRate`·`measuredAt`·`location`은
-                    그 위급상황의 첫 감지 값입니다. 워치 묶음으로 들어온 위급은 주소가 없어 `location`이 null입니다.
+                    그 위급상황의 첫 감지 값입니다. `location`은 위급이 시작될 때 서버가 어르신 최신 위치를 주소로 바꿔 남긴 값이고,
+                    위급 시각 앞뒤 5분 안에 받은 위치가 없거나 주소 변환이 실패하면 null입니다. null이면 주소 줄을 숨깁니다.
                     `emergencyCount`는 위급상황 수입니다.
                     `emergencyHistory.totalDuration`은 **위급상황마다 첫 감지부터 마지막 감지까지 이어진 시간을 더한 분**이며
                     분 단위로 올림합니다(55초면 1). 단발 감지만 있으면 0입니다.

@@ -33,6 +33,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import com.widyu.goal.addressbookmark.application.GeocodingService;
+import com.widyu.location.realtime.repository.SeniorLocationRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -68,6 +70,8 @@ class HeartRateLatestWriteFailureTest {
     @MockBean private DegradedEmergencyAlertService degradedEmergencyAlertService;
     @MockBean private SensorProperties sensorProperties;
     @MockBean private HeartRateEmergencyNotificationService emergencyNotificationService;
+    @MockBean private SeniorLocationRepository seniorLocationRepository;
+    @MockBean private GeocodingService geocodingService;
 
     @Test
     @DisplayName("Redis 최신값 쓰기가 실패해도 단건 위급 심박을 저장하고 커밋 뒤 위급 사건을 연다")

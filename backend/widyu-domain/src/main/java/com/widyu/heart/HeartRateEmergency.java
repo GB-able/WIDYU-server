@@ -64,4 +64,12 @@ public class HeartRateEmergency extends BaseTimeEntity {
                 .location(location)
                 .build();
     }
+
+    /** 위급 당시 주소를 나중에 채운다(#1287). 이미 있는 주소는 바꾸지 않는다. */
+    public void assignLocation(String location) {
+        if (this.location != null) {
+            return;
+        }
+        this.location = location;
+    }
 }

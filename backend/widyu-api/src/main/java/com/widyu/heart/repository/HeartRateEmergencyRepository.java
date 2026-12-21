@@ -18,6 +18,12 @@ public interface HeartRateEmergencyRepository extends JpaRepository<HeartRateEme
 
     boolean existsByMemberIdAndMeasuredAt(Long memberId, LocalDateTime measuredAt);
 
+    Optional<HeartRateEmergency> findByMemberIdAndMeasuredAt(Long memberId, LocalDateTime measuredAt);
+
+    /** 구간 {@code [from, to)} 안에 위급이 있는지. 위급상황의 첫 감지인지 가릴 때 쓴다(#1287). */
+    boolean existsByMemberIdAndMeasuredAtGreaterThanEqualAndMeasuredAtLessThan(
+            Long memberId, LocalDateTime from, LocalDateTime to);
+
     long countByMemberId(Long memberId);
     long countByMeasuredAtAfter(LocalDateTime measuredAt);
 }

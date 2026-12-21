@@ -53,4 +53,4 @@ ADR-0017은 심박을 1초 단건(`/app/heart-rate/send-single`)으로 받아 AI
 - 단건 경로(`/app/heart-rate/send-single`) 제거는 앱 전환 확인 뒤 별도 이슈.
 - 지연 분포 계산과 재전송 제외 집계는 B9 내보내기에서.
 - 심박 스트림이 IMU와 같은 `clock_mapping`을 쓸 수 있는지(코드-10)는 FE 확인 대기. 서버는 받은 `clock`을 그대로 등록만 한다.
-- `HeartRateEmergency.location`은 배치에 주소가 없어 null이 된다. 위급 알림에 주소가 필요하면 별도 조회 경로가 필요하다.
+- `HeartRateEmergency.location`은 배치에 주소가 없어 null이 된다. 위급 알림에 주소가 필요하면 별도 조회 경로가 필요하다. (후속 #1287: 위급상황 첫 감지 행에 서버가 최신 위치를 카카오로 주소로 바꿔 채운다.)
