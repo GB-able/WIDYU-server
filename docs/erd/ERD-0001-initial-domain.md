@@ -896,6 +896,9 @@ erDiagram
 | `sensor_dropped_range` | `idx_sensor_dropped_range_member_time` | `(member_id, ts_ms)` | 참가자별 시각순 조회 |
 | `activity_window` | UK `uk_activity_window_member_start` | `(member_id, window_start_ms)` | 5초 구간 멱등 키이자 심박 시각 범위 조회 (LLD-0138) |
 | `heart_baseline` | UK `uk_heart_baseline_member_period` | `(member_id, period)` | 회원별 낮, 밤 본인 기준 한 행씩. AI 요청마다 회원 기준 조회 (LLD-0208) |
+| `sensor_batch` | `idx_sensor_batch_object` | `(sensor_object_id)` | 묶음 객체를 가리키는 행 조회 (LLD-0228) |
+| `sensor_object` | `idx_sensor_object_member` | `(member_id)` | 탈퇴 삭제의 객체 키 조회 (LLD-0228) |
+| `sensor_object` | `idx_sensor_object_uploaded` | `(uploaded_at_ms)` | 올리는 중인 객체 조회 (LLD-0228) |
 | `sensor_batch_rejection` | `idx_sensor_batch_rejection_member_time` | `(member_id, received_at_ms)` | 회원별 거절 기록 수신 시각순 조회 (LLD-0128) |
 | `clock_mapping` | UK `uk_clock_mapping_id` | `(clock_mapping_id)` | 한 식별자의 다섯 값은 불변. 다르면 409 (LLD-0044) |
 | `clock_mapping` | `idx_clock_mapping_device` | `(device_id)` | 기기별 매핑 조회 |
@@ -981,6 +984,7 @@ erDiagram
 
 | 날짜 | 테이블 | 변경 내용 | DDL |
 |------|--------|-----------|-----|
+| 2026-12-24 | `sensor_object`, `sensor_batch_raw`, `sensor_batch` | `sensor_object`(여러 묶음의 원문을 담은 S3 객체 목록), `sensor_batch_raw`(S3에 올리기 전 원문 `MEDIUMBLOB`, PK는 `sensor_batch_id`) 신규 테이블. `sensor_batch`에 `sensor_object_id BIGINT NULL`, `object_offset INT NULL` 추가 (LLD-0228). 묶음 전용 객체가 없는 행의 `s3_key`는 빈 문자열이다. FK는 두지 않는다 | `db/migration/V25__sensor_raw_bundle.sql` |
 | 2026-12-13 | `fall_impact`, `decision_record` | `fall_impact` 신규 테이블 (LLD-0221). 서버가 워치 가속에서 찾은 충격 한 사건(충격 초 범위, 가장 센 초와 크기, `status` VARCHAR `PENDING`/`CALLED`/`LATE`, 부른 시각, 충격 뒤 10초 가속 도착 여부). `decision_record`에 낙상 행 근거 `fall_peak_ms`, `fall_post_ready` 추가(심박 행과 기존 행은 NULL) | `db/migration/V21__fall_impact.sql` |
 | 2026-12-13 | `study_participation`, `study_participation_history` | `ended_on DATE NULL` 추가 (LLD-0226). 실증 참여를 마친 날(한국 날짜)과 그 이력. 보관 정리는 이 날에서 1년이 지난 참여를 참가자로 보지 않는다. 기존 행 NULL | `db/migration/V22__study_participation_ended_on.sql` |
 | 2026-11-30 | `heart_baseline` | 신규 테이블 (LLD-0208). 회원별 낮, 밤(`period` VARCHAR) 평소 심박(`usual_bpm`), 변동 폭(`spread_bpm`), 기준이 선 날짜(`established_on`, 서기 전 NULL). AI가 계산해 응답으로 준 값을 저장한다 | `db/migration/V17__heart_baseline.sql` |
