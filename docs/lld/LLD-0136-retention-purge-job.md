@@ -66,7 +66,7 @@
 | `retention.purge.enabled` | `true` (`RETENTION_PURGE_ENABLED`) | 1 | `false`면 스케줄러 빈을 만들지 않는다. 건수 조회가 DB에 부담이 되면 끈다 |
 | `retention.purge.cron` | `0 30 3 * * *` (`RETENTION_PURGE_CRON`), `Asia/Seoul` | 1 | 매일 03:30 |
 | `retention.purge.dry-run` | `true` (`RETENTION_PURGE_DRY_RUN`) | 2 | `true`면 지우지 않고 지울 건수만 기록한다. 키가 빠져도 `true`다 |
-| `retention.purge.max-rows-per-table` | `300000` (`RETENTION_PURGE_MAX_ROWS_PER_TABLE`) | 2 | 하룻밤 테이블당 상한. 닿으면 그 테이블을 멈추고 다음 날 이어서 지운다 |
+| `retention.purge.max-rows-per-table` | `5000000` (`RETENTION_PURGE_MAX_ROWS_PER_TABLE`) | 2 | 하룻밤 테이블당 상한. 닿으면 그 테이블을 멈추고 다음 날 이어서 지운다. 처음 값은 30만이었고 [LLD-0229](LLD-0229-retention-purge-nightly-cap.md)(#1302)에서 올렸다 |
 
 한 묶음의 크기(1,000건)는 설정으로 두지 않고 코드 상수(`RetentionPurgeService.CHUNK_SIZE`)로 둔다. 바꿀 이유가 없고, 3단계 S3 `DeleteObjects` 한 번의 상한도 1,000이다.
 
@@ -350,7 +350,7 @@ S3 권한: `DeleteObjects`는 키마다 `s3:DeleteObject` 권한을 본다. 탈�
 
 #### 8.2.1 개발 서버 1단계 기록 (2026-12-01 읽기 전용 확인)
 
-2026-11-13부터 12-01까지 19번 실행됐고 실패 기록은 없다. 12-01 03:30 실행의 대상 건수는 `fcm_outbox` 1,097, `heart_rate_event` 131,717, `sensor_batch` 547,669, `location_fix` 42,214이고 나머지 7개는 0이다. 삭제 처리를 마치지 않은 `study_participation`이 0명이라 모든 테이블의 `exempt_rows`가 0이다. **현장 시험 데모 계정(LLD-0108의 센서 시험 회원)의 자료를 남겨야 한다면 `dry-run=false` 전에 참가자로 등록해야 한다.** 그렇지 않으면 첫 실행에서 `heart_rate_event` 13만 건과 `location_fix` 4만 건이 지워진다. 3단계 배포 뒤에는 `sensor_batch` 54만여 건과 그 S3 원문도 지워진다. 하룻밤 상한(30만)에 닿아 이틀에 걸친다.
+2026-11-13부터 12-01까지 19번 실행됐고 실패 기록은 없다. 12-01 03:30 실행의 대상 건수는 `fcm_outbox` 1,097, `heart_rate_event` 131,717, `sensor_batch` 547,669, `location_fix` 42,214이고 나머지 7개는 0이다. 삭제 처리를 마치지 않은 `study_participation`이 0명이라 모든 테이블의 `exempt_rows`가 0이다. **현장 시험 데모 계정(LLD-0108의 센서 시험 회원)의 자료를 남겨야 한다면 `dry-run=false` 전에 참가자로 등록해야 한다.** 그렇지 않으면 첫 실행에서 `heart_rate_event` 13만 건과 `location_fix` 4만 건이 지워진다. 3단계 배포 뒤에는 `sensor_batch` 54만여 건과 그 S3 원문도 지워진다. 하룻밤 상한(당시 30만)에 닿아 이틀에 걸친다. 상한을 500만으로 올린 뒤(LLD-0229)에는 첫 밤에 모두 지워진다.
 
 ### 8.3 AWS 콘솔에서 사용자가 확인할 항목 (1-3)
 
@@ -385,7 +385,7 @@ S3 권한: `DeleteObjects`는 키마다 `s3:DeleteObject` 권한을 본다. 탈�
 - [ ] 5. 위치 원본을 30일에 지우면 위치 수집 사실의 확인자료가 사라진다. 위치정보법의 확인자료 6개월 이상 보존이 수집 사실에도 적용되면, 좌표 없이 회원과 날짜별 수집 건수만 남기는 표가 필요하다.
 - [ ] 6. 인덱스 행이 없는 S3 고아 객체(`sensor/` 경합 패자, 실패한 업로드)를 어떻게 찾을 것인가. S3 인벤토리와 DB를 대조하는 일회성 점검을 할 것인가.
 - [ ] 7. `device_event`(LLD-0129, 기기 상태가 바뀐 시각)는 처리방침 보관 표에 없다. 「기기 연결 상태 90일」에 넣을 것인가. **1단계: 세지 않는다.**
-- [ ] 8. 첫 실행 상한. 30만 행으로 며칠에 나눠 지울 것인가, 운영자가 한 번만 상한을 올릴 것인가. **2단계: 기본 30만 행, `RETENTION_PURGE_MAX_ROWS_PER_TABLE`로 바꿀 수 있다.** 2단계 표는 개발 서버 기준 첫 실행에서 상한에 닿지 않는다. 3단계 뒤에는 `sensor_batch`(54만여 행)가 첫 밤에 상한에 닿아 이틀에 걸쳐 지워진다(8.2.1절).
+- [ ] 8. 첫 실행 상한. 30만 행으로 며칠에 나눠 지울 것인가, 운영자가 한 번만 상한을 올릴 것인가. **2단계: 기본 30만 행, `RETENTION_PURGE_MAX_ROWS_PER_TABLE`로 바꿀 수 있다.** 2단계 표는 개발 서버 기준 첫 실행에서 상한에 닿지 않는다. 3단계 뒤에는 `sensor_batch`(54만여 행)가 첫 밤에 상한에 닿아 이틀에 걸쳐 지워진다(8.2.1절). **#1302: 기본 500만 행으로 올려 첫 실행을 나누지 않는다(LLD-0229). 첫 실행만 나누고 싶으면 그날만 환경변수로 낮춘다.**
 - [ ] 9. RDS 자동 백업 보관 기간과 수동 스냅샷 정책(ADR-0043 후속 5번).
 
 ## 10. 참고
