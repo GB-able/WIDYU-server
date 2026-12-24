@@ -551,6 +551,52 @@ class RetentionPurgeRepositoryTest {
     }
 
     @Test
+    @DisplayName("묶음 객체는 가리키는 묶음이 모두 지워진 뒤에만 고르고 참가자의 객체는 남긴다")
+    void 묶음_객체는_가리키는_묶음이_모두_지워진_뒤에만_고른다() {
+        // given: 기간이 지난 객체 하나에 기간이 지난 묶음과 남은 묶음이 함께 있다
+        RetentionTarget batchTarget = RetentionTarget.SENSOR_BATCH;
+        RetentionTarget objectTarget = RetentionTarget.SENSOR_OBJECT;
+        LocalDateTime cutoff = objectTarget.cutoff(NOW);
+        Member participant = entityManager.persist(senior("01011110012"));
+        Member ordinary = entityManager.persist(senior("01011110013"));
+        entityManager.persist(activeParticipation(participant, "part-0006"));
+        persistSensorBatch(ordinary, "01KAAAAAAAAAAAAAAAAAAAAAA1", cutoff.minusDays(2));
+        persistSensorBatch(ordinary, "01KAAAAAAAAAAAAAAAAAAAAAA2", cutoff.plusSeconds(1));
+        jdbcTemplate.update("INSERT INTO sensor_batch_raw (sensor_batch_id, payload)"
+                + " SELECT sensor_batch_id, X'00' FROM sensor_batch");
+        Long shared = persistSensorObject(ordinary, "sensor/shared.bin.gz", cutoff.minusSeconds(2));
+        jdbcTemplate.update("UPDATE sensor_batch SET sensor_object_id = ?, s3_key = ''", shared);
+        Long unreferenced = persistSensorObject(ordinary, "sensor/unreferenced.bin.gz", cutoff.minusSeconds(1));
+        persistSensorObject(participant, "sensor/participant.bin.gz", cutoff.minusSeconds(1));
+        persistSensorObject(ordinary, "sensor/fresh.bin.gz", cutoff);
+
+        // when
+        long batchBound = retentionPurgeRepository.findBoundary(batchTarget, cutoff);
+        List<TargetObject> batches =
+                retentionPurgeRepository.findTargetObjects(batchTarget, batchBound, cutoff, NOW, 0L, 1000);
+        retentionPurgeRepository.deleteByIds(batchTarget, batches.stream().map(TargetObject::id).toList(),
+                batchBound, cutoff, NOW);
+        long bound = retentionPurgeRepository.findBoundary(objectTarget, cutoff);
+        List<TargetObject> partly =
+                retentionPurgeRepository.findTargetObjects(objectTarget, bound, cutoff, NOW, 0L, 1000);
+        long deletedWhileReferenced =
+                retentionPurgeRepository.deleteByIds(objectTarget, List.of(shared), bound, cutoff, NOW);
+        long stagedLeft = rows("sensor_batch_raw");
+        jdbcTemplate.update("DELETE FROM sensor_batch");
+        List<TargetObject> all =
+                retentionPurgeRepository.findTargetObjects(objectTarget, bound, cutoff, NOW, 0L, 1000);
+
+        // then
+        assertThat(batches).extracting(TargetObject::objectKey).containsExactly("");
+        assertThat(stagedLeft).isEqualTo(1);
+        assertThat(partly).containsExactly(new TargetObject(unreferenced, "sensor/unreferenced.bin.gz"));
+        assertThat(deletedWhileReferenced).isZero();
+        assertThat(all).extracting(TargetObject::objectKey)
+                .containsExactly("sensor/shared.bin.gz", "sensor/unreferenced.bin.gz");
+        assertThat(retentionPurgeRepository.countExempt(objectTarget, bound, cutoff, NOW)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("고른 PK를 지울 때 조건을 다시 걸어 고른 뒤 참가자가 된 회원과 기간 안의 행은 남긴다")
     void 고른_PK를_지울_때_조건을_다시_걸어_고른_뒤_참가자가_된_회원과_기간_안의_행은_남긴다() {
         // given
@@ -682,6 +728,12 @@ class RetentionPurgeRepositoryTest {
 
     private void persistSensorBatch(Member member, String batchId, LocalDateTime createdAt) {
         persistWithCreatedAt(sensorBatch(member, batchId), "sensor_batch", "sensor_batch_id", createdAt);
+    }
+
+    private Long persistSensorObject(Member member, String objectKey, LocalDateTime createdAt) {
+        jdbcTemplate.update("INSERT INTO sensor_object (created_at, updated_at, member_id, object_key)"
+                + " VALUES (?, ?, ?, ?)", createdAt, createdAt, member.getId(), objectKey);
+        return jdbcTemplate.queryForObject("SELECT MAX(sensor_object_id) FROM sensor_object", Long.class);
     }
 
     /** 감사 필드는 저장 시각으로 채워지므로 저장 뒤에 서버 생성 시각을 바꾼다. 오래된 행부터 넣어 PK와 시각 순서를 맞춘다. */

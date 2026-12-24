@@ -175,10 +175,11 @@ public class WithdrawnMemberPurgeRepository {
                 member(memberId), String.class);
     }
 
-    /** 센서 원문 S3 키. 인덱스 행이 객체의 유일한 목록이라 행보다 먼저 읽는다(ADR-0030 결정 1). */
+    /** 센서 원문 S3 키. 묶음 전용 객체와 묶음 객체의 유일한 목록이라 행보다 먼저 읽는다(ADR-0030 결정 1). 빈 키는 뺀다. */
     public List<String> sensorObjectKeys(Long memberId) {
         return jdbc.queryForList(
-                "SELECT s3_key FROM sensor_batch WHERE member_id = :memberId AND s3_key IS NOT NULL",
+                "SELECT s3_key FROM sensor_batch WHERE member_id = :memberId AND s3_key <> ''"
+                        + " UNION ALL SELECT object_key FROM sensor_object WHERE member_id = :memberId",
                 member(memberId), String.class);
     }
 

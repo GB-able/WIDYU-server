@@ -36,8 +36,18 @@ public enum RetentionTarget {
                     + " WHERE notification_id IS NOT NULL)", null),
     HEART_RATE_EVENT("heart_rate_event", "heart_rate_event_id", "created_at", Period.ofDays(30),
             null, Refs.MEMBER_IS_PARTICIPANT),
+    /** 아직 S3에 올리지 않은 원문은 딸린 문장으로 함께 지운다(LLD-0228 5.4). */
     SENSOR_BATCH("sensor_batch", "sensor_batch_id", "created_at", Period.ofDays(30),
-            null, Refs.MEMBER_IS_PARTICIPANT),
+            null, Refs.MEMBER_IS_PARTICIPANT,
+            "DELETE FROM sensor_batch_raw WHERE sensor_batch_id IN (:ids)"),
+    /**
+     * 여러 묶음의 원문을 담은 S3 객체(LLD-0228 5.4). 앞 순서 SENSOR_BATCH가 묶음 행을 지운 뒤, 가리키는 행이 남지 않은
+     * 객체만 지운다. NOT EXISTS로 쓰면 MySQL이 인덱스 전체를 훑는 계획을 골라 객체마다 한 번 찾는 식으로 쓴다.
+     */
+    SENSOR_OBJECT("sensor_object", "sensor_object_id", "created_at", Period.ofDays(30),
+            "(SELECT MIN(b.sensor_batch_id) FROM sensor_batch b"
+                    + " WHERE b.sensor_object_id = sensor_object.sensor_object_id) IS NULL",
+            Refs.MEMBER_IS_PARTICIPANT),
     SENSOR_DROPPED_RANGE("sensor_dropped_range", "sensor_dropped_range_id", "created_at", Period.ofDays(30),
             null, Refs.MEMBER_IS_PARTICIPANT),
     /** 위급 알림에 붙은 좌표의 식별 방법이 정해질 때까지 reason='incident' 행은 세지 않는다(LLD-0136 9절 1번). */
@@ -149,12 +159,15 @@ public enum RetentionTarget {
     }
 
     /**
-     * 행이 가리키는 S3 원문 키 칸. 없으면 null. {@code sensor_batch}는 인덱스 행이 원문의 유일한 목록이라
-     * 원문을 먼저 지우고 성공한 키의 행만 지운다(LLD-0136 5.5).
+     * 행이 가리키는 S3 원문 키 칸. 없으면 null. 두 표는 행이 객체의 유일한 목록이라 원문을 먼저 지우고 성공한 키의
+     * 행만 지운다(LLD-0136 5.5). {@code sensor_batch}의 빈 키는 전용 객체가 없다는 뜻이다.
      */
     public String objectKeyColumn() {
         if (this == SENSOR_BATCH) {
             return "s3_key";
+        }
+        if (this == SENSOR_OBJECT) {
+            return "object_key";
         }
         return null;
     }

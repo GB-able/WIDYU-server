@@ -90,7 +90,11 @@ public enum WithdrawnMemberPurgeStep {
     SENSOR_DROPPED_RANGE("sensor_dropped_range", "member_id = :memberId"),
     SENSOR_BATCH_REJECTION("sensor_batch_rejection", "member_id = :memberId"),
     LOCATION_FIX("location_fix", "member_id = :memberId"),
+    // S3에 올리기 전 원문은 묶음 행으로만 회원을 알 수 있어 먼저 지운다. 묶음 객체의 키는 지우기 전에 읽는다(LLD-0228 5.4).
+    SENSOR_BATCH_RAW("sensor_batch_raw",
+            "sensor_batch_id IN (SELECT sensor_batch_id FROM sensor_batch WHERE member_id = :memberId)"),
     SENSOR_BATCH("sensor_batch", "member_id = :memberId"),
+    SENSOR_OBJECT("sensor_object", "member_id = :memberId"),
 
     // 실증 회차와 참여 기록. 회차가 참여 기록을, 배정, 마커가 회차를 가리키므로 이 순서다.
     // 기기 단위 시계 매핑(clock_mapping)은 다른 회차와 함께 쓰므로 지우지 않는다.

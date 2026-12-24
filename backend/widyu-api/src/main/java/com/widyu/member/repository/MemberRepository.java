@@ -92,6 +92,7 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
             + "OR EXISTS (SELECT 1 FROM heart_rate_emergency WHERE member_id = :memberId) "
             + "OR EXISTS (SELECT 1 FROM activity_window WHERE member_id = :memberId) "
             + "OR EXISTS (SELECT 1 FROM sensor_batch WHERE member_id = :memberId) "
+            + "OR EXISTS (SELECT 1 FROM sensor_object WHERE member_id = :memberId) "
             + "OR EXISTS (SELECT 1 FROM sensor_batch_rejection WHERE member_id = :memberId) "
             + "OR EXISTS (SELECT 1 FROM sensor_dropped_range WHERE member_id = :memberId) "
             + "OR EXISTS (SELECT 1 FROM device_heartbeat WHERE member_id = :memberId) "
