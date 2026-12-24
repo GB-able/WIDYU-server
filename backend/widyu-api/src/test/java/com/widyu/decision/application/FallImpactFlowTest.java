@@ -23,8 +23,10 @@ import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.sensor.SensorBatch;
+import com.widyu.sensor.application.SensorRawReader;
 import com.widyu.sensor.dto.request.SensorBatchRequest;
 import com.widyu.sensor.repository.SensorBatchRepository;
+import com.widyu.sensor.repository.SensorRawRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -294,7 +296,8 @@ class FallImpactFlowTest {
                 new SensorProperties.FallAi(true, "", "/api/fall", 300, 15, 60, 300, "widyu-server", "abstain-v1"),
                 null, null, null, null);
         return new FallAssessmentService(properties, sensorBatchRepository, mocks.heartRates, mocks.deviceEvents,
-                fallImpactRepository, memberRepository, mocks.client, mocks.decisions, mocks.incidents, mocks.s3,
+                fallImpactRepository, memberRepository, mocks.client, mocks.decisions, mocks.incidents,
+                new SensorRawReader(mocks.s3, mock(SensorRawRepository.class)),
                 new ObjectMapper(), transactionManager, mocks.meterRegistry,
                 Clock.fixed(Instant.ofEpochMilli(nowMs), ZoneOffset.UTC));
     }

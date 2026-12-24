@@ -8,7 +8,6 @@ import com.widyu.decision.FallImpact;
 import com.widyu.decision.repository.FallImpactRepository;
 import com.widyu.device.DeviceEvent;
 import com.widyu.device.repository.DeviceEventRepository;
-import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.heart.HeartRateEvent;
 import com.widyu.heart.repository.HeartRateEventRepository;
@@ -16,6 +15,7 @@ import com.widyu.incident.IncidentKind;
 import com.widyu.incident.application.IncidentService;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.sensor.SensorBatch;
+import com.widyu.sensor.application.SensorRawReader;
 import com.widyu.sensor.dto.request.SensorBatchRequest;
 import com.widyu.sensor.repository.SensorBatchRepository;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -91,7 +91,7 @@ public class FallAssessmentService {
     private final FallAssessmentClient fallAssessmentClient;
     private final DecisionRecordPersistenceService decisionRecordPersistenceService;
     private final IncidentService incidentService;
-    private final S3Service s3Service;
+    private final SensorRawReader sensorRawReader;
     private final ObjectMapper objectMapper;
     private final PlatformTransactionManager transactionManager;
     private final MeterRegistry meterRegistry;
@@ -104,11 +104,11 @@ public class FallAssessmentService {
             HeartRateEventRepository heartRateEventRepository, DeviceEventRepository deviceEventRepository,
             FallImpactRepository fallImpactRepository, MemberRepository memberRepository,
             FallAssessmentClient fallAssessmentClient, DecisionRecordPersistenceService decisionRecordPersistenceService,
-            IncidentService incidentService, S3Service s3Service, ObjectMapper objectMapper,
+            IncidentService incidentService, SensorRawReader sensorRawReader, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, MeterRegistry meterRegistry) {
         this(sensorProperties, sensorBatchRepository, heartRateEventRepository, deviceEventRepository,
                 fallImpactRepository, memberRepository, fallAssessmentClient, decisionRecordPersistenceService,
-                incidentService, s3Service, objectMapper, transactionManager, meterRegistry, Clock.systemUTC());
+                incidentService, sensorRawReader, objectMapper, transactionManager, meterRegistry, Clock.systemUTC());
     }
 
     FallAssessmentService(
@@ -116,7 +116,7 @@ public class FallAssessmentService {
             HeartRateEventRepository heartRateEventRepository, DeviceEventRepository deviceEventRepository,
             FallImpactRepository fallImpactRepository, MemberRepository memberRepository,
             FallAssessmentClient fallAssessmentClient, DecisionRecordPersistenceService decisionRecordPersistenceService,
-            IncidentService incidentService, S3Service s3Service, ObjectMapper objectMapper,
+            IncidentService incidentService, SensorRawReader sensorRawReader, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, MeterRegistry meterRegistry, Clock clock) {
         this.sensorProperties = sensorProperties;
         this.sensorBatchRepository = sensorBatchRepository;
@@ -127,7 +127,7 @@ public class FallAssessmentService {
         this.fallAssessmentClient = fallAssessmentClient;
         this.decisionRecordPersistenceService = decisionRecordPersistenceService;
         this.incidentService = incidentService;
-        this.s3Service = s3Service;
+        this.sensorRawReader = sensorRawReader;
         this.objectMapper = objectMapper;
         this.transactionManager = transactionManager;
         this.meterRegistry = meterRegistry;
@@ -359,16 +359,16 @@ public class FallAssessmentService {
         return body;
     }
 
-    /** 묶음마다 S3 원문을 한 번 읽어 창 안의 가속과 기압을 시각순으로 잇는다. 같은 시각 표본(재전송 계보)은 처음 하나만 둔다. */
+    /** 창과 겹치는 묶음의 원문을 한 번에 읽어 창 안의 가속과 기압을 시각순으로 잇는다. 같은 시각 표본(재전송 계보)은 처음 하나만 둔다. */
     private Window readWindow(List<SensorBatch> inputs, long windowStartMs, long windowEndMs) {
         List<TimedValue> acc = new ArrayList<>();
         List<TimedValue> baro = new ArrayList<>();
         Double requestedFrequency = null;
-        for (SensorBatch input : inputs) {
-            if (input.getAccN() == null) {
-                continue;
-            }
-            JsonNode root = readPayload(input);
+        List<SensorBatch> accInputs = inputs.stream().filter(input -> input.getAccN() != null).toList();
+        List<byte[]> payloads = sensorRawReader.read(accInputs, Runnable::run);
+        for (int index = 0; index < accInputs.size(); index++) {
+            SensorBatch input = accInputs.get(index);
+            JsonNode root = parse(payloads.get(index));
             JsonNode accAxis = root.get("acc");
             if (accAxis == null || accAxis.isNull()) {
                 continue;
@@ -389,9 +389,9 @@ public class FallAssessmentService {
         return new Window(accBody, series(baro, "hpa"), uniqueCount(acc));
     }
 
-    private JsonNode readPayload(SensorBatch input) {
+    private JsonNode parse(byte[] payload) {
         try {
-            return objectMapper.readTree(s3Service.downloadBytes(input.getS3Key()));
+            return objectMapper.readTree(payload);
         } catch (IOException e) {
             throw new IllegalStateException("fall input payload is invalid", e);
         }

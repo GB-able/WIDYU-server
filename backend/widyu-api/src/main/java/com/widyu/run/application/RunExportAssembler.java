@@ -8,7 +8,6 @@ import com.widyu.device.DeviceHeartbeat;
 import com.widyu.device.repository.DeviceHeartbeatRepository;
 import com.widyu.decision.DecisionRecord;
 import com.widyu.decision.repository.DecisionRecordRepository;
-import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.incident.Incident;
 import com.widyu.incident.application.IncidentAlertExportService;
@@ -24,6 +23,7 @@ import com.widyu.run.repository.RunMarkerRepository;
 import com.widyu.sensor.ClockMapping;
 import com.widyu.sensor.SensorBatch;
 import com.widyu.sensor.application.SensorLossDiagnostics;
+import com.widyu.sensor.application.SensorRawReader;
 import com.widyu.sensor.application.SensorLossDiagnostics.CsvFile;
 import com.widyu.sensor.repository.ClockMappingRepository;
 import com.widyu.sensor.repository.SensorBatchRepository;
@@ -99,7 +99,7 @@ public class RunExportAssembler {
     private final ClockMappingRepository clockMappingRepository;
     private final RunDeviceAssignmentRepository runDeviceAssignmentRepository;
     private final RunMarkerRepository runMarkerRepository;
-    private final S3Service s3Service;
+    private final SensorRawReader sensorRawReader;
     private final ObjectMapper objectMapper;
     private final SensorProperties sensorProperties;
     private final SensorLossDiagnostics sensorLossDiagnostics;
@@ -333,14 +333,10 @@ public class RunExportAssembler {
         for (Map.Entry<String, List<SensorBatch>> entry : byDevice.entrySet()) {
             StreamAccumulator accumulator = new StreamAccumulator();
             try (BufferedWriter writer = newWriter(workDir, stream, entry.getKey())) {
-                for (SensorBatch batch : entry.getValue()) {
-                    writer.write(objectMapper.writeValueAsString(toSensorRecord(batch)));
-                    writer.write("\n");
-                    accumulator.spans.add(
-                            new long[] {batch.getMeasuredAtStartMs(), batch.getMeasuredAtEndMs()});
-                    if (Boolean.TRUE.equals(batch.getIsResend())) {
-                        accumulator.resendCount++;
-                    }
+                List<SensorBatch> deviceBatches = entry.getValue();
+                for (int start = 0; start < deviceBatches.size(); start += SensorRawReader.CHUNK_SIZE) {
+                    writeSensorRecords(deviceBatches.subList(start,
+                            Math.min(start + SensorRawReader.CHUNK_SIZE, deviceBatches.size())), writer, accumulator);
                 }
             }
             accumulator.outOfOrderCount = countOutOfOrder(entry.getValue().stream()
@@ -351,9 +347,22 @@ public class RunExportAssembler {
         }
     }
 
-    private ObjectNode toSensorRecord(SensorBatch batch) throws IOException {
-        ObjectNode record = readObject(new String(
-                s3Service.downloadBytes(batch.getS3Key()), StandardCharsets.UTF_8));
+    private void writeSensorRecords(List<SensorBatch> batches, BufferedWriter writer, StreamAccumulator accumulator)
+            throws IOException {
+        List<byte[]> payloads = sensorRawReader.read(batches, Runnable::run);
+        for (int index = 0; index < batches.size(); index++) {
+            SensorBatch batch = batches.get(index);
+            writer.write(objectMapper.writeValueAsString(toSensorRecord(batch, payloads.get(index))));
+            writer.write("\n");
+            accumulator.spans.add(new long[] {batch.getMeasuredAtStartMs(), batch.getMeasuredAtEndMs()});
+            if (Boolean.TRUE.equals(batch.getIsResend())) {
+                accumulator.resendCount++;
+            }
+        }
+    }
+
+    private ObjectNode toSensorRecord(SensorBatch batch, byte[] payload) throws IOException {
+        ObjectNode record = readObject(new String(payload, StandardCharsets.UTF_8));
         putIfAbsent(record, "member_id", batch.getMember().getId());
         putIfAbsent(record, "stream", batch.getStream());
         putIfAbsent(record, "boot_id", batch.getBootId());

@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,10 +39,13 @@ import com.widyu.sensor.SensorBatch;
 import com.widyu.sensor.SensorDroppedRange;
 import com.widyu.sensor.SensorIngestChannel;
 import com.widyu.sensor.application.SensorLossDiagnostics;
+import com.widyu.sensor.application.SensorRawFixture;
+import com.widyu.sensor.application.SensorRawReader;
 import com.widyu.sensor.repository.ClockMappingRepository;
 import com.widyu.sensor.repository.SensorBatchRejectionRepository;
 import com.widyu.sensor.repository.SensorBatchRepository;
 import com.widyu.sensor.repository.SensorDroppedRangeRepository;
+import com.widyu.sensor.repository.SensorRawRepository;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -78,6 +82,7 @@ class RunExportAssemblerTest {
     @Mock private RunDeviceAssignmentRepository runDeviceAssignmentRepository;
     @Mock private RunMarkerRepository runMarkerRepository;
     @Mock private S3Service s3Service;
+    private SensorRawReader sensorRawReader;
     @Mock private SensorDroppedRangeRepository sensorDroppedRangeRepository;
     @Mock private SensorBatchRejectionRepository sensorBatchRejectionRepository;
     @Mock private IncidentAlertRecordRepository incidentAlertRecordRepository;
@@ -154,6 +159,34 @@ class RunExportAssemblerTest {
         assertThat(Files.readAllLines(diagnostics.resolve("guardian_responses.csv"))).containsExactly(
                 IncidentAlertExportService.GUARDIAN_RESPONSE_HEADER.strip());
         assertThat(readJson("manifest.json").get("files").toString()).doesNotContain("diagnostics");
+    }
+
+    @Test
+    @DisplayName("원문이 전용 객체, 임시 보관, 묶음 객체에 나뉘어 있어도 스트림 파일이 모두 전용 객체일 때와 같다")
+    void 원문이_나뉘어_있어도_스트림_파일이_같다() throws IOException {
+        // given
+        CollectionRun run = RunExportFixture.closedRun();
+        List<SensorBatch> batches = new java.util.ArrayList<>();
+        List<byte[]> payloads = new java.util.ArrayList<>();
+        for (long seq = 1; seq <= 4; seq++) {
+            long startMs = STARTED_AT_MS + seq * 1_000L;
+            batches.add(RunExportFixture.imuBatch(seq, seq, startMs, startMs + 1_000L, false));
+            payloads.add(RunExportFixture.imuPayload(seq, startMs, false).getBytes(StandardCharsets.UTF_8));
+        }
+        given(sensorBatchRepository.findByRunIdAndStreamOrderByMeasuredAtStartMsAscSeqAsc(RUN_ID, "imu_watch"))
+                .willReturn(batches);
+        Path stream = Path.of("streams", "imu_watch_%s.jsonl".formatted(WATCH_DEVICE));
+
+        // when
+        sensorRawReader = SensorRawFixture.ownObjects(batches, payloads);
+        assembler().build(run, workDir.resolve("own"));
+        sensorRawReader = SensorRawFixture.mixedStates(batches, payloads);
+        assembler().build(run, workDir.resolve("mixed"));
+
+        // then
+        assertThat(Files.readString(workDir.resolve("mixed").resolve(stream)))
+                .isEqualTo(Files.readString(workDir.resolve("own").resolve(stream)));
+        assertThat(Files.readAllLines(workDir.resolve("mixed").resolve(stream))).hasSize(4);
     }
 
     @Test
@@ -888,10 +921,13 @@ class RunExportAssemblerTest {
     }
 
     private RunExportAssembler assembler() {
+        if (sensorRawReader == null) {
+            sensorRawReader = new SensorRawReader(s3Service, mock(SensorRawRepository.class));
+        }
         return new RunExportAssembler(
                 sensorBatchRepository, locationFixRepository, deviceHeartbeatRepository, decisionRecordRepository,
                 incidentRepository, clockMappingRepository, runDeviceAssignmentRepository, runMarkerRepository,
-                s3Service, MAPPER, RunExportFixture.properties(),
+                sensorRawReader, MAPPER, RunExportFixture.properties(),
                 new SensorLossDiagnostics(sensorDroppedRangeRepository, sensorBatchRejectionRepository),
                 new IncidentAlertExportService(incidentAlertRecordRepository));
     }

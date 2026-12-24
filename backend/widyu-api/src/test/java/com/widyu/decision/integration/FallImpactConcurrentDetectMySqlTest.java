@@ -18,6 +18,7 @@ import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.sensor.SensorBatch;
+import com.widyu.sensor.application.SensorRawReader;
 import com.widyu.sensor.dto.request.SensorBatchRequest;
 import com.widyu.sensor.repository.SensorBatchRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -166,7 +167,7 @@ class FallImpactConcurrentDetectMySqlTest {
         return new FallAssessmentService(properties, sensorBatchRepository, mock(HeartRateEventRepository.class),
                 mock(DeviceEventRepository.class), fallImpactRepository, memberRepository,
                 mock(FallAssessmentClient.class), mock(DecisionRecordPersistenceService.class),
-                mock(IncidentService.class), s3Service, new ObjectMapper(), transactionManager,
+                mock(IncidentService.class), mock(SensorRawReader.class), new ObjectMapper(), transactionManager,
                 new SimpleMeterRegistry());
     }
 
