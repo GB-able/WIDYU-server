@@ -54,7 +54,8 @@ BULLET = re.compile(r"^(\s*)[-*]\s+")
 API_ITEM = re.compile(r"^\**[①-⑳]")
 SENTENCE_END = re.compile(r"(?<=[다요])\.(?=\s|$)")
 # 「앱 대응」의 앱별 상태 표기(pr 스킬 템플릿). 위듀케어를 먼저 맞춰 위듀와 헷갈리지 않게 한다.
-APP_STATUS = re.compile(r"(위듀케어|위듀|센터)\s*:\s*(수정 필요|확인 필요|수정 불필요)")
+# 앱 이름 뒤 괄호 설명(위듀(시니어 앱): 수정 필요)도 받는다. 못 읽으면 알림이 빠진다(#1294 → #1296).
+APP_STATUS = re.compile(r"(위듀케어|위듀|센터)(?:\s*\([^)]*\))?\s*:\s*(수정 필요|확인 필요|수정 불필요)")
 ACTION_STATUSES = {"수정 필요", "확인 필요"}
 # 센터는 위듀 센터 웹(관리자 API를 부르는 중계 서버 포함)이다(#1245).
 MENTION_VARS = {"위듀": "SLACK_MENTION_WIDYU", "위듀케어": "SLACK_MENTION_WIDYU_CARE", "센터": "SLACK_MENTION_CENTER"}
