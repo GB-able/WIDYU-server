@@ -1,12 +1,15 @@
 package com.widyu.global.infrastructure.s3;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
+import com.widyu.global.error.BusinessException;
 import com.widyu.global.properties.S3Properties;
 import com.widyu.global.util.PhotoFixture;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteOrder;
@@ -16,10 +19,12 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.mock.web.MockMultipartFile;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Error;
@@ -29,13 +34,14 @@ class S3ServiceImplTest {
 
     private static final S3Properties PROPERTIES = new S3Properties(
             null, null, new S3Properties.S3("bucket", "https://cdn", null));
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
     @Test
     @DisplayName("사진을 올리면 촬영 위치를 지운 바이트로 저장한다")
     void 사진을_올리면_촬영_위치를_지운_바이트로_저장한다() throws IOException {
         // given
         S3Client s3Client = Mockito.mock(S3Client.class);
-        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES);
+        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES, meterRegistry);
         byte[] withGps = PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null);
         MockMultipartFile image = new MockMultipartFile("image", "proof.jpg", "image/jpeg", withGps);
 
@@ -54,7 +60,7 @@ class S3ServiceImplTest {
     void 사진이_아닌_파일은_그대로_저장한다() throws IOException {
         // given
         S3Client s3Client = Mockito.mock(S3Client.class);
-        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES);
+        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES, meterRegistry);
         byte[] bytes = PhotoFixture.jpeg(PhotoFixture.tiff(true, ByteOrder.BIG_ENDIAN), null);
         MockMultipartFile video = new MockMultipartFile("file", "a.mp4", "video/mp4", bytes);
 
@@ -70,7 +76,7 @@ class S3ServiceImplTest {
     void 여러_키를_지우면_DeleteObjects_한_번을_보내고_지우지_못한_키만_돌려준다() {
         // given
         S3Client s3Client = Mockito.mock(S3Client.class);
-        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES);
+        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES, meterRegistry);
         given(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).willReturn(DeleteObjectsResponse.builder()
                 .errors(S3Error.builder().key("sensor/b").code("AccessDenied").build())
                 .build());
@@ -93,7 +99,7 @@ class S3ServiceImplTest {
     void 지울_키가_없으면_S3를_부르지_않는다() {
         // given
         S3Client s3Client = Mockito.mock(S3Client.class);
-        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES);
+        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES, meterRegistry);
 
         // when
         List<String> failed = s3Service.deleteFilesByKeys(List.of());
@@ -101,6 +107,24 @@ class S3ServiceImplTest {
         // then
         assertThat(failed).isEmpty();
         then(s3Client).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("바이트를 올리고 읽으면 호출 종류와 성공 여부로 나눠 센다")
+    void 바이트를_올리고_읽으면_호출_종류와_성공_여부로_나눠_센다() {
+        // given
+        S3Client s3Client = Mockito.mock(S3Client.class);
+        S3ServiceImpl s3Service = new S3ServiceImpl(s3Client, PROPERTIES, meterRegistry);
+        given(s3Client.getObjectAsBytes(any(GetObjectRequest.class))).willThrow(SdkClientException.create("timeout"));
+
+        // when
+        s3Service.uploadBytes("sensor/a", new byte[] {1}, "application/json");
+        assertThatThrownBy(() -> s3Service.downloadBytes("sensor/a")).isInstanceOf(BusinessException.class);
+
+        // then
+        assertThat(meterRegistry.timer(S3ServiceImpl.REQUEST_METRIC, "op", "put", "result", "ok").count()).isEqualTo(1);
+        assertThat(meterRegistry.timer(S3ServiceImpl.REQUEST_METRIC, "op", "get", "result", "error").count())
+                .isEqualTo(1);
     }
 
     private byte[] storedBody(S3Client s3Client) throws IOException {

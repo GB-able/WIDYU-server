@@ -19,3 +19,5 @@ management:
         heart.persistence: 0.95,0.99
         heart.emergency.notification: 0.95,0.99
         fcm.send: 0.95,0.99
+        sensor.raw.store: 0.5,0.95
+        s3.request: 0.5,0.95
