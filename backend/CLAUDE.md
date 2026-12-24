@@ -81,6 +81,7 @@
 
 ### `sensor` — 원시 IMU 배치 (연구 수집, v2 형식)
 - 워치·폰의 가속도·자이로 배치를 **재표본화 없이** 저장. 배치 1건 = S3 객체 1개(`sensor/{memberId}/{deviceId}/{stream}/{batch_id}-{sha256}.json`) + `sensor_batch` 인덱스 행 1개 → ADR-0030 v2, LLD-0041 v2
+- **원문은 `SensorRawReader`로만 읽는다.** `s3_key`가 빈 문자열이면 전용 객체가 없다는 뜻이라 키로 쓰지 않는다. `object_offset`과 `byte_size`는 압축을 푼 바이트 기준이다. 전용 객체가 없는 묶음을 만드는 코드는 후속 PR에서 들어온다 → LLD-0228
 - **원문 바이트 보존이 최우선**: 컨트롤러가 `@RequestBody byte[]`로 받아 S3에 그대로 올린다. 재직렬화·정렬·압축 금지. `payload_sha256`·`byte_size`도 원문 기준. 꺼냈을 때 앱이 보낸 본문과 바이트 단위로 같아야 한다(지시서 B2)
 - **멱등 키는 앱이 붙인 불변 `batch_id`(ULID)**. UK는 `batch_id`, S3 키는 `batch_id`와 원문 SHA-256을 함께 사용. 같은 `batch_id`와 같은 해시면 PUT 없이 `DUPLICATE`, 해시가 다르면 거부. 내용이 달라지는 재전송은 새 `batch_id` + `resend` 계보 6필드
 - **불변식**: 나노초 시각(`anchor_elapsed_ns`·`t0_elapsed_ns`)은 **JSON 문자열**로 받는다(number면 `SENSOR_PAYLOAD_INVALID`). `dt_ns`는 길이 n−1·`0 < dt ≤ 4294967295`, 값 배열은 n행 3열. 시계 다섯 값은 원본 그대로 두고 `measured_at_start/end_ms`만 서버가 환산
