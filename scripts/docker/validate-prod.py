@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Validate resolved Compose without printing credentials."""
-import base64
 import ipaddress
 import json
 import re
@@ -15,11 +14,9 @@ JWT_SECRETS = ("JWT_ACCESS_TOKEN_SECRET", "JWT_REFRESH_TOKEN_SECRET", "JWT_TEMPO
 
 def validate_formats(environment):
     """앱이 기동 중에 거절하는 형식과, 단위를 잘못 넣은 만료 시간을 막는다. 오류 문구에 값을 넣지 않는다."""
-    try:
-        aes_key = base64.b64decode(environment["WIDYU_ENCRYPTION_AES_KEY"], validate=True)
-    except ValueError:
-        aes_key = b""
-    if len(aes_key) != 32:
+    # Java 기본 Base64 디코더가 32바이트로 푸는 모양은 본문 43자와 생략할 수 있는 = 하나뿐이다.
+    # Python 디코더는 = 개수를 버전마다 다르게 판정하므로 쓰지 않는다.
+    if not re.fullmatch(r"[A-Za-z0-9+/]{43}=?", environment["WIDYU_ENCRYPTION_AES_KEY"]):
         raise ValueError("WIDYU_ENCRYPTION_AES_KEY must be Base64 of exactly 32 bytes")
     for key in JWT_SECRETS:
         if len(environment[key].encode()) < 32:

@@ -117,6 +117,15 @@ class ProductionComposeTest(unittest.TestCase):
         validator.validate(self.config(OAUTH_KAKAO_CLIENT_ID="", OAUTH_KAKAO_REDIRECT_URI="",
                                        OAUTH_NAVER_REDIRECT_URI="", SWAGGER_URL="", SWAGGER_VERSION=""))
 
+    def test_encryption_key_is_accepted_only_when_the_app_accepts_it(self):
+        key = base64.b64encode(b"k" * 32).decode()
+        for accepted in (key, key.rstrip("=")):
+            with self.subTest(length=len(accepted)):
+                validator.validate(self.config(WIDYU_ENCRYPTION_AES_KEY=accepted))
+        for rejected in (key + "=", key + "==", key + "\n", "_" + key[1:], key[:20] + "=" + key[21:]):
+            with self.subTest(length=len(rejected)):
+                self.assert_rejected_without_value("WIDYU_ENCRYPTION_AES_KEY", rejected)
+
     def assert_rejected_without_value(self, key, value):
         with self.assertRaisesRegex(ValueError, key) as raised:
             validator.validate(self.config(**{key: value}))
