@@ -20,6 +20,9 @@ import com.widyu.retention.DataPurgeLog;
 import com.widyu.retention.repository.DataPurgeLogRepository;
 import com.widyu.retention.repository.RetentionPurgeRepository;
 import com.widyu.retention.repository.RetentionPurgeRepository.TargetObject;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +50,7 @@ class RetentionPurgeServiceTest {
     @Mock private RetentionPurgeRepository retentionPurgeRepository;
     @Mock private DataPurgeLogRepository dataPurgeLogRepository;
     @Mock private S3Service s3Service;
+    private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
 
     @Test
     @DisplayName("dry-run이면 대상 테이블마다 건수만 센 기록을 한 행씩 남기고 아무것도 지우지 않는다")
@@ -84,6 +88,7 @@ class RetentionPurgeServiceTest {
         then(retentionPurgeRepository).should(never())
                 .findTargetObjects(any(), anyLong(), any(), any(), anyLong(), anyInt());
         then(s3Service).shouldHaveNoInteractions();
+        assertThat(remainingRows("heart_rate_event")).isNull();
     }
 
     @Test
@@ -120,6 +125,7 @@ class RetentionPurgeServiceTest {
         assertThat(heartRate.getDeletedRows()).isEqualTo(3L);
         assertThat(heartRate.getCapped()).isFalse();
         assertThat(heartRate.getErrorType()).isNull();
+        assertThat(remainingRows("heart_rate_event")).isZero();
         then(retentionPurgeRepository).should(atLeastOnce()).lockParticipants();
     }
 
@@ -157,6 +163,7 @@ class RetentionPurgeServiceTest {
         assertThat(sensorBatch.getDeletedRows()).isEqualTo(2L);
         assertThat(sensorBatch.getFailedObjects()).isEqualTo(1L);
         assertThat(sensorBatch.getErrorType()).isNull();
+        assertThat(remainingRows("sensor_batch")).isEqualTo(1);
         assertThat(logs.get("heart_rate_event").getFailedObjects()).isNull();
         InOrder order = inOrder(s3Service, retentionPurgeRepository);
         order.verify(s3Service).deleteFilesByKeys(anyList());
@@ -228,6 +235,7 @@ class RetentionPurgeServiceTest {
         assertThat(locationFix.getTargetRows()).isEqualTo(4_000L);
         assertThat(locationFix.getDeletedRows()).isEqualTo(1_500L);
         assertThat(locationFix.getCapped()).isTrue();
+        assertThat(remainingRows("location_fix")).isEqualTo(2_500);
         then(retentionPurgeRepository).should(times(2))
                 .findTargetIds(eq(RetentionTarget.LOCATION_FIX), anyLong(), any(), any(), anyLong(), anyInt());
     }
@@ -241,6 +249,8 @@ class RetentionPurgeServiceTest {
                 .willReturn(100L);
         given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any()))
                 .willReturn(0L);
+        given(retentionPurgeRepository.countTargets(eq(RetentionTarget.FCM_OUTBOX), anyLong(), any(), any()))
+                .willReturn(3L);
         given(retentionPurgeRepository.findTargetIds(
                 eq(RetentionTarget.FCM_OUTBOX), anyLong(), any(), any(), eq(0L), anyInt()))
                 .willReturn(List.of(1L, 2L));
@@ -260,6 +270,7 @@ class RetentionPurgeServiceTest {
         // then
         Map<String, DataPurgeLog> logs = savedLogs();
         assertThat(logs.get("fcm_outbox").isDryRun()).isFalse();
+        assertThat(remainingRows("fcm_outbox")).isEqualTo(1);
         assertThat(logs.get("fcm_outbox").getDeletedRows()).isEqualTo(2L);
         assertThat(logs.get("fcm_outbox").getErrorType()).isEqualTo("CannotAcquireLockException");
         assertThat(logs.get("fcm_outbox").getTargetRows()).isNull();
@@ -291,10 +302,19 @@ class RetentionPurgeServiceTest {
         assertThat(logs.get("location_access_log").getTargetRows()).isZero();
     }
 
+    /** 등록되지 않았으면 null. */
+    private Double remainingRows(String table) {
+        Gauge gauge = meterRegistry.find("retention.purge.remaining.rows").tag("target", table).gauge();
+        if (gauge == null) {
+            return null;
+        }
+        return gauge.value();
+    }
+
     private RetentionPurgeService service(boolean dryRun, long maxRowsPerTable) {
         return new RetentionPurgeService(retentionPurgeRepository, dataPurgeLogRepository,
                 new RetentionPurgeProperties(dryRun, maxRowsPerTable), mock(PlatformTransactionManager.class),
-                s3Service);
+                s3Service, meterRegistry);
     }
 
     private static List<Long> ids(long from, int size) {

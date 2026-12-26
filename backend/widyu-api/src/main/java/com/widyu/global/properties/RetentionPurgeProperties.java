@@ -12,6 +12,6 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties(prefix = "retention.purge")
 public record RetentionPurgeProperties(
         @DefaultValue("true") boolean dryRun,
-        @DefaultValue("300000") long maxRowsPerTable
+        @DefaultValue("5000000") long maxRowsPerTable
 ) {
 }

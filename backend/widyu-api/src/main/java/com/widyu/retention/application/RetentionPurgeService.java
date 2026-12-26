@@ -6,11 +6,16 @@ import com.widyu.retention.DataPurgeLog;
 import com.widyu.retention.repository.DataPurgeLogRepository;
 import com.widyu.retention.repository.RetentionPurgeRepository;
 import com.widyu.retention.repository.RetentionPurgeRepository.TargetObject;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
 import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,6 +42,9 @@ public class RetentionPurgeService {
     private final RetentionPurgeProperties properties;
     private final PlatformTransactionManager transactionManager;
     private final S3Service s3Service;
+    private final MeterRegistry meterRegistry;
+    /** 표별 남은 대상 행 수. 지표가 값을 약하게 참조하므로 여기서 들고 있는다. */
+    private final Map<RetentionTarget, AtomicLong> remainingRows = new EnumMap<>(RetentionTarget.class);
 
     public void purgeExpired(LocalDateTime now) {
         String runId = UUID.randomUUID().toString();
@@ -69,6 +77,8 @@ public class RetentionPurgeService {
                 return;
             }
 
+            AtomicLong remaining = remainingRows(target);
+            remaining.set(targetRows);
             long max = properties.maxRowsPerTable();
             long afterPk = 0;
             while (deleted < max) {
@@ -79,6 +89,7 @@ public class RetentionPurgeService {
                     break;
                 }
                 deleted += chunk.deleted();
+                remaining.addAndGet(-chunk.deleted());
                 failedObjects += chunk.failedObjects();
                 afterPk = chunk.lastPk();
             }
@@ -149,6 +160,15 @@ public class RetentionPurgeService {
             deleted = retentionPurgeRepository.deleteByIds(target, ids, bound, cutoff, now);
         }
         return new Chunk(objects.get(objects.size() - 1).id(), deleted, objects.size() - ids.size());
+    }
+
+    /**
+     * 지우는 실행이 남긴 대상 행 수 지표(LLD-0229 4.2). 상한, 묶음 예외, S3 실패로 남은 행이 모두 든다.
+     * 세기만 하는 실행은 등록하지 않는다. 남는 것이 정상이라 값이 늘 0보다 크다.
+     */
+    private AtomicLong remainingRows(RetentionTarget target) {
+        return remainingRows.computeIfAbsent(target, key -> meterRegistry.gauge(
+                "retention.purge.remaining.rows", Tags.of("target", key.table()), new AtomicLong()));
     }
 
     /** S3 원문이 없는 표는 null로 남긴다. */
