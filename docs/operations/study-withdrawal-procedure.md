@@ -84,7 +84,19 @@ Redis의 `location:stay:{memberId}`, `location:trail:{memberId}`, `HeartRateResu
 
 ## 3. 삭제 대상 확정
 
-묶음 저장(#1300)이 켜져 있으면 배치 원문은 최대 5분 뒤 S3로 옮겨진다. 회차를 닫고 아래 두 결과가 모두 0이 된 뒤 시작한다. 옮기는 도중에 지우면 지운 뒤 객체가 다시 생길 수 있다.
+### 3.1 시작 전 회차와 센서 원문 확인
+
+철회를 접수해도 열린 회차는 닫히지 않는다. 센서 수신은 참여 상태나 선택동의를 확인하지 않으므로, 회차가 열려 있으면 배정된 기기의 자료가 계속 그 회차에 쌓인다. 회차를 닫으면 모든 기기 배정이 함께 끝나므로 `ALL`에서만 닫는다.
+
+| 철회 범위 | 회차 | 센서 원문 대기 |
+| --- | --- | --- |
+| `ALL` | 열린 회차를 닫는다(`PATCH /api/v1/admin/collection-runs/{runId}/close`) | 아래 두 결과가 모두 0이 될 때까지 기다린다 |
+| `ecg` | 닫지 않는다. 심박과 IMU는 계속 수집한다 | 두 SQL에 `AND b.stream = 'ecg'`를 붙인 결과가 모두 0이 될 때까지 기다린다 |
+| `guardian_location_access` | 닫지 않는다. 심박과 IMU는 계속 수집한다 | 센서 원문을 지우지 않으므로 기다리지 않는다 |
+
+두 항목을 함께 철회하면 `ecg` 행을 따른다. 지금 서버는 동의와 상관없이 `ecg` 스트림을 모두 거절하므로(`SENSOR_BATCH_INVALID`) 철회 뒤 새 ECG 배치가 들어오지 않는다. **결정 필요:** `ecg` 수신을 추가할 때는 철회한 참여자의 ECG만 막는 방법을 먼저 정하고 이 표를 고친다.
+
+묶음 저장(#1300)을 켠 적이 있으면 배치 원문이 `sensor_batch_raw`에 있다가 업로더가 S3로 옮긴다(정상이면 최대 5분). 옮기는 도중에 지우면 지운 뒤 객체가 다시 생길 수 있어 아래 결과를 기다린다.
 
 ```sql
 -- 아직 S3에 올리지 않은 배치
@@ -98,6 +110,14 @@ SELECT COUNT(DISTINCT o.sensor_object_id) FROM sensor_object o JOIN sensor_batch
  JOIN study_participation p ON p.study_participation_id = r.study_participation_id
  WHERE p.participation_id = :pid AND o.uploaded_at_ms IS NULL;
 ```
+
+업로더가 멈춰 있으면 두 결과가 줄지 않는다. 서버 운영 담당이 중지를 확인해 시각과 근거를 대장에 남긴 경우에만 대기를 생략한다. 이때도 `ALL`이면 회차는 닫는다.
+
+- 업로더가 없는 버전만 떠 있거나 업로더가 든 서버 프로세스를 내린 상태를 중지로 본다. 업로더는 설정과 상관없이 돌므로 `SENSOR_RAW_BUNDLE_ENABLED`를 끈 것은 중지가 아니다(LLD-0228 5.2절).
+- 5절 RDB 삭제가 커밋될 때까지 중지 상태를 유지한다. 멈추지 않은 업로더는 지운 객체를 다시 만들 수 있다.
+- 그 뒤는 같다. 3.2절에서 `wd_batches`와 `wd_sensor_objects`를 캡처하고, 4절에서 S3를 지우고, 5절 6번에서 남은 `sensor_batch_raw`를 지운다. 아직 올리지 않은 객체의 키도 캡처되며, S3에 없는 키는 404로 확인된다.
+
+### 3.2 대상 식별자 캡처
 
 아래 작업은 한 MySQL 세션에서 수행한다. 실제 열 이름은 운영 `SHOW COLUMNS` 결과와 대조한다. 임시 테이블의 건수와 내용을 삭제 대장에 저장하되 건강값·좌표·알림 본문은 대장에 복사하지 않는다.
 

@@ -166,11 +166,11 @@ CREATE TABLE sensor_batch_raw (
 - 참조 확인은 `(SELECT MIN(sensor_batch_id) ... WHERE sensor_object_id = ...) IS NULL`로 쓴다. `NOT EXISTS`는 MySQL 8.0이 인덱스 전체를 훑는 계획을 골랐다(약 195만 행). 이 식은 객체마다 인덱스를 한 번 찾는다(11절).
 - 빈 키는 `DeleteObjects`에도 삭제 작업 큐에도 넣지 않는다.
 - 한 객체의 일부 묶음만 기간이 지난 경우 묶음 행이 먼저 사라지고 객체는 마지막 묶음까지 지워진 뒤 지워진다. 객체는 묶음보다 최대 5분 늦게 만들어져, 03:30 정리의 경계에 걸린 객체는 하루 늦게 지워진다.
-- `dry-run`에서는 묶음 행이 남아 있어 `sensor_object` 대상이 0건으로 세진다.
+- `dry-run`에서는 묶음을 지우지 않아 새로 미참조가 되는 객체는 세지 않지만, 이미 참조가 없는 만료 객체는 센다.
 
 **탈퇴 삭제.** 키 목록에 `sensor_object.object_key`를 더하고, 단계에 `SENSOR_BATCH_RAW`(`sensor_batch` 앞)와 `SENSOR_OBJECT`(뒤)를 넣는다. 회원 행을 지워도 되는지 보는 `MemberRepository.countOwnedContentFlag`에도 `sensor_object`를 더한다.
 
-**수동 철회 삭제.** `study-withdrawal-procedure.md`에 대상 회차의 `sensor_object_id`와 `object_key` 캡처, `sensor_batch_raw`와 `sensor_object` 삭제와 검증을 더한다. 대상 회차에 임시 보관 행이 없고 객체의 `uploaded_at_ms`가 모두 찬 뒤 시작한다.
+**수동 철회 삭제.** `study-withdrawal-procedure.md`에 대상 회차의 `sensor_object_id`와 `object_key` 캡처, `sensor_batch_raw`와 `sensor_object` 삭제와 검증을 더한다. 센서 원문을 지우는 철회는 지울 범위에 임시 보관 행이 없고 객체의 `uploaded_at_ms`가 모두 찬 뒤 시작한다. 업로더 중지를 확인한 경우의 예외는 그 문서 3.1절에 있다.
 
 ### 5.5 설정과 지표
 
