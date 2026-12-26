@@ -52,6 +52,7 @@
 | `VpcId` | 없음 | 서울 리전의 기본 VPC |
 | `ServerSubnetId` | 없음 | 기본 서브넷 하나 |
 | `DbSubnetIds` | 없음 | 가용 영역이 다른 기본 서브넷 2개 이상 |
+| `DbAvailabilityZone` | 없음 | DB를 둘 가용 영역. 서버 서브넷과 같은 영역을 고른다. 지정하지 않으면 RDS가 서브넷 그룹 안에서 임의로 골라 서버와 다른 영역이 될 수 있고, 만든 뒤에는 바꾸기 어렵다 |
 | `ServerImageId` | 없음 | Amazon Linux 2023 표준 arm64 AMI ID(6절 1번) |
 | `ServerKeyName` | 없음 | 미리 만든 EC2 키 페어 |
 | `DbMasterPassword` | 없음 | 영문, 숫자, `_.~!#%^*+=-`로 16자 이상 41자 이하 |

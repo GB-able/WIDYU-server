@@ -15,6 +15,9 @@ Parameters:
   DbSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
     Description: DB 서브넷 그룹에 넣을 기본 서브넷. 가용 영역이 서로 다른 것을 2개 이상 고른다.
+  DbAvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: DB를 둘 가용 영역. 서버 서브넷과 같은 영역을 고른다(다르면 서버와 DB 사이 통신에 전송 요금과 지연이 붙는다). DbSubnetIds에 이 영역의 서브넷이 있어야 한다.
   ServerImageId:
     Type: AWS::EC2::Image::Id
     Description: Amazon Linux 2023 표준 arm64 AMI ID. 만든 뒤 바꾸면 서버를 새로 만들려고 하므로 그대로 둔다.
@@ -235,6 +238,7 @@ Resources:
       MaxAllocatedStorage: !Ref DbMaxStorageGb
       StorageEncrypted: true
       MultiAZ: false
+      AvailabilityZone: !Ref DbAvailabilityZone
       PubliclyAccessible: false
       BackupRetentionPeriod: 7
       DeletionProtection: true
