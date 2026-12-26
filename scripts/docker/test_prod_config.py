@@ -17,7 +17,7 @@ spec.loader.exec_module(validator)
 
 
 class ProductionComposeTest(unittest.TestCase):
-    def config(self, **overrides):
+    def config(self, *options, **overrides):
         text = (ROOT / "docker-compose.yml").read_text() + (ROOT / "docker-compose.prod.yml").read_text()
         env = {key: "synthetic-test-value" for key in re.findall(r"\$\{([A-Z0-9_]+)", text)}
         env.update(PATH=os.environ["PATH"], NGINX_HTTP_PORT="80", NGINX_HTTPS_PORT="443",
@@ -38,7 +38,7 @@ class ProductionComposeTest(unittest.TestCase):
         result = subprocess.run([
             "docker", "compose", "--env-file", "/dev/null", "--project-name", "widyu-prod",
             "-f", "docker-compose.yml", "-f", "docker-compose.prod.yml",
-            "config", "--format", "json"], cwd=ROOT, env=env, capture_output=True, text=True)
+            *options, "config", "--format", "json"], cwd=ROOT, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, "Synthetic Compose configuration failed")
         return json.loads(result.stdout)
 
@@ -171,6 +171,13 @@ class ProductionComposeTest(unittest.TestCase):
         settings = (resources / "application.yml").read_text() + (resources / "application-datasource.yml").read_text()
         for key in validator.TUNING:
             self.assertIn("${" + key + ":", settings)
+
+    def test_stage0_state_volume_belongs_to_the_production_project(self):
+        self.assertNotIn("widyu-stage0", self.config()["services"])
+        config = self.config("--profile", "stage0", STAGE0_IMAGE="example/stage0:tag")
+        mount = config["services"]["widyu-stage0"]["volumes"][0]
+        self.assertEqual((mount["type"], mount["source"], mount["target"]), ("volume", "stage0_data", "/data"))
+        self.assertEqual(config["volumes"]["stage0_data"]["name"], "widyu-prod_stage0_data")
 
     def test_production_proxy_drops_client_forwarded_headers(self):
         template = (ROOT / "nginx/prod/templates/default.conf.template").read_text()

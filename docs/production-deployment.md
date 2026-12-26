@@ -90,7 +90,7 @@ PROD_BWS_ACCESS_TOKEN은 저장소 비밀값이 아니라 production Environment
 
 SSH 호스트 키는 별도 신뢰 경로로 확인해 등록한다. 사용자와 경로는 ec2-user, /home/ec2-user/widyu/releases로 고정한다.
 
-Actions의 Deploy production에서 배포 ref를 선택해 실행한다. 릴리스 Java 전체 정적 검사 → 테스트 → admin 빌드 → ARM 이미지 게시 → Bitwarden에서 환경 값 받기 → 릴리스와 새 환경 파일 업로드 → 환경 값, 인증서, Nginx 설정 사전 검증 → 서버 환경 파일 교체 → API 교체/health 대기 → Nginx 교체/HTTPS health 확인 → 모니터링 기동/준비 확인 순서다. 모니터링 준비 실패는 배포를 실패로 표시하지만, 이 시점에는 API와 Nginx가 이미 정상화되어 수동 복원을 막지 않는다. workflow는 기본 브랜치에 반영돼야 수동 실행 목록에 표시된다.
+Actions의 Deploy production에서 배포 ref를 선택해 실행한다. 릴리스 Java 전체 정적 검사 → 테스트 → admin 빌드 → ARM 이미지 게시 → Bitwarden에서 환경 값 받기 → 릴리스와 새 환경 파일 업로드 → 환경 값, 인증서, Nginx 설정 사전 검증 → 서버 환경 파일 교체 → (STAGE0_IMAGE가 있으면) ver3 판정 서버 기동 → API 교체/health 대기 → Nginx 교체/HTTPS health 확인 → 모니터링 기동/준비 확인 순서다. 모니터링 준비 실패는 배포를 실패로 표시하지만, 이 시점에는 API와 Nginx가 이미 정상화되어 수동 복원을 막지 않는다. workflow는 기본 브랜치에 반영돼야 수동 실행 목록에 표시된다.
 
 정적 검사는 `bash scripts/docker/validate-release.sh`로 두 backend 모듈의 추적 중인 main Java 소스 전체를 검사한다. 깨끗한 체크아웃에서도 실행되며 기존 코드의 규칙 위반도 배포를 차단한다.
 
@@ -115,6 +115,26 @@ aws ssm start-session \
 이 방식은 EC2의 22번·3000번 인바운드 허용 없이 사용한다. 포트 포워딩 세션의 통신 내용은 Session Manager 세션 로그에 기록되지 않으므로 접속 이력과 서비스 로그를 구분한다. [AWS 세션·포트 포워딩 안내](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html)
 
 배포는 API 메트릭과 [Prometheus 준비 상태](https://prometheus.io/docs/prometheus/latest/management_api/), [Loki 준비 상태](https://grafana.com/docs/loki/latest/reference/loki-http-api/), Grafana /api/health가 응답해야 성공한다. 이는 수집 완료 검증을 대체하지 않는다. 실서버에서 Prometheus의 widyu-api/node-exporter 타깃이 UP인지, Grafana Explore에서 Prometheus 조회와 새 Loki 로그 조회가 되는지 확인한다. API와 같은 EC2를 사용하므로 메모리·디스크 증가량도 함께 확인한다.
+
+## 새 심박 판정 서버(ver3) 켜고 끄기
+
+운영의 심박 판정은 ver2(`widyu-ai`)가 한다. ver3(`widyu-stage0`)는 판정에 쓰지 않고 자료만 받아 쌓는다. 동작은 [LLD-0227](lld/LLD-0227-prod-env-from-bitwarden.md) 13절에 있다.
+
+켜기:
+
+1. Bitwarden 운영 프로젝트에 `STAGE0_IMAGE`(판 태그까지 적은 이미지)와 `AI_STAGE0_URL=http://widyu-stage0:5000`을 함께 넣는다. 주소만 넣으면 사전 검사가 배포를 거절한다. `COMPOSE_PROFILES`는 넣지 않는다.
+2. 배포한다. ver3가 뜨지 않아도 API 배포는 성공으로 끝나므로, 배포 로그에 `widyu-stage0 did not become healthy`가 없는지와 서버의 `docker ps`에서 `widyu-stage0`가 healthy인지 확인한다.
+
+끄기:
+
+1. Bitwarden에서 `STAGE0_IMAGE`와 `AI_STAGE0_URL`을 함께 지우고 배포한다. API가 전송을 멈춘다.
+2. 배포는 이미 떠 있는 ver3 컨테이너를 내리지 않는다. 서버에서 아래를 실행한다. 30초는 판정 상태를 저장하고 끝날 시간이다.
+
+```bash
+docker stop -t 30 widyu-stage0 && docker rm widyu-stage0
+```
+
+판정 상태는 `widyu-prod_stage0_data` 볼륨에 남아 다시 켜면 이어진다. 주소를 지운 동안에는 탈퇴 회원의 자료 삭제 요청도 ver3로 가지 않으므로([LLD-0225](lld/LLD-0225-withdrawn-member-ai-forget.md)), 끈 채로 둘 때는 볼륨에 남은 탈퇴 회원 자료를 따로 처리한다. 전송만 급히 멈추려면 `AI_STAGE0_URL`만 지우고 배포한다.
 
 ## 장애 확인과 수동 복원
 

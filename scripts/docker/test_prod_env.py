@@ -190,6 +190,43 @@ class ProductionEnvironmentTest(unittest.TestCase):
             with self.subTest(overrides):
                 self.assert_existing_file_kept(self.fetch_and_deploy(production_values(**overrides)))
 
+    def started_services(self):
+        """기동 명령 줄 끝의 서비스 이름. 앞선 배포의 기록은 지운다."""
+        started = [line.split("--no-deps ")[-1] for line in self.log.read_text().splitlines() if " up " in line]
+        self.log.write_text("")
+        return started
+
+    def test_stage0_starts_before_api_only_with_image(self):
+        for image in ("example/stage0:tag", "", None):
+            with self.subTest(image=image):
+                values = production_values(STAGE0_IMAGE=image, AI_STAGE0_URL="")
+                if image is None:
+                    del values["STAGE0_IMAGE"]
+                result = self.fetch_and_deploy(values)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = ["redis widyu-ai", "widyu-stage0", "widyu-api"] if image else ["redis widyu-ai", "widyu-api"]
+                self.assertEqual(self.started_services()[:len(expected)], expected)
+                self.assertNotIn("widyu-stage0", result.stderr)
+
+    def test_stage0_failure_does_not_stop_api_deployment(self):
+        result = self.fetch_and_deploy(production_values(AI_STAGE0_URL="http://widyu-stage0:5000"),
+                                       fail_on="--no-deps widyu-stage0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.started_services()[:3], ["redis widyu-ai", "widyu-stage0", "widyu-api"])
+        self.assertIn("widyu-stage0 did not become healthy", result.stderr)
+        self.assertIn("Production deployment succeeded", result.stdout)
+
+    def test_stage0_url_without_image_keeps_existing_file(self):
+        self.env_file.write_bytes(OLD)
+        for image in ("", None):
+            with self.subTest(image=image):
+                values = production_values(STAGE0_IMAGE=image, AI_STAGE0_URL="http://widyu-stage0:5000")
+                if image is None:
+                    del values["STAGE0_IMAGE"]
+                result = self.fetch_and_deploy(values)
+                self.assert_existing_file_kept(result)
+                self.assertIn("AI_STAGE0_URL requires STAGE0_IMAGE", result.stderr)
+
     def test_precheck_failure_keeps_existing_file(self):
         self.env_file.write_bytes(OLD)
         for command in ("pull widyu-api", "nginx nginx -t"):
