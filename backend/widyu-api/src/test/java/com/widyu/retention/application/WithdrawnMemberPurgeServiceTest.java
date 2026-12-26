@@ -42,6 +42,8 @@ import com.widyu.run.RunExport;
 import com.widyu.run.RunExportStatus;
 import com.widyu.run.RunMarker;
 import com.widyu.sensor.ClockMapping;
+import com.widyu.sensor.SensorBatch;
+import com.widyu.sensor.application.SensorRawFixture;
 import com.widyu.study.StudyParticipation;
 import com.widyu.study.StudyParticipationHistory;
 import com.widyu.study.StudyParticipationHistoryType;
@@ -130,6 +132,39 @@ class WithdrawnMemberPurgeServiceTest {
         assertThat(logRows("withdrawn.heart_baseline")).isEqualTo(2L);
         assertThat(logRows("withdrawn.fall_impact")).isEqualTo(1L);
         assertThat(dataPurgeLogRepository.findAll()).noneMatch(DataPurgeLog::isDryRun);
+    }
+
+    @Test
+    @DisplayName("센서 원문은 전용 객체와 묶음 객체의 키만 삭제 작업에 넣고 임시 보관, 묶음, 객체 행을 지운다")
+    void 센서_원문은_세_곳에서_모두_지운다() {
+        // given
+        Fixture fixture = fixture(false);
+        for (Member member : List.of(fixture.due(), fixture.other())) {
+            SensorBatch own = entityManager.persist(SensorRawFixture.batch(
+                    member, "own" + member.getId(), "hr", null, new byte[] {1}));
+            SensorBatch staged = entityManager.persist(SensorRawFixture.batch(
+                    member, "staged" + member.getId(), "hr", null, new byte[] {2}));
+            entityManager.flush();
+            jdbcTemplate.update("UPDATE sensor_batch SET s3_key = ? WHERE sensor_batch_id = ?",
+                    "sensor/own-" + member.getId(), own.getId());
+            jdbcTemplate.update("INSERT INTO sensor_batch_raw (sensor_batch_id, payload) VALUES (?, X'02')",
+                    staged.getId());
+            jdbcTemplate.update("INSERT INTO sensor_object (created_at, updated_at, member_id, object_key)"
+                    + " VALUES (?, ?, ?, ?)", NOW, NOW, member.getId(), "sensor/bundle-" + member.getId());
+        }
+
+        // when
+        service.purge(NOW);
+
+        // then: 빈 키는 들어가지 않는다
+        Long dueId = fixture.due().getId();
+        verify(s3ObjectDeletionTaskService).scheduleKeys(dueId, List.of("sensor/own-" + dueId, "sensor/bundle-" + dueId));
+        assertThat(rowsOf("sensor_batch", "member_id", fixture.due())).isZero();
+        assertThat(rowsOf("sensor_object", "member_id", fixture.due())).isZero();
+        assertThat(rows("sensor_batch_raw")).isEqualTo(1);
+        assertThat(rowsOf("sensor_batch", "member_id", fixture.other())).isEqualTo(2);
+        assertThat(rowsOf("sensor_object", "member_id", fixture.other())).isEqualTo(1);
+        assertThat(logRows("withdrawn.sensor_batch_raw")).isEqualTo(1L);
     }
 
     @Test

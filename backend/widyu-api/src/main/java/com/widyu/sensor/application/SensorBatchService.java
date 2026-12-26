@@ -14,7 +14,6 @@ import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
-import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.global.properties.SensorProperties;
 import com.widyu.decision.application.FallAssessmentService;
 import com.widyu.heart.application.HeartRateBatchService;
@@ -62,7 +61,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class SensorBatchService {
 
-    static final String CONTENT_TYPE = "application/json";
     static final String QUALITY_STATUS_OK = "OK";
     private static final String STREAM_WATCH = "imu_watch";
     private static final String STREAM_PHONE = "imu_phone";
@@ -83,7 +81,7 @@ public class SensorBatchService {
     private final ActivityStateService activityStateService;
     private final CollectionRunService collectionRunService;
     private final MemberRepository memberRepository;
-    private final S3Service s3Service;
+    private final SensorRawStore sensorRawStore;
     private final SensorBatchValidator batchValidator;
     private final HeartRateBatchIngest heartRateBatchIngest;
     private final SensorProperties sensorProperties;
@@ -101,7 +99,7 @@ public class SensorBatchService {
             ActivityStateService activityStateService,
             CollectionRunService collectionRunService,
             MemberRepository memberRepository,
-            S3Service s3Service,
+            SensorRawStore sensorRawStore,
             Validator validator,
             SensorProperties sensorProperties,
             ObjectMapper objectMapper,
@@ -116,10 +114,10 @@ public class SensorBatchService {
         this.activityStateService = activityStateService;
         this.collectionRunService = collectionRunService;
         this.memberRepository = memberRepository;
-        this.s3Service = s3Service;
+        this.sensorRawStore = sensorRawStore;
         this.batchValidator = new SensorBatchValidator(validator);
         this.heartRateBatchIngest = new HeartRateBatchIngest(sensorBatchRepository, clockMappingService,
-                heartRateBatchService, collectionRunService, s3Service, batchValidator, stage0SampleBuffer);
+                heartRateBatchService, collectionRunService, sensorRawStore, batchValidator, stage0SampleBuffer);
         this.sensorProperties = sensorProperties;
         this.sensorDroppedRangeService = sensorDroppedRangeService;
         this.rejectionRecorder = rejectionRecorder;
@@ -301,16 +299,15 @@ public class SensorBatchService {
 
         boolean configMismatch = configMismatch(request, memberId, attribution);
 
-        String objectKey = "sensor/%d/%s/%s/%s-%s.json".formatted(
-                memberId, request.deviceId(), request.stream(), request.batchId(), payloadSha256);
-        s3Service.uploadBytes(objectKey, payload, CONTENT_TYPE);
+        SensorRawStore.Uploaded uploaded = sensorRawStore.upload(
+                memberId, request.deviceId(), request.stream(), request.batchId(), payloadSha256, payload);
 
         long persistedAtMs = System.currentTimeMillis();
         try {
-            SensorBatch savedBatch = toEntity(member, request, payload, payloadSha256, objectKey,
+            SensorBatch savedBatch = toEntity(member, request, payload, payloadSha256, uploaded.objectKey(),
                     attribution, configMismatch, serverReceivedAtMs, acceptedAtMs, persistedAtMs, validatedBatch,
                     channel);
-            sensorBatchRepository.save(savedBatch);
+            sensorRawStore.save(savedBatch, uploaded);
             detectImpact(savedBatch, request);
             // 실패해도 예외를 던지지 않는다. 묶음 저장과 응답은 그대로다(LLD-0138 6절).
             activityStateService.record(memberId, request.batchId(), request.stream(), request.clock(), request.acc(),

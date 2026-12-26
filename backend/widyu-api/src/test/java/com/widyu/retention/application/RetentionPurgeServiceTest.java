@@ -173,6 +173,30 @@ class RetentionPurgeServiceTest {
     }
 
     @Test
+    @DisplayName("전용 객체가 없는 묶음의 빈 키는 S3에 보내지 않고 행만 지운다")
+    void 전용_객체가_없는_묶음의_빈_키는_S3에_보내지_않고_행만_지운다() {
+        // given
+        RetentionPurgeService service = service(false, 300_000);
+        RetentionTarget target = RetentionTarget.SENSOR_BATCH;
+        given(retentionPurgeRepository.findBoundary(any(), any())).willReturn(100L);
+        given(retentionPurgeRepository.countTargets(any(), anyLong(), any(), any())).willReturn(0L);
+        given(retentionPurgeRepository.findTargetObjects(eq(target), anyLong(), any(), any(), eq(0L), anyInt()))
+                .willReturn(List.of(new TargetObject(4L, ""), new TargetObject(9L, "sensor/b"), new TargetObject(12L, "")));
+        given(retentionPurgeRepository.findTargetObjects(eq(target), anyLong(), any(), any(), eq(12L), anyInt()))
+                .willReturn(List.of());
+        given(s3Service.deleteFilesByKeys(List.of("sensor/b"))).willReturn(List.of("sensor/b"));
+        given(retentionPurgeRepository.deleteByIds(eq(target), eq(List.of(4L, 12L)), anyLong(), any(), any()))
+                .willReturn(2L);
+
+        // when
+        service.purgeExpired(NOW);
+
+        // then
+        assertThat(savedLogs().get("sensor_batch").getDeletedRows()).isEqualTo(2L);
+        then(s3Service).should(times(1)).deleteFilesByKeys(anyList());
+    }
+
+    @Test
     @DisplayName("S3 묶음 삭제 호출이 예외로 끝나면 센서 묶음 행을 지우지 않고 예외 종류를 남긴다")
     void S3_묶음_삭제_호출이_예외로_끝나면_센서_묶음_행을_지우지_않고_예외_종류를_남긴다() {
         // given

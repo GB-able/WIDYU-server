@@ -4,6 +4,8 @@ import com.widyu.global.properties.S3Properties;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.util.PhotoLocationStripper;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -30,8 +32,14 @@ import software.amazon.awssdk.services.s3.model.S3Error;
 @RequiredArgsConstructor
 public class S3ServiceImpl implements S3Service {
 
+    /** 바이트 올리기와 읽기 호출의 수와 시간(LLD-0228 5.5). SDK 안의 재시도는 한 번으로 센다. */
+    public static final String REQUEST_METRIC = "s3.request";
+    private static final String RESULT_OK = "ok";
+    private static final String RESULT_ERROR = "error";
+
     private final S3Client s3Client;
     private final S3Properties s3Properties;
+    private final MeterRegistry meterRegistry;
 
     @Override
     public String uploadFile(MultipartFile file, String filePath) {
@@ -72,6 +80,8 @@ public class S3ServiceImpl implements S3Service {
 
     @Override
     public void uploadBytes(String objectKey, byte[] bytes, String contentType) {
+        Timer.Sample sample = Timer.start(meterRegistry);
+        String result = RESULT_ERROR;
         try {
             PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                     .bucket(s3Properties.s3().bucketName())
@@ -81,26 +91,39 @@ public class S3ServiceImpl implements S3Service {
                     .build();
 
             s3Client.putObject(putObjectRequest, RequestBody.fromBytes(bytes));
+            result = RESULT_OK;
             log.info("S3 바이트 업로드 성공: objectKey={}, byteSize={}", objectKey, bytes.length);
         } catch (SdkException e) {
             log.error("S3 바이트 업로드 실패: objectKey={}, byteSize={}, errorType={}",
                     objectKey, bytes.length, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.FILE_UPLOAD_FAILED);
+        } finally {
+            stop(sample, "put", result);
         }
     }
 
     @Override
     public byte[] downloadBytes(String objectKey) {
+        Timer.Sample sample = Timer.start(meterRegistry);
+        String result = RESULT_ERROR;
         try {
             GetObjectRequest getObjectRequest = GetObjectRequest.builder()
                     .bucket(s3Properties.s3().bucketName())
                     .key(objectKey)
                     .build();
-            return s3Client.getObjectAsBytes(getObjectRequest).asByteArray();
+            byte[] bytes = s3Client.getObjectAsBytes(getObjectRequest).asByteArray();
+            result = RESULT_OK;
+            return bytes;
         } catch (SdkException e) {
             log.error("S3 객체 읽기 실패: objectKey={}, errorType={}", objectKey, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.FILE_UPLOAD_FAILED);
+        } finally {
+            stop(sample, "get", result);
         }
+    }
+
+    private void stop(Timer.Sample sample, String operation, String result) {
+        sample.stop(meterRegistry.timer(REQUEST_METRIC, "op", operation, "result", result));
     }
 
     @Override

@@ -140,7 +140,7 @@ public class RetentionPurgeService {
      * S3 원문을 DeleteObjects 한 번으로 먼저 지우고 성공한 키의 행만 지운다(LLD-0136 5.5). 행이 원문의 유일한 목록이라
      * 행을 먼저 지우면 원문이 고아가 된다. 실패한 키의 행은 남아 다음 실행이 다시 고른다. 호출이 예외로 끝나면
      * 묶음이 롤백되어 행이 하나도 지워지지 않는다. 참가 기록 잠금을 S3 호출 동안 쥐고 있어, 고른 뒤 참가자가 된 회원의
-     * 원문을 지우지 않는다. 원문을 지운 뒤 커밋이 실패하면 행이 남지만 다음 실행이 없는 키를 지운 것으로 받고 행을 지운다.
+     * 원문을 지우지 않는다. 빈 키는 전용 객체가 없는 묶음이라 S3에 보내지 않고 행만 지운다(LLD-0228). 원문을 지운 뒤 커밋이 실패하면 행이 남지만 다음 실행이 없는 키를 지운 것으로 받고 행을 지운다.
      */
     private Chunk deleteObjectsThenRows(RetentionTarget target, long bound, LocalDateTime cutoff, LocalDateTime now,
                                         long afterPk, int limit) {
@@ -150,7 +150,8 @@ public class RetentionPurgeService {
             return null;
         }
         Set<String> failedKeys = new HashSet<>(
-                s3Service.deleteFilesByKeys(objects.stream().map(TargetObject::objectKey).toList()));
+                s3Service.deleteFilesByKeys(objects.stream().map(TargetObject::objectKey)
+                        .filter(key -> !key.isEmpty()).toList()));
         List<Long> ids = objects.stream()
                 .filter(object -> !failedKeys.contains(object.objectKey()))
                 .map(TargetObject::id)

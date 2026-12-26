@@ -139,6 +139,7 @@ class SensorBatchServiceTest {
         then(s3Service).should()
                 .uploadBytes(eq(expectedKey), uploaded.capture(), eq("application/json"));
         assertThat(uploaded.getValue()).isEqualTo(payload);
+        assertThat(meterRegistry.timer(SensorRawStore.STORE_METRIC, "mode", "object").count()).isEqualTo(1);
 
         SensorBatch saved = savedBatch();
         assertThat(saved.getBatchId()).isEqualTo(BATCH_ID);
@@ -1597,7 +1598,7 @@ class SensorBatchServiceTest {
                 activityStateService,
                 collectionRunService,
                 memberRepository,
-                s3Service,
+                new SensorRawStore(s3Service, sensorBatchRepository, meterRegistry),
                 VALIDATOR,
                 properties,
                 new ObjectMapper(),

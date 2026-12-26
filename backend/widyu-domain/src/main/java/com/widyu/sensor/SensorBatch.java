@@ -24,8 +24,9 @@ import org.hibernate.type.SqlTypes;
 
 /**
  * 원시 센서 배치 1건의 인덱스 행(ADR-0030 v2, LLD-0041 4.2).
- * 페이로드는 S3 객체 하나에 원문 바이트 그대로 있고, 이 행이 그 객체의 유일한 목록이다.
- * {@code s3_key}는 {@code sensor/{memberId}/{deviceId}/{stream}/{batch_id}-{sha256}.json}이며
+ * 원문 바이트는 셋 중 한 곳에 있다(LLD-0228 4절). {@code s3_key}가 있으면 이 묶음만 담은 S3 객체, 비어 있으면
+ * 임시 보관 표({@link SensorBatchRaw}) 또는 여러 묶음을 담은 객체({@link SensorObject})다.
+ * 묶음 하나짜리 객체의 {@code s3_key}는 {@code sensor/{memberId}/{deviceId}/{stream}/{batch_id}-{sha256}.json}이며
  * {@code batch_id}가 앱이 붙인 불변 멱등 키다. 해시는 경합하는 서로 다른 원문이 같은 객체를
  * 덮어쓰지 않게 하고, 중복 판정 자체는 {@code batch_id}와 저장된 해시를 함께 확인한다.
  *
@@ -43,7 +44,9 @@ import org.hibernate.type.SqlTypes;
         @Index(name = "idx_sensor_batch_seq", columnList = "device_id, session_id, seq"),
         @Index(name = "idx_sensor_batch_run", columnList = "run_id"),
         // 원 묶음과 재전송 계보에서 먼저 저장된 묶음만 활동 구간에 더하려고 재전송을 찾는다(LLD-0138 5.1).
-        @Index(name = "idx_sensor_batch_original_batch_id", columnList = "original_batch_id")
+        @Index(name = "idx_sensor_batch_original_batch_id", columnList = "original_batch_id"),
+        // 묶음 객체를 지우기 전에 가리키는 행이 남았는지 본다(LLD-0228 5.4).
+        @Index(name = "idx_sensor_batch_object", columnList = "sensor_object_id")
     }
 )
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -205,8 +208,19 @@ public class SensorBatch extends BaseTimeEntity {
     @Column(name = "resent_at_ms")
     private Long resentAtMs;
 
+    /** 이 묶음만 담은 S3 객체의 키. 그런 객체가 없으면 빈 문자열이다. NULL 허용은 표를 다시 만들어 쓰지 않는다. */
     @Column(name = "s3_key", nullable = false, length = 255)
     private String s3Key;
+
+    /**
+     * 원문이 든 묶음 객체와 그 안의 시작 위치. 길이는 {@code byte_size}다. 저장 뒤 묶음 올리기가 JDBC로 채우므로
+     * 읽어 둔 엔티티의 값은 옛 값일 수 있다. 원문은 {@code SensorRawReader}로 읽는다(LLD-0228 5.3).
+     */
+    @Column(name = "sensor_object_id", insertable = false, updatable = false)
+    private Long sensorObjectId;
+
+    @Column(name = "object_offset", insertable = false, updatable = false)
+    private Integer objectOffset;
 
     @Column(name = "byte_size", nullable = false)
     private Integer byteSize;

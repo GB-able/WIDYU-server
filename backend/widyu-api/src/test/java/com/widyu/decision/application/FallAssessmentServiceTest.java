@@ -12,6 +12,7 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,8 +32,11 @@ import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.MemberRepository;
 import com.widyu.sensor.SensorBatch;
+import com.widyu.sensor.application.SensorRawFixture;
+import com.widyu.sensor.application.SensorRawReader;
 import com.widyu.sensor.dto.request.SensorBatchRequest;
 import com.widyu.sensor.repository.SensorBatchRepository;
+import com.widyu.sensor.repository.SensorRawRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -79,6 +83,7 @@ class FallAssessmentServiceTest {
     @Mock private DecisionRecordPersistenceService decisionRecordPersistenceService;
     @Mock private IncidentService incidentService;
     @Mock private S3Service s3Service;
+    private SensorRawReader sensorRawReader;
     @Mock private PlatformTransactionManager transactionManager;
     private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
@@ -445,6 +450,36 @@ class FallAssessmentServiceTest {
     }
 
     @Test
+    @DisplayName("원문이 전용 객체, 임시 보관, 묶음 객체에 나뉘어 있어도 판정 요청이 모두 전용 객체일 때와 같다")
+    void 원문이_나뉘어_있어도_판정_요청이_같다() {
+        // given
+        long nowMs = PEAK + 15_000L;
+        List<SensorBatch> inputs = List.of(
+                watchBatch("01j8zimu000000000000000011", "", PEAK), watchBatch("01j8zimu000000000000000012", "", PEAK),
+                watchBatch("01j8zimu000000000000000013", "", PEAK), watchBatch("01j8zimu000000000000000014", "", PEAK));
+        List<byte[]> payloads = List.of(
+                payload(PEAK - 40 * SAMPLE_MS, rows(1, 3), null), payload(PEAK - 30 * SAMPLE_MS, rows(4, 3), null),
+                payload(PEAK - 20 * SAMPLE_MS, rows(7, 3), null), payload(PEAK - 10 * SAMPLE_MS, rows(10, 3), null));
+        givenDue(nowMs, true, impactBatch());
+        given(sensorBatchRepository.findFallInputBatches(MEMBER_ID, List.of("imu_watch"),
+                WINDOW_START - 20_000L, WINDOW_START, WINDOW_END, nowMs)).willReturn(inputs);
+        given(fallAssessmentClient.assess(any()))
+                .willReturn(new FallAssessmentClient.Result("NO_ALERT", "widyu-ai-fall", "emerg-v2", "below", "emerg_layer"));
+
+        // when
+        sensorRawReader = SensorRawFixture.ownObjects(inputs, payloads);
+        service(true, nowMs).pollDue();
+        sensorRawReader = SensorRawFixture.mixedStates(inputs, payloads);
+        service(true, nowMs).pollDue();
+
+        // then
+        org.mockito.ArgumentCaptor<Map<String, Object>> bodies = org.mockito.ArgumentCaptor.captor();
+        then(fallAssessmentClient).should(times(2)).assess(bodies.capture());
+        assertThat(bodies.getAllValues().get(1)).isEqualTo(bodies.getAllValues().get(0));
+        assertThat((List<?>) ((Map<?, ?>) bodies.getValue().get("acc")).get("mg")).hasSize(12);
+    }
+
+    @Test
     @DisplayName("사건 첫 초가 가장 센 초보다 60초 넘게 이르면 창은 가장 센 초 360초 앞부터다")
     void 긴_사건은_가장_센_초_360초_앞부터_창을_연다() {
         // given
@@ -599,10 +634,13 @@ class FallAssessmentServiceTest {
     // ---------------- 고정값 ----------------
 
     private FallAssessmentService service(boolean enabled, long nowMs) {
+        if (sensorRawReader == null) {
+            sensorRawReader = new SensorRawReader(s3Service, mock(SensorRawRepository.class));
+        }
         return new FallAssessmentService(
                 properties(enabled), sensorBatchRepository, heartRateEventRepository, deviceEventRepository,
                 fallImpactRepository, memberRepository, fallAssessmentClient, decisionRecordPersistenceService,
-                incidentService, s3Service, new ObjectMapper(), transactionManager, meterRegistry,
+                incidentService, sensorRawReader, new ObjectMapper(), transactionManager, meterRegistry,
                 Clock.fixed(Instant.ofEpochMilli(nowMs), ZoneOffset.UTC));
     }
 

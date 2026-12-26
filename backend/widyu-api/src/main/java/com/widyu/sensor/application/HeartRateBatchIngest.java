@@ -1,6 +1,5 @@
 package com.widyu.sensor.application;
 
-import static com.widyu.sensor.application.SensorBatchService.CONTENT_TYPE;
 import static com.widyu.sensor.application.SensorBatchService.QUALITY_STATUS_OK;
 import static com.widyu.sensor.application.SensorBatchService.STREAM_HR;
 import static com.widyu.sensor.application.SensorBatchService.applyResend;
@@ -11,7 +10,6 @@ import static com.widyu.sensor.validator.SensorBatchValidator.parseElapsedNs;
 
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
-import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.heart.application.HeartRateBatchService;
 import com.widyu.heart.application.Stage0SampleBuffer;
 import com.widyu.member.Member;
@@ -44,7 +42,7 @@ final class HeartRateBatchIngest {
     private final ClockMappingService clockMappingService;
     private final HeartRateBatchService heartRateBatchService;
     private final CollectionRunService collectionRunService;
-    private final S3Service s3Service;
+    private final SensorRawStore sensorRawStore;
     private final SensorBatchValidator batchValidator;
     private final Stage0SampleBuffer stage0SampleBuffer;
 
@@ -53,7 +51,7 @@ final class HeartRateBatchIngest {
             ClockMappingService clockMappingService,
             HeartRateBatchService heartRateBatchService,
             CollectionRunService collectionRunService,
-            S3Service s3Service,
+            SensorRawStore sensorRawStore,
             SensorBatchValidator batchValidator,
             Stage0SampleBuffer stage0SampleBuffer
     ) {
@@ -61,7 +59,7 @@ final class HeartRateBatchIngest {
         this.clockMappingService = clockMappingService;
         this.heartRateBatchService = heartRateBatchService;
         this.collectionRunService = collectionRunService;
-        this.s3Service = s3Service;
+        this.sensorRawStore = sensorRawStore;
         this.batchValidator = batchValidator;
         this.stage0SampleBuffer = stage0SampleBuffer;
     }
@@ -91,9 +89,8 @@ final class HeartRateBatchIngest {
             return duplicateOrRejectHeartRate(memberId, request, payloadSha256, existingBatch.get());
         }
 
-        String objectKey = "sensor/%d/%s/%s/%s-%s.json".formatted(
-                memberId, request.deviceId(), STREAM_HR, request.batchId(), payloadSha256);
-        s3Service.uploadBytes(objectKey, payload, CONTENT_TYPE);
+        SensorRawStore.Uploaded uploaded = sensorRawStore.upload(
+                memberId, request.deviceId(), STREAM_HR, request.batchId(), payloadSha256, payload);
 
         // 샘플 행이 인덱스 행보다 먼저다. 인덱스가 먼저 생기면 그 뒤 샘플 저장이 실패했을 때
         // 재전송이 DUPLICATE로 막혀 샘플이 영영 비는 구멍이 생긴다(ADR-0031 결정 4).
@@ -102,10 +99,11 @@ final class HeartRateBatchIngest {
                 samples, serverReceivedAtMs);
 
         long persistedAtMs = System.currentTimeMillis();
-        SensorBatch batch = heartRateEntity(member, request, payload, payloadSha256, objectKey, attribution,
-                measuredAtStartMs, measuredAtEndMs, serverReceivedAtMs, acceptedAtMs, persistedAtMs, channel);
+        SensorBatch batch = heartRateEntity(member, request, payload, payloadSha256, uploaded.objectKey(),
+                attribution, measuredAtStartMs, measuredAtEndMs, serverReceivedAtMs, acceptedAtMs, persistedAtMs,
+                channel);
         try {
-            sensorBatchRepository.save(batch);
+            sensorRawStore.save(batch, uploaded);
         } catch (DataIntegrityViolationException e) {
             Optional<SensorBatch> concurrentlyStored = sensorBatchRepository.findByBatchId(request.batchId());
             if (concurrentlyStored.isEmpty()) {

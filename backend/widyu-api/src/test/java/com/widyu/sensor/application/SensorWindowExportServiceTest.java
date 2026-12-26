@@ -27,9 +27,11 @@ import com.widyu.sensor.dto.response.SensorWindowExportFile;
 import com.widyu.sensor.repository.SensorBatchRejectionRepository;
 import com.widyu.sensor.repository.SensorBatchRepository;
 import com.widyu.sensor.repository.SensorDroppedRangeRepository;
+import com.widyu.sensor.repository.SensorRawRepository;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +59,7 @@ class SensorWindowExportServiceTest {
     @Mock private SensorDroppedRangeRepository sensorDroppedRangeRepository;
     @Mock private SensorBatchRejectionRepository sensorBatchRejectionRepository;
     @Mock private S3Service s3Service;
+    private SensorRawReader sensorRawReader;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
@@ -281,10 +284,41 @@ class SensorWindowExportServiceTest {
     }
 
     private SensorWindowExportService service() {
+        if (sensorRawReader == null) {
+            sensorRawReader = new SensorRawReader(s3Service, mock(SensorRawRepository.class));
+        }
         return new SensorWindowExportService(memberRepository, locationFixRepository, deviceHeartbeatRepository,
                 deviceEventRepository, sensorBatchRepository,
                 new SensorLossDiagnostics(sensorDroppedRangeRepository, sensorBatchRejectionRepository),
-                s3Service, objectMapper);
+                sensorRawReader, objectMapper);
+    }
+
+    @Test
+    @DisplayName("원문이 전용 객체, 임시 보관, 묶음 객체에 나뉘어 있어도 CSV가 모두 전용 객체일 때와 같다")
+    void 원문이_나뉘어_있어도_CSV가_같다() throws Exception {
+        // given
+        given(memberRepository.existsById(28L)).willReturn(true);
+        List<byte[]> payloads = new ArrayList<>();
+        List<SensorBatch> batches = new ArrayList<>();
+        for (int index = 0; index < 4; index++) {
+            byte[] payload = "{\"batch_id\":\"h%d\",\"stream\":\"hr\",\"samples\":[{\"bpm\":%d,\"ts_ms\":%d,\"accuracy\":\"HIGH\"}]}"
+                    .formatted(index, 70 + index, FROM_MS + index * 1_000L).getBytes(UTF_8);
+            payloads.add(payload);
+            batches.add(SensorRawFixture.batch(null, "h" + index, "hr", null, payload));
+        }
+        given(sensorBatchRepository.findMemberWindowBatches(28L, FROM_MS, FROM_MS + 18 * 60_000)).willReturn(batches);
+
+        // when
+        sensorRawReader = SensorRawFixture.ownObjects(batches, payloads);
+        Map<String, String> own = unzip(service().export(28L, FROM, TO, 0).bytes());
+        sensorRawReader = SensorRawFixture.mixedStates(batches, payloads);
+        Map<String, String> mixed = unzip(service().export(28L, FROM, TO, 0).bytes());
+
+        // then: 요약에는 만든 시각이 있어 뺀다
+        own.remove("summary.csv");
+        mixed.remove("summary.csv");
+        assertThat(mixed).isEqualTo(own);
+        assertThat(mixed.get("hr.csv").lines()).hasSize(5);
     }
 
     /** 대조에 쓰는 값만 채운 심박 묶음. 원문은 손상으로 두어 hr.csv 펼치기는 건너뛴다. */

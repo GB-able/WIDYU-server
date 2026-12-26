@@ -9,7 +9,6 @@ import com.widyu.device.repository.DeviceEventRepository;
 import com.widyu.device.repository.DeviceHeartbeatRepository;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
-import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.location.raw.LocationFix;
 import com.widyu.location.raw.repository.LocationFixRepository;
 import com.widyu.member.repository.MemberRepository;
@@ -35,8 +34,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
@@ -59,7 +56,6 @@ public class SensorWindowExportService {
     private static final long MAX_WINDOW_MS = Duration.ofMinutes(90).toMillis();
     private static final int MAX_PAD_MINUTES = 60;
     private static final int DOWNLOAD_THREADS = 32;
-    private static final int DOWNLOAD_CHUNK = 256;
     private static final String HR = "hr";
     private static final String IMU_PREFIX = "imu_";
     private static final DateTimeFormatter FILE_TIME =
@@ -71,7 +67,7 @@ public class SensorWindowExportService {
     private final DeviceEventRepository deviceEventRepository;
     private final SensorBatchRepository sensorBatchRepository;
     private final SensorLossDiagnostics sensorLossDiagnostics;
-    private final S3Service s3Service;
+    private final SensorRawReader sensorRawReader;
     private final ObjectMapper objectMapper;
 
     // ponytail: 이 기능 전용 고정 풀. 1시간 구간은 묶음이 약 4,800개(IMU 1초·심박 3초 묶음)라 하나씩 받으면
@@ -175,8 +171,8 @@ public class SensorWindowExportService {
     }
 
     /**
-     * S3 원문을 순서대로 펼친다. 묶음을 조각으로 나눠 조각 안에서만 병렬로 받아 메모리를 묶어 둔다.
-     * S3 호출 실패는 요청 전체를 실패시키고, 원문 손상은 그 묶음만 건너뛰어 요약에 남긴다.
+     * 원문을 순서대로 펼친다. 묶음을 조각으로 나눠 조각 안에서만 병렬로 받아 메모리를 묶어 둔다.
+     * S3 호출 실패와 객체 손상(압축, 원문 해시)은 요청 전체를 실패시키고, JSON이나 축 구조가 깨진 묶음은 그 묶음만 건너뛰어 요약에 남긴다.
      */
     private long writeExpanded(ZipOutputStream zip, Writer out, String name, String header,
                                List<SensorBatch> batches, Window window, List<String> skipped,
@@ -184,15 +180,13 @@ public class SensorWindowExportService {
         zip.putNextEntry(new ZipEntry(name));
         out.write(header);
         long rows = 0;
-        for (int start = 0; start < batches.size(); start += DOWNLOAD_CHUNK) {
-            List<SensorBatch> chunk = batches.subList(start, Math.min(start + DOWNLOAD_CHUNK, batches.size()));
-            List<CompletableFuture<byte[]>> payloads = chunk.stream()
-                    .map(batch -> CompletableFuture.supplyAsync(
-                            () -> s3Service.downloadBytes(batch.getS3Key()), downloads))
-                    .toList();
+        for (int start = 0; start < batches.size(); start += SensorRawReader.CHUNK_SIZE) {
+            List<SensorBatch> chunk = batches.subList(
+                    start, Math.min(start + SensorRawReader.CHUNK_SIZE, batches.size()));
+            List<byte[]> payloads = sensorRawReader.read(chunk, downloads);
             for (int index = 0; index < chunk.size(); index++) {
                 SensorBatch batch = chunk.get(index);
-                List<String> expanded = expand(batch, join(payloads.get(index)), window, skipped, availabilityRows);
+                List<String> expanded = expand(batch, payloads.get(index), window, skipped, availabilityRows);
                 for (String row : expanded) {
                     out.write(row);
                 }
@@ -221,17 +215,6 @@ public class SensorWindowExportService {
             skipped.add(batch.getBatchId() + " " + e.getMessage());
         }
         return List.of();
-    }
-
-    private byte[] join(CompletableFuture<byte[]> payload) {
-        try {
-            return payload.join();
-        } catch (CompletionException e) {
-            if (e.getCause() instanceof RuntimeException cause) {
-                throw cause;
-            }
-            throw e;
-        }
     }
 
     private List<String> summary(Long memberId, int padMinutes, Window window, Map<String, Long> counts,

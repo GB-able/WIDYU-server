@@ -219,7 +219,7 @@ class SensorBatchBaroTest {
                 activityStateService,
                 collectionRunService,
                 memberRepository,
-                s3Service,
+                new SensorRawStore(s3Service, sensorBatchRepository, new SimpleMeterRegistry()),
                 VALIDATOR,
                 SensorConfigFixture.properties(),
                 new ObjectMapper(),

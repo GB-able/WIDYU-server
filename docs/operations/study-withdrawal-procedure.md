@@ -19,6 +19,7 @@
 - #669: `decision_record`, `fcm_outbox.decision_id`, `fcm_notification.decision_id`
 - #674: `incident`. 아직 배포 전이면 아래 SQL에서 `incident` 캡처·삭제·검증만 건너뛴다
 - #987: `sensor_batch_rejection`. 아직 배포 전이면 거절 기록 캡처·삭제·검증만 건너뛴다
+- #1300: `sensor_object`, `sensor_batch_raw`, `sensor_batch.sensor_object_id`(Flyway V25). 아직 배포 전이면 이 두 표와 칸을 쓰는 부분만 건너뛴다
 
 열이나 테이블이 없는데 SQL을 그대로 실행하지 않는다. `SHOW TABLES`와 `SHOW COLUMNS`로 실제 운영 스키마를 확인하고 결과를 대장에 남긴다.
 
@@ -65,7 +66,9 @@ POST /api/v1/admin/studies/participations/{participationId}/withdrawal
 | --- | --- | --- |
 | MySQL `collection_run` | 연구 회차 | `study_participation_id` |
 | MySQL `sensor_batch` | IMU·심박·ECG 배치 인덱스 | `run_id` |
-| S3 `sensor/...` | 배치 원문 | 삭제 전 캡처한 `sensor_batch.s3_key` |
+| S3 `sensor/...` | 배치 원문. 배치 하나만 담은 객체(`.json`)와, 같은 회원, 스트림, 회차의 배치를 이어 붙여 gzip으로 압축한 묶음 객체(`.bin.gz`)가 있다(#1300) | 삭제 전 캡처한 `sensor_batch.s3_key`(빈 문자열은 전용 객체가 없다는 뜻이라 뺀다)와 `sensor_object.object_key` |
+| MySQL `sensor_batch_raw` | 아직 S3에 올리지 않은 배치 원문(#1300) | 삭제 전 캡처한 `sensor_batch_id` |
+| MySQL `sensor_object` | 묶음 객체 목록(#1300) | 삭제 전 캡처한 `sensor_object_id` |
 | MySQL `heart_rate_event`, `heart_rate_emergency` | 배치 심박·위급 | 삭제 전 캡처한 `batch_id`, 회원·측정시각 |
 | MySQL `sensor_batch_rejection` | 서버가 받고 거절한 묶음 기록(#987). 원문·센서값은 없지만 회원·기기·묶음 식별자(`member_id`, `device_id`, `batch_id`, `session_id`, `seq`)와 수신 시각이 있다 | `run_id`가 없으므로 회원과 회차 기간의 수신 시각, 또는 캡처한 회원·`batch_id` |
 | MySQL `location_fix`, `device_heartbeat`, `device_event` | 위치·기기 상태·기기 상태 바뀜 | `run_id` |
@@ -75,11 +78,46 @@ POST /api/v1/admin/studies/participations/{participationId}/withdrawal
 | MySQL `fcm_outbox`, `fcm_notification` | 연구 판정에서 나온 알림 행 | 삭제 전 캡처한 `decision_id` |
 | 연구자 반출본 | 내려받은 zip과 복사본 | 반출 대장 |
 | 종이 동의서·가명 대응표 | 서버 밖 원본 | 연구 책임자와 대응표 보관 담당 |
-| DB 백업 | RDS 자동 스냅샷 | 현재 보존 주기. 만료 전 복구하면 이 절차를 다시 실행 |
+| DB 백업 | RDS 자동 스냅샷과 시점 복구 로그. 묶음 저장을 켠 뒤(#1300)에는 배치 원문도 로그 보관 기간만큼 남는다 | 현재 보존 주기. 만료 전 복구하면 이 절차를 다시 실행 |
 
 Redis의 `location:stay:{memberId}`, `location:trail:{memberId}`, `HeartRateResult`는 연구 회차 전용이 아니라 같은 회원의 일반 서비스 자료가 섞인 공용 캐시다. **연구 철회에서는 삭제하지 않는다.** 회원 전체 탈퇴 절차에서만 별도로 지운다. 현재 TTL은 `location:trail` 15분, `location:stay`와 `HeartRateResult` 24시간이다.
 
 ## 3. 삭제 대상 확정
+
+### 3.1 시작 전 회차와 센서 원문 확인
+
+철회를 접수해도 열린 회차는 닫히지 않는다. 센서 수신은 참여 상태나 선택동의를 확인하지 않으므로, 회차가 열려 있으면 배정된 기기의 자료가 계속 그 회차에 쌓인다. 회차를 닫으면 모든 기기 배정이 함께 끝나므로 `ALL`에서만 닫는다.
+
+| 철회 범위 | 회차 | 센서 원문 대기 |
+| --- | --- | --- |
+| `ALL` | 열린 회차를 닫는다(`PATCH /api/v1/admin/collection-runs/{runId}/close`) | 아래 두 결과가 모두 0이 될 때까지 기다린다 |
+| `ecg` | 닫지 않는다. 심박과 IMU는 계속 수집한다 | 두 SQL에 `AND b.stream = 'ecg'`를 붙인 결과가 모두 0이 될 때까지 기다린다 |
+| `guardian_location_access` | 닫지 않는다. 심박과 IMU는 계속 수집한다 | 센서 원문을 지우지 않으므로 기다리지 않는다 |
+
+두 항목을 함께 철회하면 `ecg` 행을 따른다. 지금 서버는 동의와 상관없이 `ecg` 스트림을 모두 거절하므로(`SENSOR_BATCH_INVALID`) 철회 뒤 새 ECG 배치가 들어오지 않는다. **결정 필요:** `ecg` 수신을 추가할 때는 철회한 참여자의 ECG만 막는 방법을 먼저 정하고 이 표를 고친다.
+
+묶음 저장(#1300)을 켠 적이 있으면 배치 원문이 `sensor_batch_raw`에 있다가 업로더가 S3로 옮긴다(정상이면 최대 5분). 옮기는 도중에 지우면 지운 뒤 객체가 다시 생길 수 있어 아래 결과를 기다린다.
+
+```sql
+-- 아직 S3에 올리지 않은 배치
+SELECT COUNT(*) FROM sensor_batch_raw w JOIN sensor_batch b ON b.sensor_batch_id = w.sensor_batch_id
+ JOIN collection_run r ON r.run_id = b.run_id
+ JOIN study_participation p ON p.study_participation_id = r.study_participation_id
+ WHERE p.participation_id = :pid;
+-- 올리는 중인 묶음 객체
+SELECT COUNT(DISTINCT o.sensor_object_id) FROM sensor_object o JOIN sensor_batch b ON b.sensor_object_id = o.sensor_object_id
+ JOIN collection_run r ON r.run_id = b.run_id
+ JOIN study_participation p ON p.study_participation_id = r.study_participation_id
+ WHERE p.participation_id = :pid AND o.uploaded_at_ms IS NULL;
+```
+
+업로더가 멈춰 있으면 두 결과가 줄지 않는다. 서버 운영 담당이 중지를 확인해 시각과 근거를 대장에 남긴 경우에만 대기를 생략한다. 이때도 `ALL`이면 회차는 닫는다.
+
+- 업로더가 없는 버전만 떠 있거나 업로더가 든 서버 프로세스를 내린 상태를 중지로 본다. 업로더는 설정과 상관없이 돌므로 `SENSOR_RAW_BUNDLE_ENABLED`를 끈 것은 중지가 아니다(LLD-0228 5.2절).
+- 5절 RDB 삭제가 커밋될 때까지 중지 상태를 유지한다. 멈추지 않은 업로더는 지운 객체를 다시 만들 수 있다.
+- 그 뒤는 같다. 3.2절에서 `wd_batches`와 `wd_sensor_objects`를 캡처하고, 4절에서 S3를 지우고, 5절 6번에서 남은 `sensor_batch_raw`를 지운다. 아직 올리지 않은 객체의 키도 캡처되며, S3에 없는 키는 404로 확인된다.
+
+### 3.2 대상 식별자 캡처
 
 아래 작업은 한 MySQL 세션에서 수행한다. 실제 열 이름은 운영 `SHOW COLUMNS` 결과와 대조한다. 임시 테이블의 건수와 내용을 삭제 대장에 저장하되 건강값·좌표·알림 본문은 대장에 복사하지 않는다.
 
@@ -94,8 +132,14 @@ WHERE p.participation_id = :pid;
 
 -- 전체 철회용 배치. 일부 ECG 철회면 마지막 조건을 AND b.stream = 'ecg'로 좁힌다.
 CREATE TEMPORARY TABLE wd_batches AS
-SELECT b.batch_id, b.member_id, b.s3_key, b.clock_mapping_id
+SELECT b.sensor_batch_id, b.batch_id, b.member_id, b.s3_key, b.sensor_object_id, b.clock_mapping_id
 FROM sensor_batch b JOIN wd_runs r ON r.run_id = b.run_id;
+
+-- 묶음 객체에는 같은 회원, 스트림, 회차의 배치만 들어 있어 통째로 지워도 다른 회차나 스트림이 지워지지 않는다.
+CREATE TEMPORARY TABLE wd_sensor_objects AS
+SELECT o.sensor_object_id, o.object_key
+FROM sensor_object o
+WHERE o.sensor_object_id IN (SELECT sensor_object_id FROM wd_batches);
 
 CREATE TEMPORARY TABLE wd_heart_events AS
 SELECT h.heart_rate_event_id, h.member_id, h.measured_at
@@ -172,13 +216,13 @@ SELECT f.id FROM fcm_notification f JOIN wd_decisions d ON d.decision_id = f.dec
 
 ## 4. 외부 사본 삭제
 
-1. `wd_batches.s3_key` 전체를 입력으로 S3 원문을 삭제한다.
+1. `wd_batches.s3_key` 중 빈 문자열이 아닌 키와 `wd_sensor_objects.object_key` 전체를 입력으로 S3 원문을 삭제한다.
 2. `delete-objects` 응답의 `Errors` 배열이 비어 있는지 확인한다. 오류가 하나라도 있으면 RDB 삭제를 시작하지 않는다.
 3. 캡처한 **모든 키**에 `head-object`를 실행해 전부 404인지 확인한다. 표본 확인으로 대체하지 않는다.
 4. `wd_exports.s3_key`가 있는 모든 zip도 같은 방식으로 삭제하고 `Errors` 없음과 전건 404를 확인한다.
 5. 연구 책임자가 반출 대장의 모든 사본 삭제를 확인한다. 회신이 없으면 완료 처리하지 않는다.
 
-S3 삭제가 일부 실패하면 `sensor_batch`와 `run_export` 인덱스 행을 보존한 채 실패 키만 재시도한다. 이 인덱스가 남은 객체를 찾는 유일한 기준이다.
+S3 삭제가 일부 실패하면 `sensor_batch`, `sensor_object`, `run_export` 인덱스 행을 보존한 채 실패 키만 재시도한다. 이 인덱스가 남은 객체를 찾는 유일한 기준이다.
 
 ## 5. RDB 삭제
 
@@ -189,7 +233,7 @@ S3 삭제가 일부 실패하면 `sensor_batch`와 `run_export` 인덱스 행을
 3. `decision_record` — `wd_decisions.decision_id`
 4. `heart_rate_emergency` — `wd_heart_emergencies.heart_rate_emergency_id`
 5. `heart_rate_event` — `wd_heart_events.heart_rate_event_id`
-6. `sensor_batch` — `wd_batches.batch_id`
+6. `sensor_batch_raw`(`wd_batches.sensor_batch_id`), `sensor_batch`(`wd_batches.batch_id`), `sensor_object`(`wd_sensor_objects.sensor_object_id`) 순서로 지운다
 7. `location_fix`, `device_heartbeat`, `device_event`, `run_marker`, `run_device_assignment` — 각각 `wd_location_fixes`, `wd_heartbeats`, `wd_device_events`, `wd_markers`, `wd_assignments`의 PK
 8. `sensor_batch_rejection` — `wd_batch_rejections.sensor_batch_rejection_id`(#987 배포 시)
 9. `clock_mapping` — 캡처한 후보 중 다른 `sensor_batch`·`run_marker`가 더 이상 참조하지 않는 행만
@@ -206,6 +250,8 @@ S3 삭제가 일부 실패하면 `sensor_batch`와 `run_export` 인덱스 행을
 
 ```sql
 SELECT COUNT(*) FROM sensor_batch s JOIN wd_batches w ON w.batch_id = s.batch_id;
+SELECT COUNT(*) FROM sensor_batch_raw s JOIN wd_batches w ON w.sensor_batch_id = s.sensor_batch_id;
+SELECT COUNT(*) FROM sensor_object s JOIN wd_sensor_objects w ON w.sensor_object_id = s.sensor_object_id;
 SELECT COUNT(*) FROM heart_rate_event h JOIN wd_heart_events w ON w.heart_rate_event_id = h.heart_rate_event_id;
 SELECT COUNT(*) FROM heart_rate_emergency h JOIN wd_heart_emergencies w ON w.heart_rate_emergency_id = h.heart_rate_emergency_id;
 SELECT COUNT(*) FROM decision_record d JOIN wd_decisions w ON w.decision_id = d.decision_id;
