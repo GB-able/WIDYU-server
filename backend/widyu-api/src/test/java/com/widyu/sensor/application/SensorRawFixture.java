@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 
 import com.widyu.global.infrastructure.s3.S3Service;
 import com.widyu.member.Member;
+import com.widyu.member.MemberType;
 import com.widyu.sensor.SensorBatch;
 import com.widyu.sensor.repository.SensorRawRepository;
 import com.widyu.sensor.repository.SensorRawRepository.RawLocation;
@@ -104,6 +105,10 @@ public final class SensorRawFixture {
         Map<Long, V> found = new HashMap<>(source);
         found.keySet().retainAll(ids);
         return found;
+    }
+
+    public static Member senior() {
+        return Member.createMember(MemberType.SENIOR, "시니어", "01099990001");
     }
 
     /** 저장할 수 있는 묶음 한 건. 전용 객체가 없는 상태({@code s3_key}가 빈 문자열)로 만든다. */
