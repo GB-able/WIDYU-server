@@ -63,6 +63,23 @@ jobs:
           push: true
           platforms: linux/arm64
           tags: ${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
+      # 값을 받는 위치와 실패 동작은 LLD-0227. 토큰은 이 단계에만 준다.
+      - name: Fetch production environment from Bitwarden
+        id: prod-env
+        env:
+          BWS_ACCESS_TOKEN: ${{ secrets.PROD_BWS_ACCESS_TOKEN }}
+          BWS_PROJECT_ID: ${{ vars.PROD_BWS_PROJECT_ID }}
+          BWS_VERSION: 2.1.0
+          BWS_SHA256: f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6
+        run: |
+          set -euo pipefail
+          bws_dir=$(mktemp -d)
+          trap 'rm -rf "$bws_dir"' EXIT
+          curl --fail --silent --show-error --location --retry 3 --output "$bws_dir/bws.zip" \
+            "https://github.com/bitwarden/sdk-sm/releases/download/bws-v$BWS_VERSION/bws-x86_64-unknown-linux-musl-$BWS_VERSION.zip"
+          echo "$BWS_SHA256  $bws_dir/bws.zip" | sha256sum --check --quiet
+          unzip -q "$bws_dir/bws.zip" bws -d "$bws_dir"
+          python3 scripts/docker/fetch-prod-env.py "$bws_dir/bws" "$RUNNER_TEMP/prod.env"
       - name: Upload and deploy release
         id: deploy
         env:
@@ -76,7 +93,7 @@ jobs:
           test -n "$PROD_SSH_KEY"
           test -n "$PROD_KNOWN_HOSTS"
           deploy_tmp=$(mktemp -d)
-          trap 'rm -rf "$deploy_tmp"' EXIT
+          trap 'rm -rf "$deploy_tmp" "$RUNNER_TEMP/prod.env"' EXIT
           printf '%s\n' "$PROD_SSH_KEY" > "$deploy_tmp/key"
           printf '%s\n' "$PROD_KNOWN_HOSTS" > "$deploy_tmp/known_hosts"
           chmod 600 "$deploy_tmp/key" "$deploy_tmp/known_hosts"
@@ -85,8 +102,12 @@ jobs:
           ssh "${ssh_args[@]}" "ec2-user@$PROD_HOST" "mkdir -p '$release'"
           tar -czf "$deploy_tmp/release.tgz" docker-compose.yml docker-compose.prod.yml nginx/prod monitoring scripts/docker/prod-up.sh scripts/docker/validate-prod.py admin/dist
           scp "${ssh_args[@]}" "$deploy_tmp/release.tgz" "ec2-user@$PROD_HOST:$release/release.tgz"
+          # 실행마다 이름이 달라야 앞선 배포가 검증 중인 파일을 덮어쓰지 않는다.
+          env_candidate="/home/ec2-user/.env.next-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'ssh "${ssh_args[@]}" "ec2-user@$PROD_HOST" "rm -f $env_candidate" || true; rm -rf "$deploy_tmp" "$RUNNER_TEMP/prod.env"' EXIT
+          scp -p "${ssh_args[@]}" "$RUNNER_TEMP/prod.env" "ec2-user@$PROD_HOST:$env_candidate"
           ssh "${ssh_args[@]}" "ec2-user@$PROD_HOST" \
-            "cd '$release' && tar -xzf release.tgz && PROD_ENV_FILE=/home/ec2-user/.env DOCKER_IMAGE_NAME='$DOCKER_IMAGE_NAME' IMAGE_TAG='$GITHUB_SHA' PROD_DOMAIN='$PROD_DOMAIN' bash scripts/docker/prod-up.sh"
+            "cd '$release' && tar -xzf release.tgz && PROD_ENV_FILE=/home/ec2-user/.env PROD_ENV_CANDIDATE='$env_candidate' DOCKER_IMAGE_NAME='$DOCKER_IMAGE_NAME' IMAGE_TAG='$GITHUB_SHA' PROD_DOMAIN='$PROD_DOMAIN' bash scripts/docker/prod-up.sh"
           echo "Release directory: $release" >> "$GITHUB_STEP_SUMMARY"
 
       # 알림 실패가 배포 결과를 바꾸지 않게 한다(LLD-0084).
@@ -97,7 +118,7 @@ jobs:
           DISCORD_DEPLOY_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK_URL }}
           ENV_TAG: PROD
           RESULT: ${{ job.status }}
-          FAILED_STEP: ${{ steps.validate.outcome == 'failure' && '테스트·빌드 단계' || steps.image.outcome == 'failure' && '이미지 빌드 단계' || steps.deploy.outcome == 'failure' && '서버 배포 단계' || '배포 준비 단계' }}
+          FAILED_STEP: ${{ steps.validate.outcome == 'failure' && '테스트·빌드 단계' || steps.image.outcome == 'failure' && '이미지 빌드 단계' || steps.prod-env.outcome == 'failure' && '환경 값 받기 단계' || steps.deploy.outcome == 'failure' && '서버 배포 단계' || '배포 준비 단계' }}
           COMMIT_SHA: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -6,9 +6,9 @@ Amazon Linux 2023 ARM64 / t4g.medium에서 API 한 개를 교체한다. 블루�
 
 1. EC2에 Docker Engine, Docker Compose v2.24.4 이상(`!override`, `up --wait`, `--wait-timeout` 지원), Python 3, curl, tar, util-linux(flock)를 설치한다. ec2-user가 Docker를 실행할 수 있도록 준비한다.
 2. 운영 DNS를 EC2에 연결한다. 아래 접속·보안 그룹 기준으로 80/443을 공개하고 관리 접속과 배포 접속을 분리한다. RDS는 운영 EC2 보안 그룹에서만 접근하도록 구성한다.
-3. /home/ec2-user/.env를 운영 값으로 준비한다. 공통 docker-compose.yml의 환경변수를 기준으로 RDS_ENDPOINT, RDS_PORT, RDS_USERNAME, RDS_PASSWORD, DB_NAME, REDIS_PASSWORD를 지정한다. JWT 변수는 JWT_ACCESS_TOKEN_SECRET, JWT_REFRESH_TOKEN_SECRET, JWT_TEMPORARY_TOKEN_SECRET과 각 EXPIRATION_TIME 이름을 사용한다. FCM outbox 배포 시 기존 `FCM_DELIVERY_MAX_RETRIES`, `FCM_DELIVERY_NORMAL_TTL`, `FCM_DELIVERY_EMERGENCY_TTL` 값이 승인 기본값(5, 86400s, 300s)과 일치하는지 확인한다. 파일을 source하거나 내용을 로그에 출력하지 않는다.
+3. Bitwarden Secrets Manager의 운영 프로젝트에 운영 값을 넣는다. 항목 이름은 환경변수 이름, 항목 값은 따옴표를 붙이지 않은 원래 값이다. 배포가 이 값으로 /home/ec2-user/.env 전체를 새로 쓰므로 서버에서 파일을 직접 고치지 않는다. 프로젝트에 없는 항목은 서버 파일에서도 사라지므로 비밀이 아닌 설정값(4번, 5번 항목 포함)도 모두 넣는다. PROD_DOMAIN, DOCKER_IMAGE_NAME, IMAGE_TAG는 워크플로가 넘기므로 넣지 않는다. 공통 docker-compose.yml의 환경변수를 기준으로 RDS_ENDPOINT, RDS_PORT, RDS_USERNAME, RDS_PASSWORD, DB_NAME, REDIS_PASSWORD를 지정한다. JWT 변수는 JWT_ACCESS_TOKEN_SECRET, JWT_REFRESH_TOKEN_SECRET, JWT_TEMPORARY_TOKEN_SECRET과 각 EXPIRATION_TIME 이름을 사용한다. FCM outbox 배포 시 기존 `FCM_DELIVERY_MAX_RETRIES`, `FCM_DELIVERY_NORMAL_TTL`, `FCM_DELIVERY_EMERGENCY_TTL` 값이 승인 기본값(5, 86400s, 300s)과 일치하는지 확인한다. 파일을 source하거나 내용을 로그에 출력하지 않는다.
 4. NGINX_HTTP_PORT=80, NGINX_HTTPS_PORT=443, SPRING_PROFILES_ACTIVE=prod, REDIS_HOST=redis, REDIS_PORT=6379를 설정한다. MYSQL_SSL_MODE 기본값은 REQUIRED로, 암호화되지 않은 DB 연결을 거부하지만 인증서는 확인하지 않는다(#1156). 인증서까지 확인하려면 RDS CA를 JVM 신뢰 저장소에 등록하고 MYSQL_SSL_MODE=VERIFY_IDENTITY를 설정한다. Redis가 TLS 종단을 제공하는 구성에서만 REDIS_SSL_ENABLED=true를 설정한다. FFMPEG_PATH와 FFPROBE_PATH는 컨테이너의 /usr/bin/ffmpeg, /usr/bin/ffprobe를 사용한다.
-5. FIREBASE_CREDENTIALS_FILE은 Firebase 파일의 절대 경로로 지정하고 파일이 컨테이너 spring 사용자에게 읽히는지 확인한다. `docker-compose.yml`의 기본 FCM 발송 주소는 `widu-87c96` 프로젝트다(앱 코드 기본값은 `widyu-d384f`). 키가 다른 Firebase 프로젝트 것이면 `FIREBASE_MESSAGING_URL=https://fcm.googleapis.com/v1/projects/<키의 project_id>/messages:send`도 함께 지정한다. 둘의 프로젝트가 다르면 FCM이 403 `PERMISSION_DENIED`로 거부한다. OAuth redirect, S3, 결제, SMS, 관리자 계정은 운영 값을 사용한다. private Docker Hub 이미지는 서버에서도 읽기 전용 자격증명으로 docker login을 준비한다.
+5. Firebase 파일은 Bitwarden에서 받지 않으므로 서버에 직접 둔다. FIREBASE_CREDENTIALS_FILE은 그 파일의 절대 경로로 지정하고 파일이 컨테이너 spring 사용자에게 읽히는지 확인한다. `docker-compose.yml`의 기본 FCM 발송 주소는 `widu-87c96` 프로젝트다(앱 코드 기본값은 `widyu-d384f`). 키가 다른 Firebase 프로젝트 것이면 `FIREBASE_MESSAGING_URL=https://fcm.googleapis.com/v1/projects/<키의 project_id>/messages:send`도 함께 지정한다. 둘의 프로젝트가 다르면 FCM이 403 `PERMISSION_DENIED`로 거부한다. OAuth redirect, S3, 결제, SMS, 관리자 계정은 운영 값을 사용한다. private Docker Hub 이미지는 서버에서도 읽기 전용 자격증명으로 docker login을 준비한다.
 6. RDS 스냅샷과 복구 절차를 확보한다. 스키마는 앱이 기동하면서 Flyway로 만든다. 빈 DB에는 `backend/widyu-api/src/main/resources/db/migration`의 `V1__baseline.sql`(2026-11-14 개발 서버 기준 스키마)부터 순서대로 적용되고, 그 뒤 `ddl-auto: validate`가 엔티티와 대조한다. 앱 DB 계정에 테이블 생성, 변경 권한이 있어야 한다. 이력 테이블(`flyway_schema_history`) 없이 이미 테이블이 있는 DB는 prod에서 기동을 멈추므로, 운영 DB는 빈 DB로 시작한다. 스키마 변경은 버전 파일로만 하며 `scripts/mysql/*.sql`을 운영에 손으로 적용하지 않는다(LLD-0154).
 7. S3 직접 업로드용 CORS와 ETag 노출, 미완료 multipart 1일 후 중단, albums/staging/ 7일 만료 규칙을 확인한다.
 
@@ -81,14 +81,20 @@ production Environment에 배포 허용 브랜치 정책을 지정한다. 수동
 | 종류 | 이름 |
 | --- | --- |
 | Variable | PROD_DOMAIN |
+| Variable | PROD_BWS_PROJECT_ID (Bitwarden 운영 프로젝트의 UUID) |
 | Secrets | PROD_EC2_HOST, PROD_EC2_SSH_PRIVATE_KEY, PROD_SSH_KNOWN_HOSTS |
 | Secrets | PROD_DOCKER_IMAGE_NAME, DOCKER_USERNAME, DOCKER_HUB_TOKEN |
+| Secrets | PROD_BWS_ACCESS_TOKEN (Bitwarden 기계 계정 토큰) |
+
+PROD_BWS_ACCESS_TOKEN은 저장소 비밀값이 아니라 production Environment의 비밀값으로 등록한다. 이 토큰이 새면 운영 값 전체가 새므로 기계 계정에는 운영 프로젝트 읽기 권한만 준다. 토큰은 서버에 두지 않는다. 새로 발급하면 GitHub 값을 바꾼 뒤 이전 토큰을 폐기한다.
 
 SSH 호스트 키는 별도 신뢰 경로로 확인해 등록한다. 사용자와 경로는 ec2-user, /home/ec2-user/widyu/releases로 고정한다.
 
-Actions의 Deploy production에서 배포 ref를 선택해 실행한다. 릴리스 Java 전체 정적 검사 → 테스트 → admin 빌드 → ARM 이미지 게시 → 릴리스 업로드 → 인증서와 Nginx 설정 사전 검증 → API 교체/health 대기 → Nginx 교체/HTTPS health 확인 → 모니터링 기동/준비 확인 순서다. 모니터링 준비 실패는 배포를 실패로 표시하지만, 이 시점에는 API와 Nginx가 이미 정상화되어 수동 복원을 막지 않는다. workflow는 기본 브랜치에 반영돼야 수동 실행 목록에 표시된다.
+Actions의 Deploy production에서 배포 ref를 선택해 실행한다. 릴리스 Java 전체 정적 검사 → 테스트 → admin 빌드 → ARM 이미지 게시 → Bitwarden에서 환경 값 받기 → 릴리스와 새 환경 파일 업로드 → 환경 값, 인증서, Nginx 설정 사전 검증 → 서버 환경 파일 교체 → API 교체/health 대기 → Nginx 교체/HTTPS health 확인 → 모니터링 기동/준비 확인 순서다. 모니터링 준비 실패는 배포를 실패로 표시하지만, 이 시점에는 API와 Nginx가 이미 정상화되어 수동 복원을 막지 않는다. workflow는 기본 브랜치에 반영돼야 수동 실행 목록에 표시된다.
 
 정적 검사는 `bash scripts/docker/validate-release.sh`로 두 backend 모듈의 추적 중인 main Java 소스 전체를 검사한다. 깨끗한 체크아웃에서도 실행되며 기존 코드의 규칙 위반도 배포를 차단한다.
+
+새 환경 파일이 사전 검증을 통과하면 서버의 .env를 바꾸고 직전 파일을 .env.previous로 한 벌 남긴다. 배포 로그의 `Production environment file was replaced.`는 바뀌었다는 뜻이고 `is unchanged.`는 값이 같아 그대로 뒀다는 뜻이다. 값을 받지 못하거나 사전 검증에 실패하면 기존 .env는 그대로 두고 배포가 실패한다. 받은 값은 로그에서 `***`로 가려지며, `prod`처럼 비밀이 아닌 값과 같은 글자도 함께 가려진다. 설계는 [LLD-0227](lld/LLD-0227-prod-env-from-bitwarden.md)에 있다.
 
 배포 중 진행 중인 영상 처리와 결제를 확인하고 점검 시간을 확보한다. 업로드된 릴리스는 SHA-run ID-attempt 경로에 보관한다. 실패 시 자동 롤백하지 않으며 성공 문구를 출력하지 않는다.
 
@@ -122,6 +128,15 @@ export PROD_DOMAIN=운영도메인
 bash scripts/docker/prod-up.sh
 ```
 
+위 명령은 현재 .env를 그대로 쓴다. 실패한 배포가 환경 파일도 바꿨고(로그의 `was replaced.`) 직전 값으로 돌아가야 하면, 마지막 줄 대신 아래를 실행한다. 직전 파일의 사본을 다시 검증한 뒤 .env와 바꾸고, 바꾸기 전 .env는 .env.previous에 남긴다.
+
+```bash
+cp -p /home/ec2-user/.env.previous /home/ec2-user/.env.next-restore
+PROD_ENV_CANDIDATE=/home/ec2-user/.env.next-restore bash scripts/docker/prod-up.sh
+```
+
+다음 배포는 Bitwarden 값으로 .env를 다시 쓴다. 복원한 뒤 Bitwarden의 잘못된 값도 고친다. 직전 파일은 한 벌뿐이므로 원인을 고치지 않은 채 값을 바꿔 가며 다시 배포하지 않는다.
+
 이전 API와 admin 산출물·Nginx 설정이 함께 복원된다. DB가 이전 앱과 호환되는지 먼저 확인한다. down -v 또는 clean.sh로 복원하지 않는다. 일반 prod-down.sh/logs.sh 대신 동일 project-name widyu-prod와 --env-file, 두 Compose 파일을 명시해야 정확한 프로젝트를 대상으로 한다.
 
 ## 인수조건
@@ -131,10 +146,11 @@ bash scripts/docker/prod-up.sh
 - prod는 datasource/FCM/S3 설정을 포함하고 스키마를 자동 변경하지 않는다.
 - ARM64 이미지를 SHA로 식별하며 API와 admin은 같은 커밋에서 빌드한다.
 - 빌드·테스트·필수 설정·인증서 실패 시 배포를 실패로 종료한다.
+- 환경 값 받기나 사전 검증에 실패하면 서버의 기존 .env가 바뀌지 않는다(LLD-0227).
 - API 교체 시 Redis 및 모니터링 데이터 볼륨을 유지하고 Prometheus·Grafana·Loki와 수집기를 기본 기동한다.
 - 릴리스 정적 검사는 깨끗한 체크아웃의 Java 위반도 탐지하며 모니터링 준비 상태 실패 시 배포를 실패로 종료한다.
 - Nginx는 운영 도메인·인증서를 사용하고 health 외 actuator 및 Swagger를 공개하지 않는다.
 - health 제한 시간 초과는 workflow 실패이며 이전 릴리스로 수동 복원할 수 있다.
 - 실서버에서 로그인, 앨범 업로드/영상 처리, WebSocket 재연결, admin, 승인된 결제 검증과 메모리·CPU 크레딧을 확인한다.
 
-LLD: N/A — 도메인 모델·API 계약 변경 없는 배포 설정 작업이다. 릴리스 정적 검사 통과를 위한 Java 정리는 기존 분기와 DTO 생성 경로를 동등한 구현으로 바꾼 리팩터링이며, API·DB 스키마 계약을 변경하지 않는다. 실제 운영 배포 및 DB 변경은 이 코드 작업에 포함하지 않는다.
+LLD: 환경 파일 생성과 교체는 [LLD-0227](lld/LLD-0227-prod-env-from-bitwarden.md)을 따른다. 나머지는 N/A — 도메인 모델·API 계약 변경 없는 배포 설정 작업이다. 릴리스 정적 검사 통과를 위한 Java 정리는 기존 분기와 DTO 생성 경로를 동등한 구현으로 바꾼 리팩터링이며, API·DB 스키마 계약을 변경하지 않는다. 실제 운영 배포 및 DB 변경은 이 코드 작업에 포함하지 않는다.
