@@ -4,6 +4,8 @@ Amazon Linux 2023 ARM64 / t4g.medium에서 API 한 개를 교체한다. 블루�
 
 ## 최초 준비
 
+EC2, RDS, S3, 보안 그룹, IAM과 아래 1번의 설치는 [CloudFormation 템플릿](../infra/aws/production.yml)으로 만든다. 입력값과 절차는 [LLD-0231](lld/LLD-0231-prod-infra-cloudformation.md)을 따른다. 템플릿은 실증 자료를 지우지 않도록 7번의 albums/staging/ 만료 규칙을 넣지 않는다.
+
 1. EC2에 Docker Engine, Docker Compose v2.24.4 이상(`!override`, `up --wait`, `--wait-timeout` 지원), Python 3, curl, tar, util-linux(flock)를 설치한다. ec2-user가 Docker를 실행할 수 있도록 준비한다.
 2. 운영 DNS를 EC2에 연결한다. 아래 접속·보안 그룹 기준으로 80/443을 공개하고 관리 접속과 배포 접속을 분리한다. RDS는 운영 EC2 보안 그룹에서만 접근하도록 구성한다.
 3. Bitwarden Secrets Manager의 운영 프로젝트에 운영 값을 넣는다. 항목 이름은 환경변수 이름, 항목 값은 따옴표를 붙이지 않은 원래 값이다. 배포가 이 값으로 /home/ec2-user/.env 전체를 새로 쓰므로 서버에서 파일을 직접 고치지 않는다. 프로젝트에 없는 항목은 서버 파일에서도 사라지므로 비밀이 아닌 설정값(4번, 5번 항목 포함)도 모두 넣는다. PROD_DOMAIN, DOCKER_IMAGE_NAME, IMAGE_TAG는 워크플로가 넘기므로 넣지 않는다. 공통 docker-compose.yml의 환경변수를 기준으로 RDS_ENDPOINT, RDS_PORT, RDS_USERNAME, RDS_PASSWORD, DB_NAME, REDIS_PASSWORD를 지정한다. JWT 변수는 JWT_ACCESS_TOKEN_SECRET, JWT_REFRESH_TOKEN_SECRET, JWT_TEMPORARY_TOKEN_SECRET과 각 EXPIRATION_TIME 이름을 사용한다. FCM outbox 배포 시 기존 `FCM_DELIVERY_MAX_RETRIES`, `FCM_DELIVERY_NORMAL_TTL`, `FCM_DELIVERY_EMERGENCY_TTL` 값이 승인 기본값(5, 86400s, 300s)과 일치하는지 확인한다. 파일을 source하거나 내용을 로그에 출력하지 않는다.

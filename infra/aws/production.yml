@@ -1,0 +1,384 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: WIDYU production server (EC2, RDS MySQL, S3, IAM, budget). Design doc is LLD-0231.
+
+# 설계, 만드는 절차, 지우는 절차: docs/lld/LLD-0231-prod-infra-cloudformation.md
+# 비밀값을 이 파일과 Outputs에 적지 않는다.
+# CloudFormation이 한글을 바꿔 저장할 수 있어 자원 속성과 UserData에는 영문만 쓴다.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: 기본 VPC를 고른다.
+  ServerSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: 서버를 둘 기본 서브넷(인터넷 게이트웨이로 나가는 공개 서브넷). 만든 뒤 바꾸지 않는다.
+  DbSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: DB 서브넷 그룹에 넣을 기본 서브넷. 가용 영역이 서로 다른 것을 2개 이상 고른다.
+  ServerImageId:
+    Type: AWS::EC2::Image::Id
+    Description: Amazon Linux 2023 표준 arm64 AMI ID. 만든 뒤 바꾸면 서버를 새로 만들려고 하므로 그대로 둔다.
+  ServerKeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: 배포가 ec2-user로 접속할 때 쓰는 EC2 키 페어. 만든 뒤 바꾸지 않는다.
+  ServerInstanceType:
+    Type: String
+    Default: t4g.medium
+    AllowedValues: [t4g.medium, t4g.large, t4g.xlarge]
+    Description: 서버 사양. 바꾸면 서버가 멈췄다가 다시 켜진다.
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.small
+    AllowedValues: [db.t4g.small, db.t4g.medium]
+    Description: DB 사양. 바꾸면 DB가 잠시 끊긴다.
+  DbMaxStorageGb:
+    Type: Number
+    Default: 500
+    MinValue: 26
+    MaxValue: 1000
+    Description: DB 저장 공간 자동 확장의 상한(GB). 20GB로 시작하고 늘어난 만큼만 요금을 낸다.
+  DbMasterUsername:
+    Type: String
+    Default: widyuadmin
+    AllowedPattern: "[a-zA-Z][a-zA-Z0-9]{0,15}"
+    Description: DB 관리자 계정 이름. 앱 계정은 만든 뒤 따로 둔다. 만든 뒤 바꾸지 않는다.
+  DbMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    MaxLength: 41
+    AllowedPattern: "[a-zA-Z0-9_.~!#%^*+=-]+"
+    ConstraintDescription: 영문, 숫자, _.~!#%^*+=- 만으로 16자 이상 41자 이하.
+    Description: DB 관리자 비밀번호. Bitwarden에서 만들어 넣는다. 16자 이상 41자 이하.
+  BudgetEmail:
+    Type: String
+    AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"
+    ConstraintDescription: 이메일 주소 형식이어야 한다.
+    Description: 예산 알림을 받을 이메일.
+  BudgetMonthlyUsd:
+    Type: Number
+    Default: 150
+    MinValue: 1
+    Description: 월 예산(달러). 이 AWS 계정 전체 요금의 80%와 100%에서 메일을 보낸다.
+  EnableDeploySsh:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: 배포하는 동안만 22번을 여는 데 필요한 자원을 만든다. 배포 접속 방식을 확정한 뒤 켠다.
+
+Conditions:
+  DeploySsh: !Equals [!Ref EnableDeploySsh, "true"]
+
+Resources:
+  # ---------- 서버 ----------
+  ServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: WIDYU production server
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS}
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  ServerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  # 고정 IP를 부팅 전에 붙인다. 부팅 중에 IP가 바뀌면 첫 부팅 스크립트의 내려받기가 끊길 수 있다.
+  ServerNetworkInterface:
+    Type: AWS::EC2::NetworkInterface
+    Properties:
+      SubnetId: !Ref ServerSubnetId
+      GroupSet: [!Ref ServerSecurityGroup]
+
+  ServerElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+
+  ServerElasticIpAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt ServerElasticIp.AllocationId
+      NetworkInterfaceId: !Ref ServerNetworkInterface
+
+  Server:
+    Type: AWS::EC2::Instance
+    DependsOn: ServerElasticIpAssociation
+    # 첫 부팅 스크립트가 성공했다고 알릴 때까지 기다린다. 실패하면 스택 생성이 실패한다.
+    CreationPolicy:
+      ResourceSignal:
+        Timeout: PT15M
+    Properties:
+      ImageId: !Ref ServerImageId
+      InstanceType: !Ref ServerInstanceType
+      KeyName: !Ref ServerKeyName
+      IamInstanceProfile: !Ref ServerInstanceProfile
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          NetworkInterfaceId: !Ref ServerNetworkInterface
+      # 홉 1: 브리지 네트워크의 컨테이너가 서버 역할의 자격 증명을 받지 못한다.
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 50
+            Encrypted: true
+            # 서버를 지워도 Redis, 판정 서버 자료, 인증서가 든 디스크는 남긴다.
+            DeleteOnTermination: false
+      Tags:
+        - {Key: Name, Value: widyu-prod}
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          trap '/opt/aws/bin/cfn-signal -e $? --stack ${AWS::StackName} --resource Server --region ${AWS::Region}' EXIT
+
+          # 2GB swap file
+          dd if=/dev/zero of=/swapfile bs=1M count=2048
+          chmod 600 /swapfile
+          mkswap /swapfile
+          swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+          # Docker comes from the Amazon Linux repository, which has no Compose plugin.
+          dnf install -y docker tar
+          plugin=/usr/local/lib/docker/cli-plugins/docker-compose
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -fsSL --retry 5 --retry-all-errors -o $plugin \
+            https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-aarch64
+          echo "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce  $plugin" | sha256sum -c -
+          chmod 755 $plugin
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+
+          # deploy-prod.yml uploads releases here
+          install -d -o ec2-user -g ec2-user /home/ec2-user/widyu /home/ec2-user/widyu/releases
+
+          docker compose version
+
+  # ---------- DB ----------
+  # DB를 남기면 DB가 쓰는 보안 그룹, 서브넷 그룹, 파라미터 그룹도 지울 수 없어 함께 남긴다.
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupDescription: WIDYU production database
+      VpcId: !Ref VpcId
+
+  # 규칙을 따로 둬야 스택을 지울 때 규칙이 먼저 없어지고 서버 보안 그룹을 지울 수 있다.
+  DbIngressFromServer:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt DbSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !GetAtt ServerSecurityGroup.GroupId
+      Description: MySQL from server
+
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DBSubnetGroupDescription: WIDYU production database
+      SubnetIds: !Ref DbSubnetIds
+
+  DbParameterGroup:
+    Type: AWS::RDS::DBParameterGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: WIDYU production MySQL 8.4
+      Family: mysql8.4
+      Parameters:
+        character_set_server: utf8mb4
+        collation_server: utf8mb4_unicode_ci
+        time_zone: Asia/Seoul
+        require_secure_transport: "1"
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    # Secrets Manager 대신 NoEcho 입력값을 쓴다(LLD-0231 4절). 그 권고만 끈다.
+    Metadata:
+      cfn-lint: {config: {ignore_checks: [W1011]}}
+    Properties:
+      Engine: mysql
+      EngineVersion: 8.4.13
+      AutoMinorVersionUpgrade: false
+      DBInstanceClass: !Ref DbInstanceClass
+      DBName: widyu
+      MasterUsername: !Ref DbMasterUsername
+      MasterUserPassword: !Ref DbMasterPassword
+      StorageType: gp3
+      AllocatedStorage: "20"
+      MaxAllocatedStorage: !Ref DbMaxStorageGb
+      StorageEncrypted: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      DeletionProtection: true
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      DBParameterGroupName: !Ref DbParameterGroup
+      VPCSecurityGroups: [!GetAtt DbSecurityGroup.GroupId]
+
+  # ---------- S3 ----------
+  # 실증 자료를 지우지 않는다. 객체를 만료시키는 규칙(Expiration)을 넣지 않는다.
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # 서명 주소로 직접 올릴 때 완료 요청에 쓸 ETag를 읽게 한다.
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            ExposedHeaders: [ETag]
+      # 끝나지 않은 분할 업로드의 조각만 치운다. 완성된 객체는 건드리지 않는다.
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-multipart
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  # 액세스 키는 템플릿으로 만들지 않는다. 사용자가 콘솔에서 발급해 Bitwarden에 넣는다.
+  AppS3User:
+    Type: AWS::IAM::User
+    Properties:
+      Policies:
+        - PolicyName: app-bucket
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload]
+                Resource: !Sub ${Bucket.Arn}/*
+              # 목록 조회와, 없는 객체를 403이 아닌 404로 받는 데 필요하다.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Bucket.Arn
+
+  # ---------- 배포 접속 (EnableDeploySsh=true일 때만) ----------
+  # 보안 그룹 권한은 포트를 제한할 수 없다. 22번 규칙은 고정해 두고 역할은 이 IP 목록만 바꾼다.
+  DeploySshSources:
+    Type: AWS::EC2::PrefixList
+    Condition: DeploySsh
+    Properties:
+      PrefixListName: !Sub ${AWS::StackName}-deploy-ssh
+      AddressFamily: IPv4
+      MaxEntries: 5
+
+  DeploySshIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: DeploySsh
+    Properties:
+      GroupId: !GetAtt ServerSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      SourcePrefixListId: !GetAtt DeploySshSources.PrefixListId
+      Description: SSH while deploying
+
+  GithubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: DeploySsh
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Condition: DeploySsh
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Ref GithubOidcProvider}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:GB-able/WIDYU-server:environment:production
+      Policies:
+        - PolicyName: deploy-ssh-sources
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ec2:ModifyManagedPrefixList, ec2:GetManagedPrefixListEntries]
+                Resource: !GetAtt DeploySshSources.Arn
+              # 자원을 지정할 수 없는 조회 권한이다. 목록의 현재 버전을 읽는 데 쓴다.
+              - Effect: Allow
+                Action: ec2:DescribeManagedPrefixLists
+                Resource: "*"
+
+  # ---------- 예산 알림 ----------
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref BudgetMonthlyUsd, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+
+Outputs:
+  ServerPublicIp:
+    Description: DNS A 레코드와 GitHub PROD_EC2_HOST에 넣는 고정 IP
+    Value: !Ref ServerElasticIp
+  ServerInstanceId:
+    Description: Session Manager 접속 대상
+    Value: !Ref Server
+  RdsEndpoint:
+    Description: RDS_ENDPOINT
+    Value: !GetAtt Database.Endpoint.Address
+  S3BucketName:
+    Description: S3_BUCKET_NAME
+    Value: !Ref Bucket
+  S3BaseUrl:
+    Description: S3_BASE_URL
+    Value: !Sub https://${Bucket.RegionalDomainName}
+  AppS3UserName:
+    Description: 콘솔에서 액세스 키를 발급할 IAM 사용자
+    Value: !Ref AppS3User
+  DeployRoleArn:
+    Condition: DeploySsh
+    Description: 배포 워크플로가 받을 역할
+    Value: !GetAtt DeployRole.Arn
+  DeploySshPrefixListId:
+    Condition: DeploySsh
+    Description: 배포할 때 러너 IP를 넣고 빼는 목록
+    Value: !GetAtt DeploySshSources.PrefixListId
