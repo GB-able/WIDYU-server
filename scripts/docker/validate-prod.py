@@ -99,6 +99,8 @@ def validate(config):
     for key, target in (("NGINX_HTTP_PORT", 80), ("NGINX_HTTPS_PORT", 443)):
         if published.get(target) != str(target):
             raise ValueError(f"{key} must be {target}")
+    if str(environment.get("AI_STAGE0_URL") or "").strip() and "widyu-stage0" not in config["services"]:
+        raise ValueError("AI_STAGE0_URL requires STAGE0_IMAGE; without it the API keeps sending to a missing server")
     firebase = config.get("secrets", {}).get("firebase-service-account", {})
     if not str(firebase.get("file") or "").strip():
         raise ValueError("FIREBASE_CREDENTIALS_FILE is required")
@@ -108,8 +110,12 @@ def validate(config):
 
 
 if __name__ == "__main__":
-    result = subprocess.run(sys.argv[1:] + ["config", "--format", "json"],
-                            capture_output=True, text=True)
+    # STAGE0_IMAGE가 없으면 stage0 profile을 켠 설정은 통째로 거절되므로 profile 없이 다시 읽는다.
+    for profile in (["--profile", "stage0"], []):
+        result = subprocess.run(sys.argv[1:] + profile + ["config", "--format", "json"],
+                                capture_output=True, text=True)
+        if result.returncode == 0:
+            break
     if result.returncode:
         sys.exit("Compose validation failed; check environment names and file paths locally.")
     try:
