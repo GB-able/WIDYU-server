@@ -38,18 +38,43 @@ Amazon Linux 2023 ARM64 / t4g.medium에서 API 한 개를 교체한다. 블루�
 
 사전 조건은 [AWS Session Manager 설정](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-prerequisites.html)을 따른다. 기본 세션 사용자는 ec2-user가 아닌 ssm-user일 수 있다. 이 문서의 배포·파일 준비 명령은 권한을 확인한 뒤 `sudo -iu ec2-user`로 전환해 실행한다.
 
-### GitHub Actions 배포 접속 — 현재 추가 설정 필요
+### GitHub Actions 배포 접속
 
-현재 [deploy-prod.yml](../.github/workflows/deploy-prod.yml)은 ubuntu-latest 러너에서 공개 호스트로 ssh/scp를 직접 실행한다. Session Manager 연동이나 보안 그룹 자동 변경은 구현돼 있지 않다. 내 PC IP만 허용하거나 22번을 전부 닫으면 이 워크플로의 업로드·배포는 실패한다.
+22번은 평소 닫혀 있고, [deploy-prod.yml](../.github/workflows/deploy-prod.yml)이 배포하는 동안만 그 실행의 러너 IP 하나에 연다. 설계는 [LLD-0233](lld/LLD-0233-deploy-ssh-runner-ip.md)에 있다. 실제 AWS와 실제 배포로는 아직 확인하지 않았다.
 
-표준 GitHub-hosted 러너의 IP는 고정된 배포 소스로 취급할 수 없다. GitHub 전체 IP 대역을 SSH 허용 목록에 넣는 것도 권장하지 않는다. [GitHub 러너 네트워크 안내](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+1. 이미지 게시와 환경 값 받기가 끝나면 GitHub OIDC로 배포 역할을 받는다. 이 역할은 22번을 허용할 IP 목록(관리형 접두사 목록) 하나만 바꿀 수 있다.
+2. 목록에 남은 항목을 지우고 러너의 공인 IPv4를 `/32`로 넣는다. AWS가 적용을 끝낸 뒤 ssh를 시작한다.
+3. 배포가 성공, 실패, 취소 중 무엇으로 끝나도 목록을 비운다. 비우지 못하면 실행이 실패로 표시된다.
 
-자동 배포 전 다음 중 한 경로를 선택해 구현·접속 검증해야 한다. 이 문서 수정만으로 적용되지는 않는다.
+처음 켤 때는 다음 순서로 한다.
 
-- 권장 전환안: GitHub OIDC로 제한된 AWS 역할을 받아 SSM을 통해 배포한다. 대상 인스턴스·저장소·production 환경으로 권한을 제한하고, 릴리스 파일 전송과 실행 결과 확인까지 워크플로를 변경한다. 전환 완료 후 배포용 22번 인바운드도 제거할 수 있다.
-- SSH 유지안: 고정 송신 IP를 가진 별도 배포 러너를 준비하고 runs-on과 접속 경로를 수정한다. 해당 IP /32 또는 전용 고정 범위만 22번에 허용한다. 운영 앱 EC2를 빌드 러너로 겸용하지 않는다.
+1. IAM 콘솔의 자격 증명 공급자에 `token.actions.githubusercontent.com`이 이미 있는지 본다. 있으면 스택 갱신이 실패하므로 먼저 정리한다.
+2. CloudFormation에서 `widyu-prod` 스택을 기존 템플릿으로 갱신하면서 `EnableDeploySsh`만 `true`로 바꾼다. 변경 세트에 추가 4개(IP 목록, 22번 규칙, OIDC 공급자, 배포 역할)만 있고 서버, DB, 버킷의 교체가 없는지 확인한 뒤 실행한다.
+3. GitHub의 production Environment에 변수(Variables)를 넣는다. 모두 비밀값이 아니며, 저장소가 공개라 실행 로그에 보일 수 있다.
 
-배포 경로 전환 전에는 SSH 키가 존재한다는 이유만으로 자동 배포 준비가 완료됐다고 판단하지 않는다. 서버의 SSM 관리 접속 성공과 Actions의 배포 접속 성공을 각각 확인한다.
+   | 변수 | 값 |
+   | --- | --- |
+   | `PROD_DEPLOY_ROLE_ARN` | 스택 출력 `DeployRoleArn` |
+   | `PROD_DEPLOY_SSH_PREFIX_LIST_ID` | 스택 출력 `DeploySshPrefixListId` |
+   | `PROD_AWS_REGION` | 스택의 리전 `ap-northeast-2` |
+
+4. 서버 호스트 키를 등록한다. Session Manager로 서버에 들어가 아래를 실행하고, 출력 전체를 production Environment의 비밀값 `PROD_SSH_KNOWN_HOSTS`에 넣는다. `HOST`는 `PROD_EC2_HOST`에 넣은 값과 글자까지 같아야 한다. 인터넷 너머에서 `ssh-keyscan`으로 받은 키는 서버가 맞는지 확인할 수 없으므로 쓰지 않는다.
+
+   ```bash
+   HOST=PROD_EC2_HOST와_같은_값
+   awk -v host="$HOST" '{print host, $1, $2}' /etc/ssh/ssh_host_*_key.pub
+   ```
+
+5. production Environment의 배포 허용 브랜치를 확인한다. 배포 역할은 이 Environment에서 온 실행을 모두 받아들인다.
+6. 첫 배포가 끝나면 VPC 콘솔의 관리형 접두사 목록에서 `widyu-prod-deploy-ssh`가 비어 있는지 확인한다.
+
+끌 때는 진행 중인 배포가 없는지 확인하고 `EnableDeploySsh`를 `false`로 갱신한다. 목록, 22번 규칙, OIDC 공급자, 역할이 함께 없어진다. 이후 배포는 SSH 접속 열기 단계에서 실패한다. 다시 켜면 목록 ID가 바뀌므로 변수도 다시 넣는다.
+
+남는 위험은 다음과 같다.
+
+- 배포하는 동안 러너 IP 하나에 22번이 열린다. GitHub 러너 IP는 다른 저장소의 작업과 공유될 수 있어, 이때 서버를 지키는 인증은 SSH 키뿐이다.
+- 러너가 중간에 죽거나 닫기가 실패하면 IP가 남는다. 다음 배포가 시작할 때 지우지만 그때까지는 열려 있다. SSH 접속 닫기 단계가 실패했거나 끝나지 않았으면 위 6번 화면에서 항목을 직접 지운다. 취소된 실행은 Discord 알림이 가지 않으므로 실행 화면에서 확인한다.
+- 비상용 관리자 IP를 이 목록에 넣지 않는다. 다음 배포가 지운다. 위 표의 비상 SSH 규칙을 따로 쓴다.
 
 ## 인증서 최초 발급
 
