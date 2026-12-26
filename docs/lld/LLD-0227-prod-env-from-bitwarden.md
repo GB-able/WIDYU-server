@@ -158,7 +158,7 @@ Compose의 구문 오류 문구에는 환경 파일의 내용이 섞여 나온�
 
 | 값 | 기준 | 근거 |
 | --- | --- | --- |
-| `WIDYU_ENCRYPTION_AES_KEY` | Base64로 풀어 32바이트 | `AesGcmStringConverter` |
+| `WIDYU_ENCRYPTION_AES_KEY` | Base64로 풀어 32바이트. 끝의 `=`는 없거나 하나 | `AesGcmStringConverter`의 Java 기본 디코더. Python 디코더는 `=` 개수를 버전마다 다르게 판정해 모양으로 검사한다 |
 | JWT 비밀값 3개 | 각각 UTF-8 32바이트 이상, 서로 다름 | `JwtProperties` |
 | `OAUTH_KAKAO_APP_ID` | 양의 정수 | `KakaoProperties`의 `Long` |
 | `COOLSMS_VERIFICATION_CODE_LENGTH` | 6 | `SmsService` |
