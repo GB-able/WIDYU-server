@@ -3,71 +3,71 @@ Description: WIDYU production server (EC2, RDS MySQL, S3, IAM, budget). Design d
 
 # 설계, 만드는 절차, 지우는 절차: docs/lld/LLD-0231-prod-infra-cloudformation.md
 # 비밀값을 이 파일과 Outputs에 적지 않는다.
-# CloudFormation이 한글을 바꿔 저장할 수 있어 자원 속성과 UserData에는 영문만 쓴다.
+# CloudFormation이 한글을 ??로 바꾸므로 주석 밖(설명, 자원 속성, UserData)에는 영문만 쓴다.
 
 Parameters:
   VpcId:
     Type: AWS::EC2::VPC::Id
-    Description: 기본 VPC를 고른다.
+    Description: Select the default VPC.
   ServerSubnetId:
     Type: AWS::EC2::Subnet::Id
-    Description: 서버를 둘 기본 서브넷(인터넷 게이트웨이로 나가는 공개 서브넷). 만든 뒤 바꾸지 않는다.
+    Description: Default public subnet for the server (routed to an internet gateway). Do not change after creation.
   DbSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: DB 서브넷 그룹에 넣을 기본 서브넷. 가용 영역이 서로 다른 것을 2개 이상 고른다.
+    Description: Default subnets for the DB subnet group. Select at least two in different Availability Zones.
   DbAvailabilityZone:
     Type: AWS::EC2::AvailabilityZone::Name
-    Description: DB를 둘 가용 영역. 서버 서브넷과 같은 영역을 고른다(다르면 서버와 DB 사이 통신에 전송 요금과 지연이 붙는다). DbSubnetIds에 이 영역의 서브넷이 있어야 한다.
+    Description: Availability Zone for the DB. Use the same zone as the server subnet; a different zone adds transfer cost and latency. DbSubnetIds must include a subnet in this zone.
   ServerImageId:
     Type: AWS::EC2::Image::Id
-    Description: Amazon Linux 2023 표준 arm64 AMI ID. 만든 뒤 바꾸면 서버를 새로 만들려고 하므로 그대로 둔다.
+    Description: Amazon Linux 2023 standard arm64 AMI ID. Do not change after creation; a change replaces the server.
   ServerKeyName:
     Type: AWS::EC2::KeyPair::KeyName
-    Description: 배포가 ec2-user로 접속할 때 쓰는 EC2 키 페어. 만든 뒤 바꾸지 않는다.
+    Description: EC2 key pair used by deployments to connect as ec2-user. Do not change after creation.
   ServerInstanceType:
     Type: String
     Default: t4g.medium
     AllowedValues: [t4g.medium, t4g.large, t4g.xlarge]
-    Description: 서버 사양. 바꾸면 서버가 멈췄다가 다시 켜진다.
+    Description: Server instance type. A change stops and restarts the server.
   DbInstanceClass:
     Type: String
     Default: db.t4g.small
     AllowedValues: [db.t4g.small, db.t4g.medium]
-    Description: DB 사양. 바꾸면 DB가 잠시 끊긴다.
+    Description: DB instance class. A change interrupts the DB briefly.
   DbMaxStorageGb:
     Type: Number
     Default: 500
     MinValue: 26
     MaxValue: 1000
-    Description: DB 저장 공간 자동 확장의 상한(GB). 20GB로 시작하고 늘어난 만큼만 요금을 낸다.
+    Description: Upper limit of DB storage autoscaling in GB. Starts at 20 GB; you pay only for allocated storage.
   DbMasterUsername:
     Type: String
     Default: widyuadmin
     AllowedPattern: "[a-zA-Z][a-zA-Z0-9]{0,15}"
-    Description: DB 관리자 계정 이름. 앱 계정은 만든 뒤 따로 둔다. 만든 뒤 바꾸지 않는다.
+    Description: DB admin user name. Create a separate app user later. Do not change after creation.
   DbMasterPassword:
     Type: String
     NoEcho: true
     MinLength: 16
     MaxLength: 41
     AllowedPattern: "[a-zA-Z0-9_.~!#%^*+=-]+"
-    ConstraintDescription: 영문, 숫자, _.~!#%^*+=- 만으로 16자 이상 41자 이하.
-    Description: DB 관리자 비밀번호. Bitwarden에서 만들어 넣는다. 16자 이상 41자 이하.
+    ConstraintDescription: 16 to 41 characters using only letters, digits and _.~!#%^*+=-
+    Description: DB admin password generated in Bitwarden. 16 to 41 characters.
   BudgetEmail:
     Type: String
     AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"
-    ConstraintDescription: 이메일 주소 형식이어야 한다.
-    Description: 예산 알림을 받을 이메일.
+    ConstraintDescription: Must be an email address.
+    Description: Email address for budget alerts.
   BudgetMonthlyUsd:
     Type: Number
     Default: 150
     MinValue: 1
-    Description: 월 예산(달러). 이 AWS 계정 전체 요금의 80%와 100%에서 메일을 보낸다.
+    Description: Monthly budget in USD. Sends email at 80% and 100% of the cost of the whole AWS account.
   EnableDeploySsh:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: 배포하는 동안만 22번을 여는 데 필요한 자원을 만든다. 배포 접속 방식을 확정한 뒤 켠다.
+    Description: Creates the resources that open port 22 only during deployments. Enable after the deploy access method is decided.
 
 Conditions:
   DeploySsh: !Equals [!Ref EnableDeploySsh, "true"]
@@ -361,10 +361,10 @@ Resources:
 
 Outputs:
   ServerPublicIp:
-    Description: DNS A 레코드와 GitHub PROD_EC2_HOST에 넣는 고정 IP
+    Description: Elastic IP for the DNS A record and GitHub PROD_EC2_HOST
     Value: !Ref ServerElasticIp
   ServerInstanceId:
-    Description: Session Manager 접속 대상
+    Description: Session Manager target
     Value: !Ref Server
   RdsEndpoint:
     Description: RDS_ENDPOINT
@@ -376,13 +376,13 @@ Outputs:
     Description: S3_BASE_URL
     Value: !Sub https://${Bucket.RegionalDomainName}
   AppS3UserName:
-    Description: 콘솔에서 액세스 키를 발급할 IAM 사용자
+    Description: IAM user to issue an access key for in the console
     Value: !Ref AppS3User
   DeployRoleArn:
     Condition: DeploySsh
-    Description: 배포 워크플로가 받을 역할
+    Description: Role assumed by the deploy workflow
     Value: !GetAtt DeployRole.Arn
   DeploySshPrefixListId:
     Condition: DeploySsh
-    Description: 배포할 때 러너 IP를 넣고 빼는 목록
+    Description: Prefix list that holds the runner IP during a deployment
     Value: !GetAtt DeploySshSources.PrefixListId
