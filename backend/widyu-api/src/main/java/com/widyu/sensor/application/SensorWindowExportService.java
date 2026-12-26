@@ -172,7 +172,7 @@ public class SensorWindowExportService {
 
     /**
      * 원문을 순서대로 펼친다. 묶음을 조각으로 나눠 조각 안에서만 병렬로 받아 메모리를 묶어 둔다.
-     * S3 호출 실패는 요청 전체를 실패시키고, 원문 손상은 그 묶음만 건너뛰어 요약에 남긴다.
+     * S3 호출 실패와 객체 손상(압축, 원문 해시)은 요청 전체를 실패시키고, JSON이나 축 구조가 깨진 묶음은 그 묶음만 건너뛰어 요약에 남긴다.
      */
     private long writeExpanded(ZipOutputStream zip, Writer out, String name, String header,
                                List<SensorBatch> batches, Window window, List<String> skipped,
