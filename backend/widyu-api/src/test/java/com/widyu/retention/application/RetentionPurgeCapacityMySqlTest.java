@@ -98,6 +98,8 @@ class RetentionPurgeCapacityMySqlTest {
 
     private final List<Double> chunkMillis = new ArrayList<>();
     private MeterRegistry meterRegistry;
+    /** 지표는 서비스가 든 값을 약하게 참조한다. 지역 변수로 두면 검증 전에 수거되어 지표가 NaN이 될 수 있다. */
+    private RetentionPurgeService purgeService;
     private List<Long> memberIds;
     private long participationId;
 
@@ -113,14 +115,14 @@ class RetentionPurgeCapacityMySqlTest {
     }
 
     @Test
-    @DisplayName("옛 상한은 하루치를 남기고, 기본 상한은 수신과 참가 기록 변경을 막지 않으면서 한 번에 모두 지운다")
+    @DisplayName("옛 상한으로 지우면 하루치가 남고, 기본 상한으로 지우면 수신과 참가 기록 변경을 막지 않고 한 번에 모두 삭제한다")
     void 기본_상한은_워치_30명의_하루치를_한_번에_지운다() throws Exception {
         // given
         LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
         seed(now);
-        Load idle = new Load();
-        TimeUnit.SECONDS.sleep(30);
-        idle.stop("삭제 전");
+        try (Load idle = new Load("삭제 전")) {
+            TimeUnit.SECONDS.sleep(30);
+        }
 
         // when: 옛 상한
         purge(OLD_CAP, now, "옛 상한");
@@ -131,9 +133,10 @@ class RetentionPurgeCapacityMySqlTest {
         assertThat(remainingRows("sensor_batch")).isEqualTo(DAILY_SENSOR);
 
         // when: 기본 상한, 수신과 참가 기록 변경을 함께 돌린다
-        Load busy = new Load();
-        purge(defaults.maxRowsPerTable(), now, "기본 상한");
-        busy.stop("삭제 중");
+        Load busy = new Load("삭제 중");
+        try (busy) {
+            purge(defaults.maxRowsPerTable(), now, "기본 상한");
+        }
 
         // then: 하루치를 모두 지우고 참가자와 기간 안의 행은 남는다
         assertThat(lastLog("heart_rate_event"))
@@ -157,19 +160,19 @@ class RetentionPurgeCapacityMySqlTest {
     private void purge(long maxRows, LocalDateTime now, String label) {
         S3Service s3 = mock(S3Service.class, withSettings().stubOnly());
         given(s3.deleteFilesByKeys(anyList())).willReturn(List.of());
-        // 지표가 값을 약하게 참조하므로 서비스마다 저장소를 따로 둔다. 실제 서비스는 하나뿐이다.
+        // 같은 이름과 태그의 지표는 처음 등록한 값만 보므로 서비스마다 저장소를 따로 둔다. 실제 서비스는 하나뿐이다.
         meterRegistry = new SimpleMeterRegistry();
-        RetentionPurgeService service = new RetentionPurgeService(retentionPurgeRepository, dataPurgeLogRepository,
+        purgeService = new RetentionPurgeService(retentionPurgeRepository, dataPurgeLogRepository,
                 new RetentionPurgeProperties(false, maxRows), new TimedTransactions(), s3, meterRegistry);
         chunkMillis.clear();
-        service.purgeExpired(now);
+        purgeService.purgeExpired(now);
         // 앞의 빈 표 둘이 확인 조각을 하나씩 남기고, 상한에 닿지 않은 표는 끝에 빈 확인 조각을 하나 더 남긴다.
         int from = 2;
         for (String table : List.of("heart_rate_event", "sensor_batch")) {
             Map<String, Object> row = lastLog(table);
             log.info("[CAPACITY] {} table={} targetRows={} deletedRows={} capped={} elapsedMs={}", label, table,
                     row.get("target_rows"), row.get("deleted_rows"), row.get("capped"), row.get("elapsed_ms"));
-            int to = from + (int) ((long) row.get("deleted_rows") / RetentionPurgeService.CHUNK_SIZE);
+            int to = from + (int) Math.ceilDiv((long) row.get("deleted_rows"), RetentionPurgeService.CHUNK_SIZE);
             logPercentiles(label + " 조각 " + table, chunkMillis.subList(from, to));
             from = to;
             if (Boolean.FALSE.equals(row.get("capped"))) {
@@ -297,8 +300,9 @@ class RetentionPurgeCapacityMySqlTest {
     }
 
     /** 수신 저장(센서 묶음 1행과 심박 3행)을 초당 약 16번, 참가 기록 잠금을 0.5초마다 한다. 밀리면 원래 시작했어야 할 때부터 잰다. */
-    private final class Load {
+    private final class Load implements AutoCloseable {
 
+        private final String label;
         private final List<Double> ingestMillis = new ArrayList<>();
         private final List<Double> participationMillis = new ArrayList<>();
         private final AtomicBoolean running = new AtomicBoolean(true);
@@ -307,6 +311,10 @@ class RetentionPurgeCapacityMySqlTest {
                 CompletableFuture.runAsync(() -> repeat(INGEST_PERIOD_NANOS, ingestMillis, this::ingestOnce));
         private final CompletableFuture<Void> participation = CompletableFuture.runAsync(
                 () -> repeat(TimeUnit.MILLISECONDS.toNanos(500), participationMillis, this::lockParticipationOnce));
+
+        private Load(String label) {
+            this.label = label;
+        }
 
         private void repeat(long periodNanos, List<Double> latencies, Runnable work) {
             long due = System.nanoTime();
@@ -344,7 +352,8 @@ class RetentionPurgeCapacityMySqlTest {
         }
 
         /** 저장이 한 번이라도 실패했으면 여기서 예외가 난다. */
-        private void stop(String label) throws Exception {
+        @Override
+        public void close() throws Exception {
             running.set(false);
             ingest.get(1, TimeUnit.MINUTES);
             participation.get(1, TimeUnit.MINUTES);

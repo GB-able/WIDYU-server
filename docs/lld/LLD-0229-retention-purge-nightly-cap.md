@@ -80,14 +80,14 @@ LLD-0136은 상한을 「닿으면 멈추고 다음 날 잇는다」로만 적�
 
 ### 4.3 경보 규칙 제안 (이 PR에 넣지 않는다)
 
-운영 서버와 운영 경보 구성은 아직 없다. `monitoring/grafana/provisioning/alerting/alert-rules.yml`은 개발 서버용이고, 개발 서버는 세기만 하므로 지금 규칙을 넣어도 지표가 없다. 삭제를 켜는 PR에서 아래 식을 확인한 뒤 넣는 것을 제안한다. 이틀 연속 대상이 남으면 울린다. 식은 실제 Prometheus에서 확인하지 않았다.
+운영 서버와 운영 경보 구성은 아직 없다. `monitoring/grafana/provisioning/alerting/alert-rules.yml`은 개발 서버용이고, 개발 서버는 세기만 하므로 지금 규칙을 넣어도 지표가 없다. 삭제를 켜는 PR에서 아래 식을 확인한 뒤 넣는 것을 제안한다. 이틀 연속 값이 0이 아니면 울린다. 음수도 될 수 있어(4.2절) `> 0`이 아니라 `!= 0`으로 본다. 식은 실제 Prometheus에서 확인하지 않았다.
 
 ```promql
-last_over_time(retention_purge_remaining_rows{job="widyu-api"}[20h]) > 0
-  and last_over_time(retention_purge_remaining_rows{job="widyu-api"}[24h] offset 24h) > 0
+last_over_time(retention_purge_remaining_rows{job="widyu-api"}[20h]) != 0
+  and last_over_time(retention_purge_remaining_rows{job="widyu-api"}[24h] offset 24h) != 0
 ```
 
-삭제가 도는 몇 분 동안은 정상이어도 0보다 크므로 `for: 2h`를 함께 둔다.
+삭제가 도는 몇 분 동안은 정상이어도 0이 아니므로 `for: 2h`를 함께 둔다.
 
 ## 5. 처리 흐름
 
