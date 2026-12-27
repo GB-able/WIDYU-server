@@ -1,0 +1,4 @@
+// 부모 모듈 - 실행되지 않음
+jar {
+    enabled = false
+}

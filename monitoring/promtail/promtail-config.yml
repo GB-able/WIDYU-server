@@ -1,0 +1,59 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # Spring Boot 애플리케이션 로그
+  - job_name: widyu-api
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: widyu-api
+          app: widyu-api
+          __path__: /var/log/widyu/*.log
+
+  - job_name: widyu-api-dev
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+    relabel_configs:
+      - source_labels: [__meta_docker_container_name]
+        regex: /widyu-api-dev
+        action: keep
+      - target_label: service
+        replacement: widyu-api-dev
+      - target_label: environment
+        replacement: dev
+    pipeline_stages:
+      - docker: {}
+      - regex:
+          expression: '.* (?P<level>TRACE|DEBUG|INFO|WARN|ERROR) .*'
+      - labels:
+          level:
+
+  # 판정 서버(ver2 widyu-ai · ver3 widyu-stage0) 출력. 판정마다 남기는 「[JUDGE] key=value」 한 줄(WIDYU-ai)을
+  # Grafana 에서 `{service="widyu-stage0"} |= "[JUDGE]" | logfmt` 로 본다. 파이썬 로그라 경고 수준 이름이 WARNING 이다.
+  - job_name: widyu-judge-dev
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+    relabel_configs:
+      - source_labels: [__meta_docker_container_name]
+        regex: /(widyu-ai|widyu-stage0)
+        action: keep
+      - source_labels: [__meta_docker_container_name]
+        regex: /(.*)
+        target_label: service
+      - target_label: environment
+        replacement: dev
+    pipeline_stages:
+      - docker: {}
+      - regex:
+          expression: '.* (?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL) .*'
+      - labels:
+          level:

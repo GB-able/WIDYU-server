@@ -1,0 +1,149 @@
+name: Deploy production
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  # 배포 알림의 소요 시간 계산(실행 시작 시각 조회)에만 쓴다.
+  actions: read
+  # 배포 접속을 여는 AWS 역할을 받는 데 쓴다(LLD-0233).
+  id-token: write
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 10s
+          --health-timeout 5s --health-retries 5
+    env:
+      DOCKER_IMAGE_NAME: ${{ secrets.PROD_DOCKER_IMAGE_NAME }}
+      PROD_HOST: ${{ secrets.PROD_EC2_HOST }}
+      PROD_DOMAIN: ${{ vars.PROD_DOMAIN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - name: Install isolated Redis test executable without starting a host service
+        run: bash scripts/ci/prepare-redis.sh
+      - name: Validate and build release
+        id: validate
+        run: |
+          bash scripts/docker/validate-release.sh
+          python3 -m unittest discover -s scripts/docker -p 'test_*.py'
+          python3 -m unittest discover -s scripts/ssl -p 'test_*.py'
+          ./gradlew :backend:widyu-domain:test :backend:widyu-api:test --no-daemon
+          npm --prefix admin ci
+          VITE_APP_ENV=prod npm --prefix admin run build
+          mkdir -p admin/dist/.well-known
+          cp -R .well-known/. admin/dist/.well-known/
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        id: image
+        with:
+          context: .
+          push: true
+          platforms: linux/arm64
+          tags: ${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
+      # 값을 받는 위치와 실패 동작은 LLD-0227. 토큰은 이 단계에만 준다.
+      - name: Fetch production environment from Bitwarden
+        id: prod-env
+        env:
+          BWS_ACCESS_TOKEN: ${{ secrets.PROD_BWS_ACCESS_TOKEN }}
+          BWS_PROJECT_ID: ${{ vars.PROD_BWS_PROJECT_ID }}
+          BWS_VERSION: 2.1.0
+          BWS_SHA256: f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6
+        run: |
+          set -euo pipefail
+          bws_dir=$(mktemp -d)
+          trap 'rm -rf "$bws_dir"' EXIT
+          curl --fail --silent --show-error --location --retry 3 --output "$bws_dir/bws.zip" \
+            "https://github.com/bitwarden/sdk-sm/releases/download/bws-v$BWS_VERSION/bws-x86_64-unknown-linux-musl-$BWS_VERSION.zip"
+          echo "$BWS_SHA256  $bws_dir/bws.zip" | sha256sum --check --quiet
+          unzip -q "$bws_dir/bws.zip" bws -d "$bws_dir"
+          python3 scripts/docker/fetch-prod-env.py "$bws_dir/bws" "$RUNNER_TEMP/prod.env"
+      # 배포하는 동안만 이 러너의 IP에 22번을 연다(LLD-0233).
+      - name: Assume deploy access role
+        id: aws
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.PROD_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.PROD_AWS_REGION }}
+      - name: Open SSH for this runner
+        id: open-ssh
+        env:
+          PREFIX_LIST_ID: ${{ vars.PROD_DEPLOY_SSH_PREFIX_LIST_ID }}
+        run: python3 scripts/ci/deploy-ssh-access.py open
+      - name: Upload and deploy release
+        id: deploy
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_EC2_SSH_PRIVATE_KEY }}
+          PROD_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$PROD_HOST" =~ ^[a-zA-Z0-9.-]+$ ]]
+          [[ "$PROD_DOMAIN" =~ ^[a-zA-Z0-9.-]+$ ]]
+          [[ "$DOCKER_IMAGE_NAME" =~ ^[a-z0-9._/-]+$ ]]
+          test -n "$PROD_SSH_KEY"
+          test -n "$PROD_KNOWN_HOSTS"
+          deploy_tmp=$(mktemp -d)
+          trap 'rm -rf "$deploy_tmp" "$RUNNER_TEMP/prod.env"' EXIT
+          printf '%s\n' "$PROD_SSH_KEY" > "$deploy_tmp/key"
+          printf '%s\n' "$PROD_KNOWN_HOSTS" > "$deploy_tmp/known_hosts"
+          chmod 600 "$deploy_tmp/key" "$deploy_tmp/known_hosts"
+          ssh_args=(-i "$deploy_tmp/key" -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$deploy_tmp/known_hosts" -o ConnectTimeout=10 -o ConnectionAttempts=6)
+          release="/home/ec2-user/widyu/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ssh "${ssh_args[@]}" "ec2-user@$PROD_HOST" "mkdir -p '$release'"
+          tar -czf "$deploy_tmp/release.tgz" docker-compose.yml docker-compose.prod.yml nginx/prod monitoring scripts/docker/prod-up.sh scripts/docker/prod-cleanup.sh scripts/docker/validate-prod.py admin/dist
+          scp "${ssh_args[@]}" "$deploy_tmp/release.tgz" "ec2-user@$PROD_HOST:$release/release.tgz"
+          # 실행마다 이름이 달라야 앞선 배포가 검증 중인 파일을 덮어쓰지 않는다.
+          env_candidate="/home/ec2-user/.env.next-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'ssh "${ssh_args[@]}" "ec2-user@$PROD_HOST" "rm -f $env_candidate" || true; rm -rf "$deploy_tmp" "$RUNNER_TEMP/prod.env"' EXIT
+          scp -p "${ssh_args[@]}" "$RUNNER_TEMP/prod.env" "ec2-user@$PROD_HOST:$env_candidate"
+          ssh "${ssh_args[@]}" "ec2-user@$PROD_HOST" \
+            "cd '$release' && tar -xzf release.tgz && PROD_ENV_FILE=/home/ec2-user/.env PROD_ENV_CANDIDATE='$env_candidate' DOCKER_IMAGE_NAME='$DOCKER_IMAGE_NAME' IMAGE_TAG='$GITHUB_SHA' PROD_DOMAIN='$PROD_DOMAIN' bash scripts/docker/prod-up.sh"
+          echo "Release directory: $release" >> "$GITHUB_STEP_SUMMARY"
+
+      # 취소되면 위 단계의 trap은 몇 초 안에 끊긴다. 닫기는 별도 단계라야 끝까지 돈다.
+      - name: Close SSH
+        id: close-ssh
+        if: always() && steps.open-ssh.outcome != 'skipped'
+        env:
+          PREFIX_LIST_ID: ${{ vars.PROD_DEPLOY_SSH_PREFIX_LIST_ID }}
+        run: python3 scripts/ci/deploy-ssh-access.py close
+
+      # 알림 실패가 배포 결과를 바꾸지 않게 한다(LLD-0084).
+      - name: Send Discord notification
+        if: always()
+        continue-on-error: true
+        env:
+          DISCORD_DEPLOY_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK_URL }}
+          ENV_TAG: PROD
+          RESULT: ${{ job.status }}
+          FAILED_STEP: ${{ steps.validate.outcome == 'failure' && '테스트·빌드 단계' || steps.image.outcome == 'failure' && '이미지 빌드 단계' || steps.prod-env.outcome == 'failure' && '환경 값 받기 단계' || (steps.aws.outcome == 'failure' || steps.open-ssh.outcome == 'failure') && 'SSH 접속 열기 단계' || steps.deploy.outcome == 'failure' && '서버 배포 단계' || steps.close-ssh.outcome == 'failure' && 'SSH 접속 닫기 단계' || '배포 준비 단계' }}
+          COMMIT_SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/notify-discord-deploy.sh

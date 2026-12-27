@@ -1,0 +1,91 @@
+fcm:
+  # 알림 계약 위반이면 테스트를 실패시킨다(LLD-0198). 개발과 운영은 기본값 false로 로그와 지표만 남긴다.
+  contract:
+    strict: true
+  delivery:
+    # Test fixtures only. Production policy has no defaults.
+    max-retries: 5
+    normal-ttl: 24h
+    emergency-ttl: 5m
+  degraded:
+    enabled: true
+    snapshot-ttl: 24h
+    lease: 60s
+    stream-max-len: 10000
+    reconcile-batch: 100
+
+spring:
+  config:
+    activate:
+      on-profile: "test"
+
+  datasource:
+    url: jdbc:h2:mem:testdb
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: 
+
+  payment:
+    secret-key: test-secret-key
+    base-url: https://api.test-payments.com/v1/payments
+
+  # db/migration은 MySQL 문법이라 H2에서 돌릴 수 없다. 테스트 스키마는 지금처럼 Hibernate가 만든다(LLD-0154).
+  flyway:
+    enabled: false
+
+  jpa:
+    hibernate:
+      ddl-auto: create
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.H2Dialect
+
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+jwt:
+  access-token-secret: test-access-token-secret-key-for-testing
+  access-token-expiration-time: 3600000
+  refresh-token-secret: test-refresh-token-secret-key-for-testing
+  refresh-token-expiration-time: 604800000
+  temporary-token-secret: test-temporary-token-secret-key-for-testing
+  temporary-token-expiration-time: 300000
+
+logging:
+  level:
+    org.hibernate.SQL: debug
+    org.hibernate.type: trace
+
+admin:
+  email: test-admin@test.com
+  password: test-admin-password
+
+juso:
+  api:
+    url: https://business.juso.go.kr/addrlink
+    confm-key: test-juso-key
+
+kakao:
+  geocoding:
+    url: https://dapi.kakao.com
+    api-key: test-kakao-geocoding-key
+
+oauth:
+  kakao:
+    client-id: test-kakao-client-id
+    app-id: 1
+
+widyu:
+  scheduling:
+    enabled: false
+  encryption:
+    # 테스트 전용 32바이트 키(Base64). 운영 키가 아니다.
+    aes-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+
+# 테스트는 예전 Redis 체류 상태를 옮기지 않는다(LLD-0141). 옮기기 동작은 LegacyStayStateImporterTest가 본다.
+location:
+  stay-state:
+    import-legacy-redis: false

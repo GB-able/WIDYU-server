@@ -1,0 +1,520 @@
+package com.widyu.goal.home.application;
+
+import com.widyu.global.entity.Status;
+import com.widyu.global.error.BusinessException;
+import com.widyu.global.error.ErrorCode;
+import com.widyu.global.infrastructure.s3.S3ReadUrlSigner;
+import com.widyu.global.util.MemberUtil;
+import com.widyu.goal.healthschedule.dto.response.TodayHealthScheduleItem;
+import com.widyu.goal.healthschedule.repository.HealthScheduleRepository;
+import com.widyu.goal.home.dto.response.FamilyListResponse;
+import com.widyu.goal.home.dto.response.FamilyMemberResponse;
+import com.widyu.goal.home.dto.response.GuardianGoalHomeResponse;
+import com.widyu.goal.home.dto.response.GuardianGoalStatsResponse;
+import com.widyu.goal.home.dto.response.SeniorGoalHomeResponse;
+import com.widyu.goal.home.dto.response.SeniorWeeklyGoalStatusResponse;
+import com.widyu.goal.medicineschedule.application.TodayMedication;
+import com.widyu.goal.medicineschedule.application.TodayMedicationQuery;
+import com.widyu.goal.medicineschedule.dto.response.MedicationStatus;
+import com.widyu.goal.medicineschedule.repository.MedicationProofRepository;
+import com.widyu.goal.medicineschedule.repository.MedicineScheduleRepository;
+import com.widyu.goal.rate.GoalRateCalculator;
+import com.widyu.goal.rate.GoalTally;
+import com.widyu.goal.walk.repository.WalkRepository;
+import com.widyu.goal.DailyGoalStatus;
+import com.widyu.healthschedule.HealthSchedule;
+import com.widyu.healthschedule.ProgressStatus;
+import com.widyu.member.FamilyMembership;
+import com.widyu.member.Member;
+import com.widyu.member.SeniorProfile;
+import com.widyu.member.repository.FamilyMembershipRepository;
+import com.widyu.member.repository.MemberRepository;
+import com.widyu.member.repository.SeniorProfileRepository;
+import com.widyu.medicine.MedicationProof;
+import com.widyu.medicine.MedicineCategory;
+import com.widyu.medicine.MedicineSchedule;
+import com.widyu.medicine.MedicineScheduleDetail;
+import com.widyu.walk.Walk;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class GoalHomeService {
+
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+
+    private final FamilyMembershipRepository familyMembershipRepository;
+    private final SeniorProfileRepository seniorProfileRepository;
+    private final MedicineScheduleRepository medicineScheduleRepository;
+    private final MedicationProofRepository medicationProofRepository;
+    private final WalkRepository walkRepository;
+    private final HealthScheduleRepository healthScheduleRepository;
+    private final MemberRepository memberRepository;
+    private final MemberUtil memberUtil;
+    private final TodayMedicationQuery todayMedicationQuery;
+    private final S3ReadUrlSigner s3ReadUrlSigner;
+
+    public FamilyListResponse getFamilyList() {
+        Member currentMember = memberUtil.getCurrentMember();
+
+        FamilyMembership myMembership = familyMembershipRepository.findByGuardianId(currentMember.getId())
+                .orElse(null);
+
+        if (myMembership == null) {
+            return FamilyListResponse.of(List.of());
+        }
+
+        List<SeniorProfile> seniors = seniorProfileRepository
+                .findAllByFamilyIdWithMember(myMembership.getFamily().getId());
+
+        List<FamilyMemberResponse> families = seniors.stream()
+                .map(FamilyMemberResponse::from)
+                .toList();
+
+        return FamilyListResponse.of(families);
+    }
+
+    /**
+     * 시니어 목표 홈 - 목표 조회
+     */
+    public SeniorGoalHomeResponse getSeniorGoalHome() {
+        return getSeniorGoalHome(LocalDateTime.now());
+    }
+
+    SeniorGoalHomeResponse getSeniorGoalHome(LocalDateTime now) {
+        Member currentMember = memberUtil.getCurrentMember();
+        LocalDate today = now.toLocalDate();
+
+        // Medicine 정보
+        SeniorGoalHomeResponse.MedicineInfo medicineInfo = getSeniorMedicineInfo(currentMember, today);
+
+        // Steps 정보
+        SeniorGoalHomeResponse.StepsInfo stepsInfo = getStepsInfo(currentMember, today);
+
+        // Hospital 정보: 다음 일정과 오늘 일정 목록을 같은 조회 결과·같은 now로 만든다
+        List<HealthSchedule> healthSchedules = findHealthSchedulesFromToday(currentMember, now);
+        SeniorGoalHomeResponse.HospitalInfo hospitalInfo = getUpcomingHospitalInfo(healthSchedules, now);
+
+        return SeniorGoalHomeResponse.of(
+                medicineInfo, stepsInfo, hospitalInfo, TodayHealthScheduleItem.listFrom(healthSchedules, now));
+    }
+
+    /**
+     * 시니어 이번 주 목표 달성률 조회
+     */
+    public SeniorWeeklyGoalStatusResponse getSeniorWeeklyGoalStatus() {
+        Member currentMember = memberUtil.getCurrentMember();
+        LocalDate today = LocalDate.now();
+
+        // 이번 주 일요일부터 토요일까지
+        LocalDate startOfWeek = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+        LocalDate endOfWeek = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY));
+        GoalPeriodData periodData = getGoalPeriodData(currentMember, startOfWeek, endOfWeek);
+
+        List<DailyGoalStatus> weeklyStatus = new ArrayList<>();
+        for (LocalDate date = startOfWeek; !date.isAfter(endOfWeek); date = date.plusDays(1)) {
+            DailyGoalStatus status = calculateDailyGoalStatus(periodData, date, today);
+            weeklyStatus.add(status);
+        }
+
+        return SeniorWeeklyGoalStatusResponse.of(weeklyStatus);
+    }
+
+    /**
+     * 보호자 목표 홈 - 현황 조회
+     */
+    public GuardianGoalStatsResponse getGuardianGoalStats(Long memberId) {
+        Member targetMember = getMember(memberId);
+        LocalDate today = LocalDate.now();
+
+        // 지난주
+        LocalDate lastWeekStart = today.minusWeeks(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+        LocalDate lastWeekEnd = lastWeekStart.plusDays(6);
+
+        // 이번주
+        LocalDate thisWeekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+        LocalDate thisWeekEnd = thisWeekStart.plusDays(6);
+        GoalPeriodData periodData = getGoalPeriodData(targetMember, lastWeekStart, thisWeekEnd);
+
+        // 지난주는 7일 합계로 항목별 달성률을 구해 평균한다(일별 달성률의 평균이 아니다)
+        Double lastWeekGoalRate = GoalRateCalculator.toRatio(
+                GoalRateCalculator.averagePercent(sumTallies(periodData, lastWeekStart, lastWeekEnd).categories()));
+
+        // 이번주 일별 달성률
+        List<Double> thisWeekGoalRates = calculateDailyGoalRates(periodData, thisWeekStart, thisWeekEnd, today);
+        // 오늘 달성률 (일요일=0 인덱스)
+        Double todayGoalRate = thisWeekGoalRates.get(today.getDayOfWeek().getValue() % 7);
+
+        return GuardianGoalStatsResponse.of(lastWeekGoalRate, todayGoalRate, thisWeekGoalRates);
+    }
+
+    /**
+     * 보호자 목표 홈 - 목표 조회
+     */
+    public GuardianGoalHomeResponse getGuardianGoalHome(Long memberId) {
+        return getGuardianGoalHome(memberId, LocalDateTime.now());
+    }
+
+    GuardianGoalHomeResponse getGuardianGoalHome(Long memberId, LocalDateTime now) {
+        Member targetMember = getMember(memberId);
+        LocalDate today = now.toLocalDate();
+
+        // Medicine 정보
+        GuardianGoalHomeResponse.MedicineInfo medicineInfo = getGuardianMedicineInfo(targetMember, today);
+
+        // Steps 정보
+        GuardianGoalHomeResponse.StepsInfo stepsInfo = getGuardianStepsInfo(targetMember, today);
+
+        // Hospital 정보: 다음 일정과 오늘 일정 목록을 같은 조회 결과·같은 now로 만든다
+        List<HealthSchedule> healthSchedules = findHealthSchedulesFromToday(targetMember, now);
+        GuardianGoalHomeResponse.HospitalInfo hospitalInfo = getGuardianHospitalInfo(healthSchedules, now);
+
+        return GuardianGoalHomeResponse.of(
+                medicineInfo, stepsInfo, hospitalInfo, TodayHealthScheduleItem.listFrom(healthSchedules, now));
+    }
+
+    // ===== Private Helper Methods =====
+
+    private SeniorGoalHomeResponse.MedicineInfo getSeniorMedicineInfo(Member member, LocalDate today) {
+        TodayMedication todayMedication = todayMedicationQuery.find(member, today);
+        List<MedicineSchedule> schedules = todayMedication.schedules();
+
+        if (schedules.isEmpty()) {
+            return null;
+        }
+
+        // 오늘 복용 인증 정보 (스케줄별 1건)
+        Map<Long, MedicationProof> proofsByScheduleId = todayMedication.proofsByScheduleId();
+
+        MedicineSchedule nextSchedule = todayMedication.nextSchedule(LocalTime.now());
+
+        // 조회 쿼리가 알람 시각 오름차순이므로 순서를 그대로 쓴다.
+        List<SeniorGoalHomeResponse.ScheduleStatus> scheduleStatuses = schedules.stream()
+                .map(schedule -> SeniorGoalHomeResponse.ScheduleStatus.from(
+                        schedule,
+                        proofsByScheduleId.containsKey(schedule.getId()),
+                        firstProofImageUrl(proofsByScheduleId.get(schedule.getId()))))
+                .toList();
+
+        return SeniorGoalHomeResponse.MedicineInfo.from(
+                nextSchedule,
+                proofsByScheduleId.size(),
+                schedules.size(),
+                firstProofImageUrl(proofsByScheduleId.get(nextSchedule.getId())),
+                scheduleStatuses
+        );
+    }
+
+    private String firstProofImageUrl(MedicationProof proof) {
+        if (proof == null || proof.getProofImageUrls().isEmpty()) {
+            return null;
+        }
+        return s3ReadUrlSigner.readableUrl(proof.getProofImageUrls().getFirst());
+    }
+
+    private SeniorGoalHomeResponse.StepsInfo getStepsInfo(Member member, LocalDate today) {
+        Walk walk = walkRepository.findByMemberAndWalkDate(member, today).orElse(null);
+
+        if (walk != null) {
+            return SeniorGoalHomeResponse.StepsInfo.of(walk.getActualSteps(), walk.getGoalSteps());
+        }
+
+        // 기본 목표가 있으면 반환
+        if (member.getSeniorProfile() != null && member.getSeniorProfile().hasDefaultWalkGoal()) {
+            return SeniorGoalHomeResponse.StepsInfo.of(0, member.getSeniorProfile().getDefaultWalkGoal());
+        }
+
+        return null;
+    }
+
+    // 오늘 00:00부터 1개월 이내 일정을 한 번에 조회한다. 오늘 지난 일정은 오늘 목록에만 쓰인다(LLD-0107).
+    private List<HealthSchedule> findHealthSchedulesFromToday(Member member, LocalDateTime now) {
+        return healthScheduleRepository
+                .findByMemberIdAndWeek(member.getId(), now.toLocalDate().atStartOfDay(), now.plusMonths(1));
+    }
+
+    private SeniorGoalHomeResponse.HospitalInfo getUpcomingHospitalInfo(List<HealthSchedule> schedules, LocalDateTime now) {
+        // 가장 가까운 일정
+        HealthSchedule nearest = schedules.stream()
+                .filter(s -> s.getScheduledAt().isAfter(now))
+                .min(Comparator.comparing(HealthSchedule::getScheduledAt))
+                .orElse(null);
+
+        if (nearest == null) {
+            return null;
+        }
+
+        int dday = (int) java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), nearest.getScheduledAt().toLocalDate());
+
+        return SeniorGoalHomeResponse.HospitalInfo.from(nearest, dday);
+    }
+
+    private DailyGoalStatus calculateDailyGoalStatus(GoalPeriodData periodData, LocalDate date, LocalDate today) {
+        // 날짜가 미래면 NOT_STARTED (기한 전)
+        if (date.isAfter(today)) {
+            return DailyGoalStatus.NOT_STARTED;
+        }
+
+        // 일별 달성률(항목별 평균)에서 상태를 정한다. 반올림 전 값으로 판정해 99.6%가 완료로 보이지 않게 한다.
+        List<GoalTally> targeted = calculateDailyTallies(periodData, date).categories().stream()
+                .filter(GoalTally::hasTarget)
+                .toList();
+        if (targeted.isEmpty()) {
+            return DailyGoalStatus.NOT_STARTED; // 목표가 없으면 시작 전
+        }
+
+        // 상태 결정: 100%면 완료, 지난 날은 실패, 오늘은 0%보다 크면 진행 중
+        if (targeted.stream().allMatch(GoalTally::isComplete)) {
+            return DailyGoalStatus.COMPLETED;
+        }
+        if (date.isBefore(today)) {
+            return DailyGoalStatus.FAILED;
+        }
+        if (targeted.stream().anyMatch(tally -> tally.done() > 0)) {
+            return DailyGoalStatus.IN_PROGRESS;
+        }
+        return DailyGoalStatus.NOT_STARTED;
+    }
+
+    /**
+     * 그날의 항목별 완수·목표 수: 건강방문(방문 수), 의약품(복용 횟수), 걷기(달성 여부 1일).
+     * 오늘은 아직 오지 않은 시각의 복용·방문도 분모에 넣는다. 오늘 달성률은 하루 진행률이다.
+     */
+    private CategoryTallies calculateDailyTallies(GoalPeriodData periodData, LocalDate date) {
+        List<HealthSchedule> visits = periodData.healthSchedules().stream()
+                .filter(schedule -> schedule.getScheduledAt().toLocalDate().equals(date))
+                .toList();
+        long visited = visits.stream()
+                .filter(schedule -> schedule.getProgressStatus() == ProgressStatus.COMPLETED)
+                .count();
+
+        List<MedicineSchedule> schedules = periodData.schedules().stream()
+                .filter(schedule -> schedule.isEffectiveOn(date))
+                .toList();
+        Set<Long> verifiedScheduleIds = periodData.verifiedScheduleIdsByDate().getOrDefault(date, Set.of());
+        long taken = schedules.stream()
+                .filter(schedule -> verifiedScheduleIds.contains(schedule.getId()))
+                .count();
+
+        Walk walk = periodData.walksByDate().get(date);
+        GoalTally walkTally = GoalTally.NONE;
+        if (walk != null && walk.isGoalAchieved()) {
+            walkTally = GoalTally.of(1, 1);
+        } else if (walk != null || periodData.hasDefaultWalkGoalOn(date)) {
+            walkTally = GoalTally.of(0, 1);
+        }
+
+        return new CategoryTallies(GoalTally.of(visited, visits.size()), GoalTally.of(taken, schedules.size()),
+                walkTally);
+    }
+
+    /** 기간의 항목별 합계. */
+    private CategoryTallies sumTallies(GoalPeriodData periodData, LocalDate startDate, LocalDate endDate) {
+        CategoryTallies sums = CategoryTallies.NONE;
+        for (LocalDate date = startDate; !date.isAfter(endDate); date = date.plusDays(1)) {
+            sums = sums.plus(calculateDailyTallies(periodData, date));
+        }
+        return sums;
+    }
+
+    /** 일별 달성률(0.0~1.0). 오늘 이후 날짜는 지나지 않았으므로 0.0이다. */
+    private List<Double> calculateDailyGoalRates(
+            GoalPeriodData periodData,
+            LocalDate startDate,
+            LocalDate endDate,
+            LocalDate today
+    ) {
+        List<Double> dailyGoalRates = new ArrayList<>();
+        for (LocalDate date = startDate; !date.isAfter(endDate); date = date.plusDays(1)) {
+            if (date.isAfter(today)) {
+                dailyGoalRates.add(0.0);
+                continue;
+            }
+            dailyGoalRates.add(GoalRateCalculator.toRatio(
+                    GoalRateCalculator.averagePercent(calculateDailyTallies(periodData, date).categories())));
+        }
+        return dailyGoalRates;
+    }
+
+    private GoalPeriodData getGoalPeriodData(Member member, LocalDate startDate, LocalDate endDate) {
+        List<MedicineSchedule> schedules = medicineScheduleRepository
+                .findEffectiveByMemberAndDateRange(member, Status.ACTIVE, startDate, endDate);
+
+        Map<LocalDate, Set<Long>> verifiedScheduleIdsByDate = medicationProofRepository
+                .findByMemberIdAndDateRange(member.getId(), startDate, endDate)
+                .stream()
+                .collect(Collectors.groupingBy(
+                        MedicationProof::getVerifiedDate,
+                        Collectors.mapping(proof -> proof.getMedicineSchedule().getId(), Collectors.toSet())
+                ));
+
+        Map<LocalDate, Walk> walksByDate = walkRepository
+                .findByMemberAndWalkDateBetweenOrderByWalkDateAsc(member, startDate, endDate)
+                .stream()
+                .collect(Collectors.toMap(Walk::getWalkDate, walk -> walk));
+
+        List<HealthSchedule> healthSchedules = healthScheduleRepository.findByMemberIdAndWeek(
+                member.getId(), startDate.atStartOfDay(), endDate.plusDays(1).atStartOfDay());
+
+        return new GoalPeriodData(schedules, verifiedScheduleIdsByDate, walksByDate, defaultWalkGoalStart(member),
+                healthSchedules);
+    }
+
+    /**
+     * 기록 없는 날에도 걷기 목표가 있었다고 볼 첫 날짜. 목표를 처음 설정하는 날에는 그날 기록이 생기므로
+     * 첫 기록 날짜부터이며, 기본 목표가 없으면 null이다(WalkService 월별 조회와 같은 기준).
+     */
+    private LocalDate defaultWalkGoalStart(Member member) {
+        if (member.getSeniorProfile() == null || !member.getSeniorProfile().hasDefaultWalkGoal()) {
+            return null;
+        }
+        return walkRepository.findFirstByMemberOrderByWalkDateAsc(member)
+                .map(Walk::getWalkDate)
+                .orElse(null);
+    }
+
+    private GuardianGoalHomeResponse.MedicineInfo getGuardianMedicineInfo(Member member, LocalDate today) {
+        TodayMedication todayMedication = todayMedicationQuery.find(member, today);
+        List<MedicineSchedule> schedules = todayMedication.schedules();
+
+        if (schedules.isEmpty()) {
+            return null;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+
+        // 오늘 복용 인증 정보 조회
+        Map<Long, MedicationProof> proofMap = todayMedication.proofsByScheduleId();
+
+        // 복용 횟수(알람 수)로 센다. 시니어 목표 홈·보호자 홈 카드와 같은 기준이다 (#1021).
+        int totalCount = schedules.size();
+        int takenCount = 0;
+
+        List<GuardianGoalHomeResponse.ScheduleItem> scheduleItems = new ArrayList<>();
+
+        for (MedicineSchedule schedule : schedules) {
+            MedicationProof proof = proofMap.get(schedule.getId());
+            boolean taken = proof != null;
+            if (taken) {
+                takenCount++;
+            }
+
+            MedicationStatus status = MedicationStatus.of(taken, today, schedule.getAlarmTime(), now);
+
+            List<GuardianGoalHomeResponse.MedicineItem> medicineItems = schedule.getCategories().stream()
+                    .flatMap(category -> category.getMedicines().stream())
+                    .map(detail -> GuardianGoalHomeResponse.MedicineItem.of(
+                            detail.getMedicine().getName(),
+                            detail.getDose()
+                    ))
+                    .toList();
+
+            String proofImageUrl = firstProofImageUrl(proof);
+
+            scheduleItems.add(GuardianGoalHomeResponse.ScheduleItem.of(
+                    schedule.getId(),
+                    schedule.getAlarmTime().format(TIME_FORMATTER),
+                    status,
+                    proofImageUrl,
+                    medicineItems
+            ));
+        }
+
+        return GuardianGoalHomeResponse.MedicineInfo.of(totalCount, takenCount, scheduleItems);
+    }
+
+    private GuardianGoalHomeResponse.StepsInfo getGuardianStepsInfo(Member member, LocalDate today) {
+        Walk walk = walkRepository.findByMemberAndWalkDate(member, today).orElse(null);
+
+        if (walk != null) {
+            return GuardianGoalHomeResponse.StepsInfo.of(walk.getActualSteps(), walk.getGoalSteps());
+        }
+
+        // 기본 목표가 있으면 반환
+        if (member.getSeniorProfile() != null && member.getSeniorProfile().hasDefaultWalkGoal()) {
+            return GuardianGoalHomeResponse.StepsInfo.of(0, member.getSeniorProfile().getDefaultWalkGoal());
+        }
+
+        return null;
+    }
+
+    private GuardianGoalHomeResponse.HospitalInfo getGuardianHospitalInfo(List<HealthSchedule> schedules, LocalDateTime now) {
+        HealthSchedule nearest = schedules.stream()
+                .filter(s -> s.getScheduledAt().isAfter(now))
+                .min(Comparator.comparing(HealthSchedule::getScheduledAt))
+                .orElse(null);
+
+        if (nearest == null) {
+            return null;
+        }
+
+        int dday = (int) java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), nearest.getScheduledAt().toLocalDate());
+
+        return GuardianGoalHomeResponse.HospitalInfo.from(nearest, dday);
+    }
+
+    private Member getMember(Long memberId) {
+        if (memberId == null) {
+            Member currentMember = memberUtil.getCurrentMember();
+            FamilyMembership myMembership = familyMembershipRepository.findByGuardianId(currentMember.getId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "연결된 부모님이 없습니다."));
+
+            List<SeniorProfile> seniors = seniorProfileRepository
+                    .findAllByFamilyIdWithMember(myMembership.getFamily().getId());
+
+            if (seniors.isEmpty()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "연결된 부모님이 없습니다.");
+            }
+
+            return seniors.get(0).getMember();
+        }
+
+        return memberRepository.findById(memberId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "존재하지 않는 사용자입니다."));
+    }
+
+    private record GoalPeriodData(
+            List<MedicineSchedule> schedules,
+            Map<LocalDate, Set<Long>> verifiedScheduleIdsByDate,
+            Map<LocalDate, Walk> walksByDate,
+            LocalDate defaultWalkGoalStart,
+            List<HealthSchedule> healthSchedules
+    ) {
+
+        /** 걸음 기록이 없는 날에도 걷기 목표가 있었는지. 미수신이면 미달성으로 센다. */
+        private boolean hasDefaultWalkGoalOn(LocalDate date) {
+            return defaultWalkGoalStart != null && !date.isBefore(defaultWalkGoalStart);
+        }
+    }
+
+    /** 항목별 완수·목표 수. 건강방문은 방문 수, 의약품은 복용 횟수, 걷기는 달성한 날 수다. */
+    private record CategoryTallies(GoalTally visit, GoalTally medicine, GoalTally walk) {
+
+        private static final CategoryTallies NONE = new CategoryTallies(GoalTally.NONE, GoalTally.NONE, GoalTally.NONE);
+
+        private CategoryTallies plus(CategoryTallies other) {
+            return new CategoryTallies(visit.plus(other.visit), medicine.plus(other.medicine), walk.plus(other.walk));
+        }
+
+        private List<GoalTally> categories() {
+            return List.of(visit, medicine, walk);
+        }
+    }
+}

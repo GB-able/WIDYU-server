@@ -1,0 +1,52 @@
+# 운영 로그 수집(LLD-0234). Docker 소켓은 호스트 전체 권한과 같아 붙이지 않고, 컨테이너 로그 파일을 읽기 전용으로 읽는다.
+# 컨테이너 이름은 json-file 로그 드라이버의 tag 옵션이 줄마다 attrs.tag로 남긴다(docker-compose.prod.yml).
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+# 볼륨에 두지 않으면 배포로 컨테이너가 바뀔 때마다 남은 로그를 처음부터 다시 보낸다.
+positions:
+  filename: /promtail/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: containers
+    static_configs:
+      - targets: [localhost]
+        labels:
+          environment: prod
+          __path__: /var/lib/docker/containers/*/*-json.log
+    pipeline_stages:
+      - json:
+          expressions:
+            service: attrs.tag
+      - labels:
+          service:
+      - match:
+          selector: '{service!~"widyu-api-prod|widyu-ai|widyu-stage0|widyu-nginx-prod"}'
+          action: drop
+      - docker: {}
+      # Nginx는 접속 로그에서 메서드, 상태, 시간, 요청 ID만 남긴다. 이용자 IP와 회원 번호가 든 경로, 그리고 둘이 섞인
+      # 오류 로그는 Loki에 넣지 않고 서버의 docker logs로만 본다(LLD-0238). 형식은 nginx/prod/nginx.conf의 safe다.
+      - match:
+          selector: '{service="widyu-nginx-prod"} !~ "^\\S+ \"[^\"]*\" \\d{3} \\d+ rt=\\S+ urt=[^\"]+ rid=[0-9a-f]{32}\\s*$"'
+          action: drop
+      - match:
+          selector: '{service="widyu-nginx-prod"}'
+          stages:
+            - regex:
+                expression: '^\S+ "(?P<method>[A-Z]*)[^"]*" (?P<result>.+ rid=[0-9a-f]{32})\s*$'
+            - template:
+                source: access
+                template: '[NGINX] {{ .method }} {{ .result }}'
+            - output:
+                source: access
+      # 판정 서버는 파이썬이라 경고 수준 이름이 WARNING이다.
+      - regex:
+          expression: '.* (?P<level>TRACE|DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL) .*'
+      - labels:
+          level:
+      # 파일 이름에 컨테이너 ID가 있어 배포마다 스트림이 새로 생긴다.
+      - labeldrop: [filename]

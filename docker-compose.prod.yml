@@ -1,0 +1,203 @@
+# Production override
+# 사용법: docker compose -f docker-compose.yml -f docker-compose.prod.yml up
+
+# 로그 상한이 없는 컨테이너 하나가 디스크를 채우지 않게 한다. tag는 promtail이 컨테이너를 구분하는 이름이다(LLD-0234).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+    tag: "{{.Name}}"
+
+volumes:
+  promtail_data:
+
+services:
+  # Spring API (운영 설정 오버라이드)
+  widyu-api:
+    container_name: widyu-api-prod
+    restart: always
+    stop_grace_period: 45s
+    mem_limit: 1536m
+    environment:
+      # Profile
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
+      # 0.5초 안에 끝난 요청 수를 지표로 낸다. 응답 지연 알림이 p95 500ms 기준을 이 값으로 판단한다(LLD-0234).
+      MANAGEMENT_METRICS_DISTRIBUTION_SLO_HTTP_SERVER_REQUESTS: 500ms
+      SPRINGDOC_API_DOCS_ENABLED: "false"
+      SPRINGDOC_SWAGGER_UI_ENABLED: "false"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Nginx가 속한 Docker 네트워크 대역. X-Forwarded-For를 믿는 범위라서 아래 networks가 같은 값을 쓴다(LLD-0235).
+      # Docker 자동 할당 대역(172.17~172.31, 192.168)과 AWS 기본 VPC(172.31)를 피했다. VPC 대역과 겹치면 RDS에 접속하지 못한다.
+      AUTH_PROXY_TRUSTEDCIDRS: &network-subnet 10.203.0.0/24
+      # Runtime: no budget blocks SMS. validate-prod.py requires this input before deployment.
+      AUTH_LIMITS_SMSGLOBALDAY: ${AUTH_LIMITS_SMSGLOBALDAY:-}
+      FCM_DELIVERY_MAX_RETRIES: ${FCM_DELIVERY_MAX_RETRIES:-5}
+      FCM_DELIVERY_NORMAL_TTL: ${FCM_DELIVERY_NORMAL_TTL:-86400s}
+      FCM_DELIVERY_EMERGENCY_TTL: ${FCM_DELIVERY_EMERGENCY_TTL:-300s}
+
+      # 서버 사양에 맞추는 조정값(LLD-0227 12절). 환경 파일에 값이 있을 때만 넘기고, 없으면 application*.yml 기본값을 쓴다.
+      DB_POOL_MAX_SIZE:
+      WS_HEART_THREADS:
+      WS_LOCATION_THREADS:
+      WS_SENSOR_THREADS:
+      WS_OUTBOUND_THREADS:
+
+      # Database (RDS)
+      MYSQL_HOST: ${RDS_ENDPOINT:?RDS_ENDPOINT is required}
+      MYSQL_PORT: ${RDS_PORT:-3306}
+      MYSQL_USERNAME: ${RDS_USERNAME:?RDS_USERNAME is required}
+      MYSQL_PASSWORD: ${RDS_PASSWORD:?RDS_PASSWORD is required}
+      MYSQL_SSL_MODE: ${MYSQL_SSL_MODE:-REQUIRED}
+
+      # 운영 버킷은 공개 읽기를 모두 막으므로 환경 파일로 바꾸지 못하게 고정한다 (LLD-0232)
+      S3_MEDIA_PUBLIC_READ: "false"
+
+      # JVM Options (운영 환경) - Dockerfile ENV JAVA_OPTS 기본값을 완전히 대체
+      JAVA_OPTS: >
+        -XX:+UseContainerSupport
+        -Xms256m
+        -Xmx768m
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=200
+        -XX:+HeapDumpOnOutOfMemoryError
+        -XX:HeapDumpPath=/app/logs/heap_dump.hprof
+        -Dfile.encoding=UTF-8
+        -Duser.timezone=Asia/Seoul
+        -Djava.security.egd=file:/dev/./urandom
+
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s  # 운영 환경은 시작 시간 더 길게
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+        tag: "{{.Name}}"
+
+  # Redis (운영 설정)
+  redis:
+    container_name: widyu-redis-prod
+    restart: always
+    # Preserve authentication counters under memory pressure; writes fail instead of evicting keys.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --maxmemory 256mb --maxmemory-policy noeviction --appendonly yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  widyu-ai:
+    logging: *logging
+  widyu-stage0:
+    logging: *logging
+  certbot:
+    logging: *logging
+
+  # Nginx (운영 설정)
+  nginx:
+    container_name: widyu-nginx-prod
+    restart: always
+    environment:
+      PROD_DOMAIN: ${PROD_DOMAIN:?PROD_DOMAIN is required}
+      NGINX_ENVSUBST_FILTER: ^PROD_DOMAIN$
+    volumes:
+      # !override needs Docker Compose v2.24.4+ to replace the base nginx mounts.
+      !override
+      - ./nginx/prod/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/prod/templates:/etc/nginx/templates:ro
+      - ./admin/dist:/usr/share/nginx/admin:ro
+      - nginx_logs:/var/log/nginx
+      - certbot_webroot:/var/www/certbot:ro
+      - certbot_certs:/etc/letsencrypt:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+        tag: "{{.Name}}"
+
+  # 관측 스택은 규칙과 함께 검증한 버전으로 고정한다(LLD-0234). 올릴 때는 로컬에서 알림 규칙이 올라오는지 다시 확인한다.
+  # 메모리 상한(LLD-0227 12절)은 하나가 커져도 4GB 서버의 API 메모리를 빼앗지 않게 한다.
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: widyu-node-exporter-prod
+    mem_limit: 64m
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+      # 인증서 갱신 스크립트가 만료일과 마지막 성공 시각을 여기에 쓴다(scripts/ssl/prod-cert.sh).
+      - '--collector.textfile.directory=/rootfs/var/lib/widyu-metrics'
+    logging: *logging
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: widyu-prometheus-prod
+    volumes:
+      !override
+      - ./monitoring/prometheus/prometheus.prod.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--storage.tsdb.retention.size=2GB'
+    logging: *logging
+    mem_limit: 384m
+  grafana:
+    image: grafana/grafana:13.4.0
+    container_name: widyu-grafana-prod
+    volumes:
+      # 개발 서버용 대시보드는 개발 로그만 조회하므로 올리지 않는다.
+      !override
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/alerting-prod:/etc/grafana/provisioning/alerting:ro
+    logging: *logging
+    mem_limit: 512m
+    environment:
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:?DISCORD_WEBHOOK_URL is required}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
+  loki:
+    image: grafana/loki:3.7.11
+    container_name: widyu-loki-prod
+    logging: *logging
+    mem_limit: 384m
+    volumes:
+      !override
+      - ./monitoring/loki/loki-config.prod.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+  promtail:
+    image: grafana/promtail:3.6.8
+    container_name: widyu-promtail-prod
+    mem_limit: 128m
+    logging: *logging
+    volumes:
+      # !override removes the inherited writable Docker daemon socket mount.
+      !override
+      - ./monitoring/promtail/promtail-config.prod.yml:/etc/promtail/config.yml:ro
+      - promtail_data:/promtail
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+
+networks:
+  widyu-network:
+    ipam:
+      config:
+        - subnet: *network-subnet

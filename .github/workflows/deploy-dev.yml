@@ -1,0 +1,375 @@
+name: Deploy development server using Docker Compose
+
+on:
+  push:
+    branches:
+      - develop
+  schedule:
+    - cron: "0 3 * * *"
+
+concurrency:
+  group: deploy-dev
+  # 새 push만 이전 실행을 취소한다. 인증서 갱신(schedule)은 진행 중인 배포를 끊지 않고 기다린다(#936).
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+permissions:
+  contents: read
+
+env:
+  DOCKER_IMAGE_NAME: ${{ secrets.DEV_DOCKER_IMAGE_NAME }}
+  ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+  ORACLE_SSH_USER: ${{ secrets.ORACLE_SSH_USER || 'ubuntu' }}
+  ORACLE_DEPLOY_PATH: ${{ secrets.ORACLE_DEPLOY_PATH || '/home/ubuntu/widyu' }}
+  ORACLE_ENV_FILE_PATH: ${{ secrets.ORACLE_ENV_FILE_PATH || '/home/ubuntu/.env' }}
+  ORACLE_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_PRIVATE_KEY }}
+  ORACLE_CERTBOT_EMAIL: ${{ secrets.ORACLE_CERTBOT_EMAIL }}
+
+jobs:
+  build-and-push-docker:
+    name: Build & Push Docker Image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_TOKEN }}
+
+      - name: Build and Push Image (latest + sha)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: |
+            ${{ env.DOCKER_IMAGE_NAME }}:latest
+            ${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=registry,ref=${{ env.DOCKER_IMAGE_NAME }}:cache
+          cache-to: type=registry,ref=${{ env.DOCKER_IMAGE_NAME }}:cache,mode=max
+
+  deploy-to-dev-server:
+    name: Deploy to development server
+    needs: build-and-push-docker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Build admin SPA
+        run: |
+          cd admin
+          npm ci
+          VITE_APP_ENV=dev npm run build
+
+      - name: Sync compose files to Oracle server
+        env:
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          DEPLOY_KNOWN_HOSTS_FILE="$PWD/.ssh-deploy/known_hosts"
+          mkdir -p "$(dirname "$DEPLOY_KNOWN_HOSTS_FILE")"
+          printf "%s" "$ORACLE_PRIVATE_KEY" > private_key.pem
+          printf "%s\n" "$ORACLE_SSH_KNOWN_HOSTS" > "$DEPLOY_KNOWN_HOSTS_FILE"
+          chmod 600 private_key.pem
+          chmod 600 "$DEPLOY_KNOWN_HOSTS_FILE"
+          trap 'rm -f private_key.pem "$DEPLOY_KNOWN_HOSTS_FILE"' EXIT
+
+          ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DEPLOY_KNOWN_HOSTS_FILE" \
+            "$ORACLE_SSH_USER@$ORACLE_HOST" \
+            "mkdir -p -- '$ORACLE_DEPLOY_PATH/nginx' '$ORACLE_DEPLOY_PATH/admin/dist'"
+
+          rsync -avz -e "ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS_FILE" \
+            docker-compose.yml docker-compose.dev.yml docker-compose.dev-server.yml \
+            "$ORACLE_SSH_USER@$ORACLE_HOST:$ORACLE_DEPLOY_PATH/"
+
+          # --inplace: nginx.conf가 단일 파일 바인드 마운트라, 파일 교체 시 inode가 바뀌면
+          # 컨테이너가 옛 파일을 계속 참조해 `nginx -s reload`가 반영되지 않는다.
+          # in-place로 덮어써 inode를 유지하면 reload가 정상 반영된다.
+          rsync -avz --inplace -e "ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS_FILE" \
+            nginx/ \
+            "$ORACLE_SSH_USER@$ORACLE_HOST:$ORACLE_DEPLOY_PATH/nginx/"
+
+          rsync -avz --delete -e "ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS_FILE" \
+            scripts/ \
+            "$ORACLE_SSH_USER@$ORACLE_HOST:$ORACLE_DEPLOY_PATH/scripts/"
+
+          rsync -avz --delete -e "ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS_FILE" \
+            monitoring/ \
+            "$ORACLE_SSH_USER@$ORACLE_HOST:$ORACLE_DEPLOY_PATH/monitoring/"
+
+          rsync -av --delete .well-known/ admin/dist/.well-known/
+
+          rsync -avz --delete -e "ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS_FILE" \
+            admin/dist/ \
+            "$ORACLE_SSH_USER@$ORACLE_HOST:$ORACLE_DEPLOY_PATH/admin/dist/"
+
+      - name: Deploy with Docker Compose
+        env:
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+          DISCORD_DEPLOY_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK_URL }}
+          ENV_TAG: DEV
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          DEPLOY_KNOWN_HOSTS_FILE="$PWD/.ssh-deploy/known_hosts"
+          mkdir -p "$(dirname "$DEPLOY_KNOWN_HOSTS_FILE")"
+          printf "%s" "$ORACLE_PRIVATE_KEY" > private_key.pem
+          printf "%s\n" "$ORACLE_SSH_KNOWN_HOSTS" > "$DEPLOY_KNOWN_HOSTS_FILE"
+          chmod 600 private_key.pem "$DEPLOY_KNOWN_HOSTS_FILE"
+          trap 'rm -f private_key.pem "$DEPLOY_KNOWN_HOSTS_FILE"' EXIT
+
+          ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DEPLOY_KNOWN_HOSTS_FILE" \
+            "$ORACLE_SSH_USER@$ORACLE_HOST" 'bash -se' <<'REMOTE_SCRIPT' | bash scripts/ci/forward-deploy-events.sh
+            set -e
+
+            cd ${{ env.ORACLE_DEPLOY_PATH }}
+
+            # .env 파일 복사 및 Docker 이미지 정보 추가
+            cp ${{ env.ORACLE_ENV_FILE_PATH }} .env
+            echo "DOCKER_IMAGE_NAME=${{ env.DOCKER_IMAGE_NAME }}" >> .env
+            echo "IMAGE_TAG=${{ github.sha }}" >> .env
+
+            if docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml --profile manual run --rm --entrypoint sh certbot -c 'if test -f /etc/letsencrypt/live/dev.widyu.store/fullchain.pem && test -f /etc/letsencrypt/live/dev.widyu.store/privkey.pem; then exit 0; fi; exit 42' < /dev/null; then
+              CERTIFICATE_STATUS=0
+            else
+              CERTIFICATE_STATUS=$?
+            fi
+
+            if [ "$CERTIFICATE_STATUS" -eq 42 ]; then
+              echo "🔐 Starting Nginx with the HTTP-only certificate bootstrap configuration..."
+              cp nginx/nginx.conf nginx/nginx.https.conf
+              cp nginx/nginx.bootstrap.conf nginx/nginx.conf
+            elif [ "$CERTIFICATE_STATUS" -ne 0 ]; then
+              echo "Failed to check the HTTPS certificate state." >&2
+              exit "$CERTIFICATE_STATUS"
+            fi
+
+            echo "🐳 Pulling Docker image..."
+            docker pull ${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
+
+            echo "🔧 Ensuring MySQL, Redis, and AI are running..."
+            docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --wait --no-build --no-deps mysql redis widyu-ai
+
+            # ver3 판정 서버(#1265)는 서버 .env에 STAGE0_IMAGE가 있을 때만 띄운다. 아직 판정에 쓰지 않으므로 실패해도 API 배포는 이어 간다.
+            # 계속 재시작하는 컨테이너를 --wait가 끝없이 기다리지 않게 대기 상한을 둔다.
+            if grep -Eq '^[[:space:]]*STAGE0_IMAGE[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
+              docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --wait --wait-timeout 120 --no-build --no-deps widyu-stage0 \
+                || echo "widyu-stage0 did not become healthy; continuing the API deployment." >&2
+            fi
+
+            wait_for_app_https() {
+              for attempt in 1 2 3 4 5; do
+                if curl --fail --silent --show-error --max-time 10 \
+                  --resolve dev.widyu.store:443:127.0.0.1 \
+                  https://dev.widyu.store/actuator/health >/dev/null; then
+                  return 0
+                fi
+                sleep 2
+              done
+              return 1
+            }
+
+            PREVIOUS_IMAGE=""
+            if docker inspect widyu-api-dev >/dev/null 2>&1; then
+              PREVIOUS_IMAGE=$(docker inspect -f '{{.Config.Image}}' widyu-api-dev)
+              PREVIOUS_RUNNING=$(docker inspect -f '{{.State.Running}}' widyu-api-dev)
+              if [ "$PREVIOUS_RUNNING" = "true" ]; then
+                docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml stop widyu-api
+                if [ "$(docker inspect -f '{{.State.Running}}' widyu-api-dev)" != "false" ]; then
+                  echo "App stop could not be confirmed." >&2
+                  exit 1
+                fi
+                echo "WIDYU_DEPLOY_EVENT=app_stopped"
+              fi
+            fi
+
+            echo "🚀 Deploying and checking widyu-api..."
+            if ! docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --wait --no-build --no-deps --force-recreate widyu-api; then
+              if [ -n "$PREVIOUS_IMAGE" ]; then
+                PREVIOUS_TAG="${PREVIOUS_IMAGE##*:}"
+                if [ "$PREVIOUS_TAG" != "$PREVIOUS_IMAGE" ]; then
+                  echo "↩️ Restoring the previous widyu-api image..."
+                  sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$PREVIOUS_TAG/" .env
+                  docker pull "$PREVIOUS_IMAGE"
+                  docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --wait --no-build --no-deps --force-recreate widyu-api
+                  docker exec widyu-nginx-dev nginx -t
+                  docker exec widyu-nginx-dev nginx -s reload
+                  if wait_for_app_https; then
+                    echo "WIDYU_DEPLOY_EVENT=app_rollback"
+                  fi
+                fi
+              fi
+              exit 1
+            fi
+
+            echo "🔧 Ensuring monitoring stack is running..."
+            docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --force-recreate prometheus grafana loki promtail node-exporter
+            docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --build --force-recreate alert-relay
+
+            echo "🔧 Ensuring Nginx is running..."
+            docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev-server.yml up -d --wait --no-build --no-deps nginx
+
+            echo "🔍 Validating nginx config..."
+            docker exec widyu-nginx-dev nginx -t
+
+            echo "🔄 Reloading nginx config..."
+            docker exec widyu-nginx-dev nginx -s reload
+
+            if [ "$CERTIFICATE_STATUS" -eq 42 ]; then
+              if [ -z "${{ env.ORACLE_CERTBOT_EMAIL }}" ]; then
+                echo "ORACLE_CERTBOT_EMAIL secret is required for the first HTTPS certificate issuance." >&2
+                exit 1
+              fi
+
+              echo "🔐 Issuing the first HTTPS certificate..."
+              COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:docker-compose.dev-server.yml \
+                ./scripts/ssl/certbot-init.sh dev.widyu.store "${{ env.ORACLE_CERTBOT_EMAIL }}"
+            fi
+
+            echo "🩺 Checking the API through nginx..."
+            if ! wait_for_app_https; then
+              echo "❌ API health check through nginx failed after HTTPS setup." >&2
+              exit 1
+            fi
+            echo "WIDYU_DEPLOY_EVENT=app_restarted"
+
+            # 배포마다 커밋별 앱 이미지가 쌓여 디스크를 채운다(2026-11-06 111개, 26GB로 MySQL 쓰기 중단, #976).
+            # 실행 중 이미지와 롤백 후보 직전 3개만 남긴다. 지운 이미지도 Docker Hub에 있어 롤백 때 다시 받는다.
+            # 정리 실패는 배포 결과를 바꾸지 않는다.
+            echo "🧹 Removing old widyu-api images..."
+            CURRENT_IMAGE="${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}"
+            KEEP_PREVIOUS_IMAGES=3
+            if ! docker images "${{ env.DOCKER_IMAGE_NAME }}" --format '{{.CreatedAt}}|{{.Repository}}:{{.Tag}}' \
+              | sort -r | cut -d'|' -f2 | grep -v ':<none>$' | grep -vxF "$CURRENT_IMAGE" \
+              | tail -n +"$((KEEP_PREVIOUS_IMAGES + 1))" | xargs -r docker rmi; then
+              echo "⚠️ Old image cleanup failed; disk usage may keep growing." >&2
+            fi
+            docker image prune -f || echo "⚠️ Dangling image cleanup failed." >&2
+          REMOTE_SCRIPT
+
+  notify-deploy:
+    name: Notify deploy result
+    needs: [build-and-push-docker, deploy-to-dev-server]
+    if: always() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout notification script
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+
+      # 알림 실패가 배포 결과를 바꾸지 않게 한다(LLD-0084).
+      - name: Send Discord notification
+        continue-on-error: true
+        env:
+          DISCORD_DEPLOY_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK_URL }}
+          ENV_TAG: DEV
+          NOTIFY_SUCCESS: "false"
+          RESULT: ${{ contains(needs.*.result, 'cancelled') && 'cancelled' || (needs.build-and-push-docker.result == 'success' && needs.deploy-to-dev-server.result == 'success') && 'success' || 'failure' }}
+          FAILED_STEP: ${{ needs.build-and-push-docker.result == 'failure' && '이미지 빌드 단계' || needs.deploy-to-dev-server.result == 'failure' && '서버 배포 단계' || '' }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/notify-discord-deploy.sh
+
+  # 새 버전이 HTTPS 헬스체크까지 통과한 뒤에만, 이번 배포에 반영된 서버 PR 중 앱 대응이 필요한 것을 팀 슬랙에 즉시 알린다(#1224, #1228).
+  # 앱 수정이 필요 없는 PR은 보내지 않는다(#1238). 이전 버전으로 복구된 배포는 실패라 보내지 않는다.
+  notify-server-changes:
+    name: Notify server changes to Slack
+    needs: deploy-to-dev-server
+    if: github.event_name == 'push' && needs.deploy-to-dev-server.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Checkout notification script
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Send Slack messages for deployed PRs
+        continue-on-error: true
+        env:
+          SLACK_SERVER_CHANGES_WEBHOOK_URL: ${{ secrets.SLACK_SERVER_CHANGES_WEBHOOK_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEPLOY_HEAD_SHA: ${{ github.sha }}
+          DEPLOY_WORKFLOW: deploy-dev.yml
+          # 앱별 담당자 슬랙 ID(저장소 변수). 비어 있으면 멘션 없이 보낸다.
+          SLACK_MENTION_WIDYU: ${{ vars.SLACK_MENTION_WIDYU }}
+          SLACK_MENTION_WIDYU_CARE: ${{ vars.SLACK_MENTION_WIDYU_CARE }}
+          SLACK_MENTION_CENTER: ${{ vars.SLACK_MENTION_CENTER }}
+        run: python3 -I scripts/ci/notify-slack-merged-pr.py
+
+  renew-development-certificate:
+    name: Renew development TLS certificate
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Renew certificate on Oracle server
+        env:
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          DEPLOY_KNOWN_HOSTS_FILE="$PWD/.ssh-renew/known_hosts"
+          mkdir -p "$(dirname "$DEPLOY_KNOWN_HOSTS_FILE")"
+          printf "%s" "$ORACLE_PRIVATE_KEY" > private_key.pem
+          printf "%s\n" "$ORACLE_SSH_KNOWN_HOSTS" > "$DEPLOY_KNOWN_HOSTS_FILE"
+          chmod 600 private_key.pem "$DEPLOY_KNOWN_HOSTS_FILE"
+          trap 'rm -f private_key.pem "$DEPLOY_KNOWN_HOSTS_FILE"' EXIT
+
+          ssh -i private_key.pem -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DEPLOY_KNOWN_HOSTS_FILE" \
+            "$ORACLE_SSH_USER@$ORACLE_HOST" 'bash -se' <<'REMOTE_SCRIPT'
+            set -e
+            cd ${{ env.ORACLE_DEPLOY_PATH }}
+            ./scripts/ssl/certbot-renew.sh
+          REMOTE_SCRIPT
+
+      - name: Checkout notification script
+        if: failure()
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Send Discord notification on renewal failure
+        if: failure()
+        continue-on-error: true
+        env:
+          DISCORD_DEPLOY_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK_URL }}
+          ENV_TAG: DEV
+          DEPLOY_LABEL: 인증서 갱신
+          RESULT: failure
+          COMMIT_SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/ci/notify-discord-deploy.sh

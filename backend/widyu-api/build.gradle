@@ -1,0 +1,140 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.5.16'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'widyu.com'
+version = '0.0.1-SNAPSHOT'
+description = 'widyu-api'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+configurations {
+    compileOnly {
+        extendsFrom annotationProcessor
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // 도메인 모듈 의존성
+    implementation project(':backend:widyu-domain')
+
+    // Spring Boot
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-web-services'
+    implementation 'org.springframework.boot:spring-boot-starter-aop'
+
+    // Retry (포인트 잔액 낙관적 락 충돌 재시도)
+    implementation 'org.springframework.retry:spring-retry'
+
+    // Security
+    implementation 'org.springframework.boot:spring-boot-starter-oauth2-client'
+    testImplementation 'org.springframework.security:spring-security-test'
+
+    // Database
+    runtimeOnly 'com.mysql:mysql-connector-j'
+    // 스키마 버전 관리(LLD-0154). 버전은 Spring Boot 의존성 관리 값을 따른다.
+    implementation 'org.flywaydb:flyway-core'
+    runtimeOnly 'org.flywaydb:flyway-mysql'
+    testRuntimeOnly 'com.h2database:h2'
+
+    // JWT
+    implementation 'io.jsonwebtoken:jjwt-api:0.13.0'
+    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'
+    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.13.0'
+
+    // FCM. 발송은 직접 만든 HTTP 전송(FcmHttpTransport)이 하고 라이브러리는 액세스 토큰 발급에만 쓴다(LLD-0239).
+    implementation 'com.google.auth:google-auth-library-oauth2-http:1.61.0'
+
+    // Swagger
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.10.3'
+
+    // Redis
+    implementation 'org.springframework.boot:spring-boot-starter-data-redis'
+
+    // WebSocket
+    implementation 'org.springframework.boot:spring-boot-starter-websocket'
+
+    // Message
+    implementation 'net.nurigo:sdk:4.2.7'
+
+    // Kotlin (required for nurigo SMS SDK)
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib'
+
+    // 소셜 로그인과 심박 AI 호출용 HTTP 클라이언트(RestClientConfig). Spring Boot 3.4부터 버전을 관리하지 않는다.
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    // OpenFeign
+    implementation 'org.springframework.cloud:spring-cloud-starter-openfeign'
+
+    // AWS S3
+    implementation 'software.amazon.awssdk:s3:2.21.29'
+
+    // Video Processing
+    implementation 'net.bramp.ffmpeg:ffmpeg:0.9.2'
+
+    // Lombok
+    compileOnly 'org.projectlombok:lombok'
+    annotationProcessor 'org.projectlombok:lombok'
+
+    // Actuator
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+
+    // Prometheus 지표. simpleclient용 레지스트리는 Spring Boot 3.5에서 자동 구성이 빠져 /actuator/prometheus가 404가 된다.
+    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
+
+    // Test
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+dependencyManagement {
+    imports {
+        mavenBom "org.springframework.cloud:spring-cloud-dependencies:2025.0.3"
+    }
+    dependencies {
+        // Spring Cloud 2025.0.3이 끌어오는 1.80.2에 CRITICAL 취약점이 있다(LLD-0239).
+        dependency 'org.bouncycastle:bcprov-jdk18on:1.87'
+    }
+}
+
+tasks.named('test') {
+    useJUnitPlatform {
+        excludeTags 'payment-mysql'
+    }
+    // 통합 테스트(Spring 컨텍스트 29클래스) 누적 시 기본 512m에서 OOM이 나 1g로 고정한다.
+    maxHeapSize = '1g'
+    // 내보내기 표본 zip을 남길지(계약검사기 입력). -Dwidyu.export.keep=true 일 때만 만든다.
+    systemProperty 'widyu.export.keep', System.getProperty('widyu.export.keep', 'false')
+}
+
+tasks.register('paymentMySqlTest', Test) {
+    description = 'Runs payment failure measurements against an explicitly selected disposable loopback MySQL.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'payment-mysql'
+    }
+    outputs.upToDateWhen { false }
+    doFirst {
+        if (!System.getenv('PAYMENT_MYSQL_URL')) {
+            throw new GradleException('PAYMENT_MYSQL_URL is required; MySQL measurements cannot be skipped.')
+        }
+    }
+}
+
+bootJar {
+    mainClass = 'com.widyu.WidyuApiApplication'
+}

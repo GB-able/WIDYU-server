@@ -1,0 +1,28 @@
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+    prometheus:
+      enabled: true
+  metrics:
+    web:
+      server:
+        # http_server_requests에 남기는 경로 수 상한(기본 100). 차면 새 경로가 지표와 5xx, 응답 시간 알림에서 빠진다.
+        # 등록된 경로 193개(2026-12-27)에 여유를 더했다. 모자라면 HttpMetricsUriLimitTest가 실패한다.
+        max-uri-tags: 300
+    tags:
+      application: ${spring.application.name:widyu-api}
+    distribution:
+      percentiles:
+        heart.websocket.processing: 0.95,0.99
+        heart.ai.detection: 0.95,0.99
+        heart.ai.request: 0.95,0.99
+        heart.persistence: 0.95,0.99
+        heart.emergency.notification: 0.95,0.99
+        fcm.send: 0.95,0.99
+        sensor.raw.store: 0.5,0.95
+        s3.request: 0.5,0.95

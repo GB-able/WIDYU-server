@@ -1,0 +1,183 @@
+package com.widyu.fcm.event.medicineschedule.listener;
+
+import com.widyu.fcm.FcmCategory;
+import com.widyu.fcm.NotificationType;
+import com.widyu.fcm.application.FcmService;
+import com.widyu.fcm.dto.FcmSendDto;
+import com.widyu.fcm.dto.NotificationCopy;
+import com.widyu.global.entity.Status;
+import com.widyu.goal.medicineschedule.application.MedicationAlarmPayload;
+import com.widyu.goal.medicineschedule.dto.response.MedicationStatus;
+import com.widyu.goal.medicineschedule.repository.MedicationProofRepository;
+import com.widyu.goal.medicineschedule.repository.MedicineScheduleRepository;
+import com.widyu.member.FamilyMembership;
+import com.widyu.member.repository.FamilyMembershipRepository;
+import com.widyu.medicine.MedicineSchedule;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class MedicineScheduleNotificationListener {
+
+    private final FcmService fcmService;
+    private final MedicineScheduleRepository medicineScheduleRepository;
+    private final MedicationProofRepository medicationProofRepository;
+    private final FamilyMembershipRepository familyMembershipRepository;
+
+    /**
+     * 매 분마다 실행해 미인증 복약의 +10분·+20분 시니어 푸시와 +30분 보호자 알림을 보낸다.
+     * 정각 알림은 앱이 복약 스케줄로 등록한 기기 알람이 맡고 서버는 보내지 않는다(LLD-0068 E7, #1153).
+     */
+    @Scheduled(cron = "0 * * * * *")
+    public void checkMedicineSchedules() {
+        checkMedicineSchedulesAt(LocalDateTime.now());
+    }
+
+    void checkMedicineSchedulesAt(LocalDateTime now) {
+        LocalDateTime minute = now.truncatedTo(ChronoUnit.MINUTES);
+        log.debug("의약품 복용 후속 알림 체크 시작: {}", minute);
+        sendNotificationForTime(minute.minusMinutes(10), NotificationType.MEDICATION_REMINDER_10);
+        sendNotificationForTime(minute.minusMinutes(20), NotificationType.MEDICATION_REMINDER_20);
+        sendGuardianAlertOnly(minute.minusMinutes(30));
+    }
+
+    private void sendNotificationForTime(LocalDateTime dueAt, NotificationType type) {
+        LocalDate date = dueAt.toLocalDate();
+        List<MedicineSchedule> schedules = medicineScheduleRepository
+                .findByAlarmTimeAndStatusEffectiveOn(dueAt.toLocalTime(), Status.ACTIVE, date);
+
+        if (schedules.isEmpty()) {
+            return;
+        }
+
+        List<Long> scheduleIds = schedules.stream()
+                .map(MedicineSchedule::getId)
+                .toList();
+
+        Set<Long> verifiedScheduleIds = new HashSet<>(
+                medicationProofRepository.findVerifiedScheduleIds(scheduleIds, date)
+        );
+
+        // 인증되지 않은 스케줄만 알림 발송
+        for (MedicineSchedule schedule : schedules) {
+            if (!verifiedScheduleIds.contains(schedule.getId())) {
+                sendMedicineNotification(schedule, dueAt, type);
+            }
+        }
+    }
+
+    private void sendGuardianAlertOnly(LocalDateTime dueAt) {
+        LocalDate date = dueAt.toLocalDate();
+        List<MedicineSchedule> schedules = medicineScheduleRepository
+                .findByAlarmTimeAndStatusEffectiveOn(dueAt.toLocalTime(), Status.ACTIVE, date);
+
+        if (schedules.isEmpty()) {
+            return;
+        }
+
+        List<Long> scheduleIds = schedules.stream()
+                .map(MedicineSchedule::getId)
+                .toList();
+
+        Set<Long> verifiedScheduleIds = new HashSet<>(
+                medicationProofRepository.findVerifiedScheduleIds(scheduleIds, date)
+        );
+
+        // 인증되지 않은 스케줄만 보호자에게 알림 발송
+        for (MedicineSchedule schedule : schedules) {
+            if (!verifiedScheduleIds.contains(schedule.getId())) {
+                sendGuardianNotification(schedule, date);
+            }
+        }
+    }
+
+    private void sendMedicineNotification(MedicineSchedule schedule, LocalDateTime dueAt, NotificationType type) {
+        LocalDate date = dueAt.toLocalDate();
+        Long seniorId = schedule.getMember().getId();
+        NotificationCopy copy = NotificationCopy.of(type, type.copyCode(), Map.of());
+        FcmSendDto dto = FcmSendDto.builder()
+                .title(copy.title()).content(copy.body())
+                .fcmCategory(FcmCategory.MEDICINE_SCHEDULE).image(schedule.getMember().getProfileImage())
+                .notificationType(type).entityId(schedule.getId().toString())
+                .eventId(timedEventId(type, schedule.getId(), seniorId, date))
+                .data(MedicationAlarmPayload.of(schedule.getMember().getMedicationAlarmRevision(), type))
+                .pushExpiresAt(proofDeadline(dueAt))
+                .build();
+
+        fcmService.sendMessageToUser(seniorId, dto);
+
+        log.info("의약품 복용 인증 요청: scheduleId={}, memberId={}, type={}, alarmTime={}",
+                schedule.getId(), seniorId, type, schedule.getAlarmTime());
+    }
+
+    private void sendGuardianNotification(MedicineSchedule schedule, LocalDate date) {
+        Long seniorMemberId = schedule.getMember().getId();
+
+        // 시니어 프로필과 가족이 있는지 확인. 방장 탈퇴로 가족이 해제되면 family가 null이다.
+        if (schedule.getMember().getSeniorProfile() == null
+                || schedule.getMember().getSeniorProfile().getFamily() == null) {
+            log.debug("보호자 알림 스킵: 가족에 속하지 않은 시니어입니다. memberId={}", seniorMemberId);
+            return;
+        }
+
+        Long familyId = schedule.getMember().getSeniorProfile().getFamily().getId();
+
+        List<FamilyMembership> memberships = familyMembershipRepository
+                .findAllByFamilyIdWithGuardian(familyId);
+
+        if (memberships.isEmpty()) {
+            log.debug("보호자 알림 스킵: 연결된 보호자가 없습니다. familyId={}", familyId);
+            return;
+        }
+
+        NotificationType type = NotificationType.MEDICATION_PROOF_MISSING;
+        Map<String, String> values = Map.of();
+        String seniorName = schedule.getMember().getName();
+        if (seniorName != null && !seniorName.isBlank()) {
+            values = Map.of("시니어 이름", seniorName);
+        }
+        NotificationCopy copy = NotificationCopy.of(type, type.copyCode(), values);
+
+        for (FamilyMembership membership : memberships) {
+            Long guardianId = membership.getGuardian().getId();
+            FcmSendDto dto = FcmSendDto.builder()
+                    .title(copy.title()).content(copy.body())
+                    .fcmCategory(FcmCategory.MEDICINE_SCHEDULE)
+                    .image(schedule.getMember().getProfileImage())
+                    .notificationType(type).entityId(schedule.getId().toString())
+                    .seniorId(seniorMemberId).relatedMemberId(seniorMemberId)
+                    .eventId(timedEventId(type, schedule.getId(), guardianId, date))
+                    .data(MedicationAlarmPayload.of(membership.getGuardian().getMedicationAlarmRevision(), type))
+                    .build();
+
+            fcmService.sendMessageToUser(guardianId, dto);
+
+            log.info("보호자 미인증 알림 발송: seniorMemberId={}, guardianId={}, scheduleId={}, alarmTime={}",
+                    seniorMemberId, guardianId,
+                    schedule.getId(), schedule.getAlarmTime());
+        }
+    }
+
+    /**
+     * 인증 마감(알람 + 30분). 시니어 인증 푸시는 이 시각이 지나면 내용이 틀려지므로 여기서 버린다(LLD-0127).
+     * 폰이 꺼져 있어도 FCM이 이 시각까지만 보관한다.
+     */
+    private LocalDateTime proofDeadline(LocalDateTime dueAt) {
+        return dueAt.plusMinutes(MedicationStatus.ALLOWED_WINDOW_MINUTES);
+    }
+
+    private String timedEventId(NotificationType type, Long scheduleId, Long recipientId, LocalDate date) {
+        return MedicationAlarmPayload.eventId(type.name() + ":" + scheduleId + ":" + recipientId + ":" + date);
+    }
+}

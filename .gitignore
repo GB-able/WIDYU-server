@@ -4,18 +4,12 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/
-src/**/application-prod.yml   # 기존
 
 ### 🔒 Secrets & Env files (추가) ###
-src/**/application.yaml
-src/**/application-*.yml
-src/**/application-*.yaml
 .env
-*.env
-.env.*
 # macOS
 .DS_Store
-
+websocket-test.html
 ### STS ###
 .apt_generated
 .classpath
@@ -46,3 +40,57 @@ out/
 
 ### VS Code ###
 .vscode/
+
+# Firebase secrets
+**/src/main/resources/firebase/
+*.json
+!admin/*.json
+!.well-known/assetlinks.json
+!monitoring/grafana/provisioning/dashboards/json/*.json
+# 서버와 앱이 같이 보는 FCM 알림 계약(LLD-0198). 테스트가 코드와 비교하는 기준 파일이다.
+!docs/contracts/*.json
+
+# claude
+# settings.json 은 Project 스코프(팀 공유 권한·훅)라 추적한다.
+# settings.local.json·audit/·state/·worktrees/ 등 나머지는 개인·런타임 산출물이므로 제외.
+.claude/*
+!.claude/settings.json
+apiDocs/
+docs/architecture/*
+!docs/architecture/README.md
+!docs/architecture/authentication.md
+!docs/architecture/websocket.md
+!docs/architecture/notification.md
+!docs/architecture/payment.md
+!docs/architecture/infrastructure.md
+!docs/architecture/alerting.md
+
+# local artifacts
+dump.rdb
+LEGACY_IMPROVEMENTS.md
+
+# test resources (large files)
+**/src/test/resources/video/test_large.mp4
+
+# benchmark
+scripts/mysql/medicine_benchmark.sql
+scripts/mysql/run_medicine_benchmark.sh
+scripts/benchmark/
+scripts/feedback/
+
+# feedback loop
+feedback_runs/
+planning_review_prompt.md
+run_feedback_loop.sh
+widyu_planning.md
+
+# test files
+ai-test.http
+websocket-test.html
+**/src/test/resources/video/test_300mb.mp4
+DEV_TEST_ACCOUNTS.md
+
+# Codex: 팀 설정만 공유, 개인 작업 재개 기록·런타임 산출물 제외
+.codex/*
+!.codex/config.toml
+__pycache__/

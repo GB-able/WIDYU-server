@@ -1,0 +1,375 @@
+# Base configuration (공통 설정)
+# - 로컬: docker compose up (자동으로 override 병합)
+# - 개발: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+# - 운영: docker compose -f docker-compose.yml -f docker-compose.prod.yml up
+
+services:
+  # Spring Boot Application (공통)
+  widyu-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${DOCKER_IMAGE_NAME}:${IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      # Spring Profile (오버라이드에서 지정)
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE}
+
+      # Database (공통)
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      DB_NAME: ${DB_NAME}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      # 평문 연결 금지(#1156). 서버 .env에서 PREFERRED로 내려 되돌릴 수 있다.
+      MYSQL_SSL_MODE: ${MYSQL_SSL_MODE:-REQUIRED}
+
+      # Redis (공통)
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+
+      # JWT (공통)
+      JWT_ACCESS_TOKEN_SECRET: ${JWT_ACCESS_TOKEN_SECRET}
+      JWT_ACCESS_TOKEN_EXPIRATION_TIME: ${JWT_ACCESS_TOKEN_EXPIRATION_TIME}
+      JWT_REFRESH_TOKEN_SECRET: ${JWT_REFRESH_TOKEN_SECRET}
+      JWT_REFRESH_TOKEN_EXPIRATION_TIME: ${JWT_REFRESH_TOKEN_EXPIRATION_TIME}
+      JWT_TEMPORARY_TOKEN_SECRET: ${JWT_TEMPORARY_TOKEN_SECRET}
+      JWT_TEMPORARY_TOKEN_EXPIRATION_TIME: ${JWT_TEMPORARY_TOKEN_EXPIRATION_TIME}
+
+      # 개인정보 필드 암호화 키 (Base64 32바이트, ADR-0025)
+      WIDYU_ENCRYPTION_AES_KEY: ${WIDYU_ENCRYPTION_AES_KEY}
+
+      # OAuth (공통)
+      OAUTH_NAVER_CLIENT_ID: ${OAUTH_NAVER_CLIENT_ID}
+      OAUTH_NAVER_CLIENT_SECRET: ${OAUTH_NAVER_CLIENT_SECRET}
+      OAUTH_NAVER_REDIRECT_URI: ${OAUTH_NAVER_REDIRECT_URI}
+      OAUTH_KAKAO_CLIENT_ID: ${OAUTH_KAKAO_CLIENT_ID}
+      OAUTH_KAKAO_REDIRECT_URI: ${OAUTH_KAKAO_REDIRECT_URI}
+      OAUTH_KAKAO_ADMIN_KEY: ${OAUTH_KAKAO_ADMIN_KEY}
+      # 카카오 토큰 발급 앱 확인용 앱 ID. 값을 비워 두면 셸이나 .env 값을 넘기고, 없으면 변수를 넘기지 않는다(로컬 기본값 사용). dev, prod는 없으면 기동하지 않는다
+      OAUTH_KAKAO_APP_ID:
+      OAUTH_APPLE_IOS_CLIENT_ID: ${OAUTH_APPLE_IOS_CLIENT_ID}
+      OAUTH_APPLE_ANDROID_CLIENT_ID: ${OAUTH_APPLE_ANDROID_CLIENT_ID}
+      OAUTH_APPLE_TEAM_ID: ${OAUTH_APPLE_TEAM_ID}
+      OAUTH_APPLE_KEY_ID: ${OAUTH_APPLE_KEY_ID}
+      OAUTH_APPLE_PRIVATE_KEY: ${OAUTH_APPLE_PRIVATE_KEY}
+      OAUTH_APPLE_REDIRECT_URI: ${OAUTH_APPLE_REDIRECT_URI}
+      # 안드로이드 Apple 로그인 콜백 intent의 package, scheme (application-oauth.yml callback)
+      OAUTH_ANDROID_PACKAGE: ${OAUTH_ANDROID_PACKAGE}
+      OAUTH_ANDROID_SCHEME_APPLE: ${OAUTH_ANDROID_SCHEME_APPLE}
+
+      # AWS S3 (공통)
+      AWS_ACCESS_KEY: ${AWS_ACCESS_KEY}
+      AWS_SECRET_KEY: ${AWS_SECRET_KEY}
+      AWS_REGION: ${AWS_REGION}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME}
+      S3_BASE_URL: ${S3_BASE_URL}
+      # 복약 인증 사진 등 비공개 경로 서명 주소의 유효 시간. 같은 주소를 절반 동안 재사용한다 (LLD-0194)
+      S3_PRIVATE_READ_URL_TTL: ${S3_PRIVATE_READ_URL_TTL:-10m}
+      # 프로필과 앨범을 공개 주소로 줄지(true), 서명 주소로 줄지(false)와 그 유효 시간 (LLD-0232)
+      S3_MEDIA_PUBLIC_READ: ${S3_MEDIA_PUBLIC_READ:-true}
+      S3_MEDIA_READ_URL_TTL: ${S3_MEDIA_READ_URL_TTL:-48h}
+
+      # FCM (공통)
+      FIREBASE_CONFIG_PATH: ${FIREBASE_CONFIG_PATH:-file:/run/secrets/firebase-service-account.json}
+      # 서비스 계정 키(FIREBASE_CREDENTIALS_FILE)와 같은 Firebase 프로젝트여야 한다. 다르면 FCM이 403으로 거부한다.
+      FIREBASE_MESSAGING_URL: ${FIREBASE_MESSAGING_URL:-https://fcm.googleapis.com/v1/projects/widu-87c96/messages:send}
+
+      # SMS (공통)
+      COOLSMS_API_KEY: ${COOLSMS_API_KEY}
+      COOLSMS_API_SECRET: ${COOLSMS_API_SECRET}
+      COOLSMS_PHONE: ${COOLSMS_PHONE}
+      COOLSMS_VERIFICATION_CODE_LENGTH: ${COOLSMS_VERIFICATION_CODE_LENGTH}
+      COOLSMS_VERIFICATION_CODE_TTL: ${COOLSMS_VERIFICATION_CODE_TTL}
+
+      # Payment (공통)
+      PAYMENT_SECRET_KEY: ${PAYMENT_SECRET_KEY}
+
+      # Medicine API (공통)
+      MEDICINE_API_SERVICE_KEY: ${MEDICINE_API_KEY}
+
+      # Juso API (공통)
+      JUSO_CONFM_KEY: ${JUSO_CONFM_KEY}
+
+      # Kakao Geocoding (로그인용 키와 분리)
+      KAKAO_GEOCODING_API_KEY: ${KAKAO_GEOCODING_API_KEY}
+
+      # Admin (공통)
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+
+      # Swagger (공통)
+      SWAGGER_VERSION: ${SWAGGER_VERSION}
+      SWAGGER_URL: ${SWAGGER_URL}
+
+      # FFmpeg (공통)
+      FFMPEG_PATH: ${FFMPEG_PATH}
+      FFPROBE_PATH: ${FFPROBE_PATH}
+
+      # AI Server (공통)
+      AI_SERVER_URL: ${AI_SERVER_URL:-http://widyu-ai:5000}
+
+      # 센서 원문을 DB에 잠시 두었다가 묶어 S3에 올리기 (LLD-0228). 켜기 전 할 일은 LLD-0228 9절.
+      SENSOR_RAW_BUNDLE_ENABLED: ${SENSOR_RAW_BUNDLE_ENABLED:-false}
+
+      # 위급 후속 설문과 응답 보상 (LLD-0180). .env에 없으면 꺼진다.
+      SENSOR_FOLLOWUP_ENABLED: ${SENSOR_FOLLOWUP_ENABLED:-false}
+      SENSOR_FOLLOWUP_REWARD_ENABLED: ${SENSOR_FOLLOWUP_REWARD_ENABLED:-false}
+      # 어르신 설문 닫기 허용 (LLD-0209). 실증 기간은 false, 정식 배포 때 true.
+      SENSOR_FOLLOWUP_CLOSE_ALLOWED: ${SENSOR_FOLLOWUP_CLOSE_ALLOWED:-false}
+
+      # 서버마다 정하는 정리, 판정 설정(#1265). 값 없는 키는 셸이나 .env에 값이 있을 때만 넘기고, 없으면 넘기지 않아
+      # application*.yml 기본값이 그대로 쓰인다. 기본값은 yml 한 곳에만 둔다. .env에 `KEY=`처럼 빈 값을 두면 빈 문자열이 넘어가 기본값을 덮는다.
+      # 보관 기간 정리(LLD-0136), 탈퇴 자료 삭제(LLD-0187)
+      RETENTION_PURGE_ENABLED:
+      RETENTION_PURGE_DRY_RUN:
+      RETENTION_PURGE_MAX_ROWS_PER_TABLE:
+      RETENTION_PURGE_CRON:
+      RETENTION_WITHDRAWAL_PURGE_ENABLED:
+      RETENTION_WITHDRAWAL_PURGE_CRON:
+      # 심박 판정(ADR-0035, LLD-0126, LLD-0138, LLD-0208)
+      SENSOR_HEART_AI_DECIDER_ID:
+      SENSOR_HEART_AI_DECIDER_VERSION:
+      SENSOR_HEART_AI_WEAR_GATE_ENABLED:
+      SENSOR_HEART_AI_ACTIVITY_CONTEXT_ENABLED:
+      AI_BASELINE_SYNC_ENABLED:
+      SENSOR_ACTIVITY_RECOVERY_SEC:
+      # 본인확인 선행(LLD-0070, LLD-0085)
+      SENSOR_INCIDENT_SELF_CHECK_FIRST:
+      SENSOR_INCIDENT_SELF_CHECK_SEC:
+      SENSOR_INCIDENT_PROMPT_WAIT_SEC:
+      SENSOR_INCIDENT_TIMEOUT_POLL_MS:
+      SENSOR_INCIDENT_SITUATION_WINDOW_MIN:
+      # 넘어짐 판정(LLD-0051, LLD-0221). 판정 주소가 비어 있으면 AI_SERVER_URL로 부른다.
+      SENSOR_FALL_AI_ENABLED:
+      SENSOR_FALL_AI_URL:
+      SENSOR_FALL_AI_PATH:
+      SENSOR_FALL_AI_WINDOW_BEFORE_SEC:
+      SENSOR_FALL_AI_WINDOW_AFTER_SEC:
+      SENSOR_FALL_AI_WAIT_MAX_SEC:
+      SENSOR_FALL_AI_LATE_SEC:
+      SENSOR_FALL_AI_SERVER_DECIDER_ID:
+      SENSOR_FALL_AI_SERVER_DECIDER_VERSION:
+      # 새 심박 판정 서버 ver3로 원값 묶음 보내기(#1263). 주소가 비어 있으면 보내지 않는다. 컨테이너가 없는 서버에서
+      # 실패가 반복되지 않도록 주소에 기본값을 두지 않는다. ver3를 켜려면 서버 .env에 STAGE0_IMAGE와
+      # AI_STAGE0_URL=http://widyu-stage0:5000을 함께 넣는다.
+      AI_STAGE0_URL:
+      AI_STAGE0_WAIT:
+      AI_STAGE0_INTERVAL:
+
+    volumes:
+      - app_logs:/app/logs
+    secrets:
+      - source: firebase-service-account
+        target: firebase-service-account.json
+    networks:
+      - widyu-network
+    # healthcheck:
+    #   test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/actuator/health"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 10
+    #   start_period: 120s
+
+  # Redis Cache (공통)
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", "if [ -n \"$$REDIS_PASSWORD\" ]; then exec redis-server --requirepass \"$$REDIS_PASSWORD\" --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes; fi; exec redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - widyu-network
+    healthcheck:
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping; else redis-cli ping; fi | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # AI Server (심박수 이상치 판별)
+  widyu-ai:
+    # 판정 서버 이미지는 서버 .env의 WIDYU_AI_IMAGE로 바꾼다(새 판은 커밋 번호 태그로 올린다). 값이 없으면 지금 이미지다.
+    # 되돌릴 때는 WIDYU_AI_IMAGE 줄을 지우거나 옛 이미지를 digest로 적는다(ryuchanghoon/widyu-ai-ver7@sha256:...).
+    image: ${WIDYU_AI_IMAGE:-ryuchanghoon/widyu-ai-ver7:latest}
+    container_name: widyu-ai
+    restart: unless-stopped
+    networks:
+      - widyu-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 5000), 2).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # 새 심박 판정 서버 ver3(WIDYU-ai HearRate_ver3, #1265). 서버 .env에 STAGE0_IMAGE(판 태그까지)가 있어야 뜬다.
+  # profile이 켜지지 않으면 기존 up 명령은 이 서비스를 만들지 않는다. 판정 상태(본인 기준 7일 치)와 기록은 stage0_data에 남는다.
+  # 이미지 변수 없이 profile만 켜면(COMPOSE_PROFILES=stage0) 프로젝트 전체가 invalid가 되므로 profile을 .env에 넣지 않는다.
+  widyu-stage0:
+    image: ${STAGE0_IMAGE:-}
+    container_name: widyu-stage0
+    profiles:
+      - stage0
+    restart: unless-stopped
+    # docker stop의 SIGTERM에 모든 회원 상태를 저장하고 끝난다(ver3 README 「배포와 운영」의 stop -t 30).
+    stop_grace_period: 30s
+    volumes:
+      - stage0_data:/data
+    networks:
+      - widyu-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # Nginx Reverse Proxy (공통)
+  nginx:
+    image: nginx:1.30.7-alpine
+    restart: unless-stopped
+    ports:
+      - "${NGINX_HTTP_PORT}:80"
+      - "${NGINX_HTTPS_PORT}:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./admin/dist:/usr/share/nginx/admin:ro
+      - nginx_logs:/var/log/nginx
+      - certbot_webroot:/var/www/certbot:ro
+      - certbot_certs:/etc/letsencrypt:ro
+    networks:
+      - widyu-network
+    depends_on:
+      - widyu-api
+    # healthcheck:
+    #   test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/actuator/health"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
+
+  # Certbot (필요할 때만 docker compose run으로 실행)
+  certbot:
+    image: certbot/certbot:latest
+    volumes:
+      - certbot_webroot:/var/www/certbot
+      - certbot_certs:/etc/letsencrypt
+    networks:
+      - widyu-network
+    profiles:
+      - manual  # 자동 시작 방지
+
+  # Node Exporter (호스트 시스템 메트릭)
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: widyu-node-exporter
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9100:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    networks:
+      - widyu-network
+
+  # Prometheus (메트릭 수집)
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: widyu-prometheus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    networks:
+      - widyu-network
+
+  # Grafana (시각화 대시보드)
+  grafana:
+    image: grafana/grafana:latest
+    container_name: widyu-grafana
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SECURITY_COOKIE_SECURE: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      GRAFANA_EXTERNAL_URL: ${GRAFANA_EXTERNAL_URL:-http://localhost:3000}
+      GF_SERVER_ROOT_URL: ${GRAFANA_EXTERNAL_URL:-http://localhost:3000}/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+    networks:
+      - widyu-network
+    depends_on:
+      - prometheus
+      - loki
+
+  # Loki (로그 저장소)
+  loki:
+    image: grafana/loki:latest
+    container_name: widyu-loki
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./monitoring/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - widyu-network
+
+  # Promtail (로그 수집기)
+  promtail:
+    image: grafana/promtail:latest
+    container_name: widyu-promtail
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - app_logs:/var/log/widyu:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: -config.file=/etc/promtail/config.yml
+    networks:
+      - widyu-network
+    depends_on:
+      - loki
+
+networks:
+  widyu-network:
+    driver: bridge
+
+volumes:
+  redis_data:
+  stage0_data:
+  app_logs:
+  nginx_logs:
+  certbot_webroot:
+  certbot_certs:
+
+  prometheus_data:
+  grafana_data:
+  loki_data:
+
+secrets:
+  firebase-service-account:
+    file: ${FIREBASE_CREDENTIALS_FILE}

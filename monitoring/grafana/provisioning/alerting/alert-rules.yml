@@ -1,0 +1,642 @@
+apiVersion: 1
+
+# 개발 서버 에러 알림 (LLD-0084). 규칙 레이블 kind로 alert-relay가 Discord 메시지 모양을 고른다.
+# LogQL regexp는 패턴이 맞지 않는 줄을 거르지 않으므로, 줄 필터로 형식을 맞추고 `| <label> != ""`로 빈 레이블 줄을 버린다.
+# 레이블 조합이 곧 알림 인스턴스다. traceId·회원 ID·메시지처럼 요청마다 다른 값은 레이블로 두지 않고 relay가 Loki에서 대표 로그로 채운다.
+groups:
+  - orgId: 1
+    name: widyu-development-errors
+    folder: WIDYU Development
+    interval: 1m
+    rules:
+      - uid: widyu-development-api-exception
+        title: DEV API 실패
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "API 요청이 서버 오류로 실패했습니다."
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: api
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum by (api, method, path, exceptionType) (count_over_time({service="widyu-api-dev", environment="dev"} |= " ERROR traceId=" |= "[EXCEPTION]" | regexp "\\[EXCEPTION\\] Time=[^ ]+ Api=(?P<api>.+?) Method=(?P<method>[A-Z]+) Path=(?P<path>[^ ]+) Actor=[^ ]+ Target=[^ ]+ ExceptionType=(?:[^ ]*\\.)?(?P<exceptionType>[^ .]+) " | api != "" [1m]))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-websocket-failure
+        title: DEV WebSocket 실패
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "WebSocket 메시지 처리가 서버 오류로 실패했습니다."
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: ws
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum by (api, destination, exceptionType) (count_over_time({service="widyu-api-dev", environment="dev"} |= " ERROR traceId=" |= "[WS_EXCEPTION]" | regexp "\\[WS_EXCEPTION\\] Api=(?P<api>[^ ]+) Destination=(?P<destination>[^ ]+) Actor=[^ ]+ ExceptionType=(?:[^ ]*\\.)?(?P<exceptionType>[^ .]+) " | api != "" [1m]))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-scheduler-failure
+        title: DEV 스케줄러 실패
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "스케줄러 작업이 실패했습니다."
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: scheduler
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum by (task, logger, exceptionType) (count_over_time({service="widyu-api-dev", environment="dev"} |~ " ERROR traceId=none \\[scheduling-" | regexp "\\[scheduling-[0-9]+\\] (?P<logger>[^ ]+) - (?:\\[SCHEDULER\\] Task=(?P<task>[^ ]+) ExceptionType=(?P<exceptionType>[^ ]+) )?" | logger != "" [1m]))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-push-failure
+        title: DEV 푸시 발송 실패
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "푸시 알림을 끝내 보내지 못했습니다."
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: push
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum by (type, emergency, reason) (count_over_time({service="widyu-api-dev", environment="dev"} |= " ERROR traceId=" |= "[FCM_FAILED]" | regexp "\\[FCM_FAILED\\] Type=(?P<type>[^ ]+) Emergency=(?P<emergency>[^ ]+) .* Reason=(?P<reason>[^ ]+)" | type != "" [1m]))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-api-error
+        title: DEV 기타 ERROR
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "분류되지 않은 ERROR 로그가 발생했습니다."
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: error
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum by (logger) (count_over_time({service="widyu-api-dev", environment="dev"} |= " ERROR traceId=" !~ "\\[EXCEPTION\\]|\\[WS_EXCEPTION\\]|\\[FCM_FAILED\\]|\\[scheduling-|SqlExceptionHelper - Duplicate entry" | regexp "ERROR traceId=[^ ]+ \\[[^\\]]*\\] (?P<logger>[^ ]+) - " | logger != "" [1m]))'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+
+  # 오류 로그 없이 생기는 이상(LLD-0213). Prometheus 지표로 판단하고 kind=metric으로 보낸다.
+  # relay는 로그를 다시 조회하지 않고 annotations와 webhook의 values.B(현재 값)로 메시지를 만든다. AI 분석은 붙이지 않는다.
+  # 기준값은 2026-11-24~12-01 지표로 정했다: 5분 평균 응답 최대 0.50초, 상태별 10분 4xx 최대 16건, 30분 요청 최소 459건, 배포 중 다운 최대 약 2분.
+  - orgId: 1
+    name: widyu-development-anomalies
+    folder: WIDYU Development
+    interval: 1m
+    rules:
+      - uid: widyu-development-app-down
+        title: DEV 앱 응답 없음
+        condition: C
+        # 수집 대상 자체가 사라져도 알린다.
+        noDataState: Alerting
+        execErrState: Error
+        # 배포 중 재시작(최대 약 2분)은 배포 알림(LLD-0112)이 맡으므로 5분 지속될 때만 알린다.
+        for: 5m
+        annotations:
+          summary: "앱이 5분 넘게 응답하지 않습니다"
+          description: "Prometheus가 widyu-api의 지표를 가져오지 못하고 있습니다. 컨테이너가 죽었거나 재시작을 반복하고 있을 수 있습니다. `docker ps`와 `docker logs widyu-api-dev`를 확인하세요."
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: app-down
+          severity: critical
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'max(up{job="widyu-api"})'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [1]
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-no-traffic
+        title: DEV 요청 끊김
+        condition: C
+        # 앱이 내려가 있으면 `and on() up == 1`로 값이 비어 이 규칙은 조용하고, 앱 응답 없음 규칙만 알린다.
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "앱은 살아 있는데 요청이 거의 들어오지 않습니다"
+          description: "최근 30분 HTTP 요청이 100건 미만입니다(평소 약 500건). 앱이나 기기가 다른 서버를 보고 있거나, nginx, 인증서, DNS 문제일 수 있습니다."
+          unit: "건 / 30분"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: no-traffic
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(increase(http_server_requests_seconds_count{job="widyu-api", status!="101"}[30m])) and on() max(up{job="widyu-api"}) == 1'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [100]
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-client-error-surge
+        title: DEV 4xx 급증
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "4xx 응답이 갑자기 늘었습니다"
+          description: "최근 10분 같은 상태 코드의 4xx가 30건을 넘었습니다(평소 최대 16건). 401이면 토큰이나 인증 설정, 400이면 앱과 서버의 요청 형식 불일치를 먼저 보세요."
+          unit: "건 / 10분"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: client-error-surge
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum by (status) (increase(http_server_requests_seconds_count{job="widyu-api", status=~"4.."}[10m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [30]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      - uid: widyu-development-slow-responses
+        title: DEV 응답 지연
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "평균 응답 시간이 1초를 넘었습니다"
+          description: "최근 5분 HTTP 평균 응답 시간이 5분 넘게 1초를 넘고 있습니다(평소 최대 0.5초). DB 커넥션 풀, 느린 쿼리, 외부 API 지연을 먼저 보세요."
+          unit: "초"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: slow-responses
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(rate(http_server_requests_seconds_sum{job="widyu-api", status!="101"}[5m])) / sum(rate(http_server_requests_seconds_count{job="widyu-api", status!="101"}[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [1]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+      # 심박 판정 서버(/api/hr) 호출 실패와 시간 초과(LLD-0222). 묶음 경로는 한 번 실패하면 남은 표본을 판정 없이 저장해 위급 알림이 멈춘다.
+      # 비율이 아니라 실패 수로 본다. 호출이 없는 시간에는 0이거나 시계열이 없어(재배포 직후 등) noDataState OK로 조용하다.
+      # 2분 창이 5분 내내 참이어야 하므로 한 번의 실패로는 울리지 않는다. 한 번의 실패는 「DEV 기타 ERROR」가 알린다.
+      # 기준: 2026-12-12 조회 최근 7일 성공 약 32,656건, 실패 0건. 이 규칙은 그 7일 동안 한 번도 울리지 않았을 값이다.
+      - uid: widyu-development-heart-ai-failing
+        title: DEV 심박 판정 서버 호출 실패
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "심박 판정 서버 호출이 계속 실패합니다"
+          description: "5분 넘게 심박 판정 서버(/api/hr) 호출의 실패나 시간 초과가 되풀이되고 있습니다. 호출이 실패한 묶음은 남은 심박의 위급 판정을 건너뜁니다. `docker ps --filter name=widyu-ai`로 판정 서버 컨테이너 상태를, 대시보드에서 「AI 서버 호출 실패」(통신 실패, 시간 초과)와 「AI 서버 응답 처리 실패」(응답 계약 위반) 로그를 확인하세요."
+          unit: "건 / 2분"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: heart-ai-failing
+          severity: critical
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(increase(heart_ai_request_seconds_count{job="widyu-api", outcome=~"error|timeout"}[2m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+
+      # 임시 보관한 센서 원문의 S3 올리기 정체(LLD-0228). 정상이면 둘 다 약 5분 이하다. 30분이면 여섯 주기를 놓친 것이다.
+      # 임시 보관을 꺼도 올리기 작업은 돌아 idle은 5분 안팎으로 유지된다. 서버가 꺼져 시계열이 없으면 조용하다(up 규칙이 알린다).
+      - uid: widyu-development-sensor-raw-stuck
+        title: DEV 센서 원문 묶음 올리기 멈춤
+        condition: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "센서 원문이 S3로 옮겨지지 않고 있습니다"
+          description: "DB에 임시 보관한 센서 원문이 30분 넘게 S3로 올라가지 않았거나 올리기 작업이 30분 넘게 끝나지 않았습니다. 수신은 계속되고 원문이 DB에 쌓입니다. S3 상태와 「센서 원문 묶음 S3 올리기 실패」 로그, DB 디스크 여유를 확인하세요."
+          unit: "초"
+          grafana_url: "{{ externalURL }}d/widyu-development-errors"
+        labels:
+          environment: dev
+          service: widyu-api-dev
+          kind: metric
+          anomaly: sensor-raw-stuck
+          severity: critical
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'max({__name__=~"sensor_raw_staged_oldest_age_seconds|sensor_raw_bundle_idle_seconds", job="widyu-api"})'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: B
+              refId: C
+              type: threshold
+              conditions:
+                - evaluator:
+                    params: [1800]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    params: []
+                    type: last
+                  type: query

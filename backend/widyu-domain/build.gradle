@@ -1,0 +1,38 @@
+plugins {
+    id 'java-library'
+}
+
+group = 'widyu.com'
+version = '0.0.1-SNAPSHOT'
+description = 'widyu-domain'
+
+configurations {
+    compileOnly {
+        extendsFrom annotationProcessor
+    }
+}
+
+dependencies {
+    api 'org.springframework.boot:spring-boot-starter-data-jpa'
+    api 'org.springframework.boot:spring-boot-starter-data-redis'
+    api 'org.springframework.boot:spring-boot-starter-web'
+    compileOnly 'org.projectlombok:lombok'
+    annotationProcessor 'org.projectlombok:lombok'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    // @RedisHash 엔티티를 파라미터가 있는 생성자로 역직렬화할 때 파라미터 이름이 필요하다.
+    // widyu-api는 Spring Boot 플러그인이 -parameters를 자동 적용하지만, 이 모듈(java-library)은 직접 지정한다.
+    options.compilerArgs.add('-parameters')
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+jar {
+    enabled = true
+    archiveClassifier = ''
+}

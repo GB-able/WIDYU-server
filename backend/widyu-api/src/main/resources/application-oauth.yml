@@ -1,0 +1,30 @@
+oauth:
+  state:
+    length: ${OAUTH_STATE_LENGTH:20}
+    ttl: ${OAUTH_STATE_TTL:300}
+  naver:
+    client-id: ${OAUTH_NAVER_CLIENT_ID}
+    client-secret: ${OAUTH_NAVER_CLIENT_SECRET}
+    redirect-uri: ${OAUTH_NAVER_REDIRECT_URI}
+  kakao:
+    client-id: ${OAUTH_KAKAO_CLIENT_ID}
+    redirect-uri: ${OAUTH_KAKAO_REDIRECT_URI}
+    # 우리 카카오 앱 ID. 다른 앱에서 발급된 액세스 토큰을 거부한다. 비어 있으면 기동하지 않는다
+    app-id: ${OAUTH_KAKAO_APP_ID:}
+  apple:
+    ios-client-id: ${OAUTH_APPLE_IOS_CLIENT_ID}
+    android-client-id: ${OAUTH_APPLE_ANDROID_CLIENT_ID}
+    team-id: ${OAUTH_APPLE_TEAM_ID}
+    key-id: ${OAUTH_APPLE_KEY_ID}
+    private-key: ${OAUTH_APPLE_PRIVATE_KEY}
+    redirect-uri: ${OAUTH_APPLE_REDIRECT_URI}
+
+  callback:
+    package-name: ${OAUTH_ANDROID_PACKAGE}
+    schemes:
+      apple: ${OAUTH_ANDROID_SCHEME_APPLE}
+
+kakao:
+  geocoding:
+    url: https://dapi.kakao.com
+    api-key: ${KAKAO_GEOCODING_API_KEY}

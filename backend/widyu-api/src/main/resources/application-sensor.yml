@@ -1,0 +1,114 @@
+# Raw Sensor Batch Configuration (LLD-0041, LLD-0046)
+sensor:
+  # 원문 바이트 상한. 50Hz 1초 배치가 2KB 안팎이라 32KB면 충격 보강 배치까지 들어간다.
+  max-payload-bytes: ${SENSOR_MAX_PAYLOAD_BYTES:32768}
+  # 워치에 내려보내는 수집 설정. collection_mode는 열린 회차가 있으면 그 회차를 따르고,
+  # 없으면 default-collection-mode를 쓴다(#989). 운영은 product, 개발 서버는 research.
+  config:
+    gyro-mode: ${SENSOR_GYRO_MODE:continuous}
+    acc-fs-hz: ${SENSOR_ACC_FS_HZ:50}
+    batch-sec: 1
+    impact-threshold-g: 1.8
+    backfill-before-sec: 2
+    backfill-after-sec: 10
+    hr-upload-sec: 1
+    location-move-sec: 5
+    location-keepalive-sec: 60
+    heartbeat-sec: 60
+    # 워치가 설정을 다시 읽을 권고 주기. 실제 주기는 앱 정책이다(FE F9).
+    refresh-sec: 60
+    default-collection-mode: ${SENSOR_DEFAULT_COLLECTION_MODE:product}
+    # 기압(LLD-0212). 낙상 때 손목 높이 변화를 본다(1 hPa ≈ 8 m). 묶음 주기는 batch-sec를 따른다.
+    baro-enabled: ${SENSOR_BARO_ENABLED:true}
+    baro-fs-hz: ${SENSOR_BARO_FS_HZ:10}
+
+  # 원문을 DB에 잠시 두었다가 5분마다 묶어 압축해 S3에 올린다(LLD-0228). 끄면 묶음마다 S3 객체를 하나씩 올린다.
+  # 켜기 전에 MySQL binlog 설정을 확인한다(LLD-0228 9절). 읽기, 삭제, 남은 원문 올리기는 꺼도 동작한다.
+  raw-bundle:
+    enabled: ${SENSOR_RAW_BUNDLE_ENABLED:false}
+
+  # 회차 내보내기(LLD-0050). 값 집합이 미정인 상수는 여기서 바꾼다.
+  export:
+    poll-delay-ms: ${SENSOR_EXPORT_POLL_DELAY_MS:5000}
+    # RUNNING 선점 뒤 프로세스가 죽으면 이 시간이 지난 잡을 다시 QUEUED로 돌린다.
+    running-timeout-ms: ${SENSOR_EXPORT_RUNNING_TIMEOUT_MS:900000}
+    presign-minutes: 15
+    server-build: ${SENSOR_EXPORT_SERVER_BUILD:unknown}
+    # 기대 샘플 간격(ms). expected_sample_count = 배정 구간 / 간격이며 자료가 없다고 줄이지 않는다(ADR-0032 결정 4).
+    expected-period-ms:
+      imu_watch: 20
+      imu_phone: 20
+      hr: 1000
+      location: 60000
+      heartbeat: 60000
+    # 이 공백을 넘으면 missing_intervals로 신고한다.
+    gap-threshold-ms:
+      imu_watch: 5000
+      imu_phone: 5000
+      hr: 5000
+      location: 120000
+      heartbeat: 120000
+    clock:
+      source-domain: DEVICE_MONOTONIC
+      target-domain: UTC_EPOCH_MS
+      transform: ANCHOR_PAIR
+      evidence-method: APP_REPORTED_ANCHOR
+    absent-reason-role-missing: NO_DEVICE_ASSIGNED
+    absent-reason-no-data: NO_DATA_IN_THIS_RUN
+
+  # 심박 판정기의 이름과 판. AI 응답에 없어 여기서 적는다. AI 이미지 태그와 손으로 맞춘다(ADR-0035).
+  heart-ai:
+    decider-id: ${SENSOR_HEART_AI_DECIDER_ID:widyu-ai-hr}
+    decider-version: ${SENSOR_HEART_AI_DECIDER_VERSION:ver7}
+    # 착용이 확실하지 않은 심박은 판정하지 않는다(LLD-0126). 앱 #109 실기기 확인 뒤 켠다.
+    wear-gate-enabled: ${SENSOR_HEART_AI_WEAR_GATE_ENABLED:false}
+    # 손목 움직임 활동 상태를 AI context로 보낸다(LLD-0138). 꺼져 있으면 지금처럼 UNKNOWN이다.
+    # 지금 AI는 REST가 오면 고정 기준(40 이하, 150 이상)을 꺼 쉬는 중 급락을 늦게 잡는다.
+    # AI가 「고정 기준은 어떤 상태에서도 유지」(노션 3-1)를 배포하고 ADR-0042 결정 4의 검증을 마치기 전에는 켜지 않는다.
+    activity-context-enabled: ${SENSOR_HEART_AI_ACTIVITY_CONTEXT_ENABLED:false}
+
+  # 손목 움직임 5초 구간 활동 상태(LLD-0138, ADR-0042 결정 6). 연구팀 후보 값이라 규칙 문서가 오면 바꾼다.
+  # 움직임 크기 = 구간 안 (가속도 벡터 크기 - 1g)의 표준편차(g). rest-max-g 미만 REST, active-min-g 이상 ACTIVE, 사이는 LOW.
+  activity:
+    window-sec: 5
+    # 50Hz면 구간당 250개다. 이보다 적은 구간은 상태를 정하지 않고 심박에 UNKNOWN이 붙는다.
+    min-window-samples: ${SENSOR_ACTIVITY_MIN_WINDOW_SAMPLES:125}
+    rest-max-g: ${SENSOR_ACTIVITY_REST_MAX_G:0.04}
+    active-min-g: ${SENSOR_ACTIVITY_ACTIVE_MIN_G:0.20}
+    # 마지막 ACTIVE 구간이 끝난 뒤 이 시간 안이면 REST·LOW 대신 RECOVERY다.
+    recovery-sec: ${SENSOR_ACTIVITY_RECOVERY_SEC:600}
+    # 이 시간 전후 위치가 모두 이 속도를 넘으면 IN_VEHICLE. 정확도가 이 값(m)보다 나쁜 위치는 보지 않는다.
+    vehicle-speed-kmh: ${SENSOR_ACTIVITY_VEHICLE_SPEED_KMH:20}
+    vehicle-sec: ${SENSOR_ACTIVITY_VEHICLE_SEC:60}
+    vehicle-max-accuracy-m: ${SENSOR_ACTIVITY_VEHICLE_MAX_ACCURACY_M:50}
+
+  # 본인확인 선행: 심박 위급 때 어르신 본인확인을 먼저 받고 무응답, 도움 요청일 때만 보호자에게 알린다(LLD-0070, #1087).
+  incident:
+    self-check-sec: ${SENSOR_INCIDENT_SELF_CHECK_SEC:60}
+    timeout-poll-ms: ${SENSOR_INCIDENT_TIMEOUT_POLL_MS:5000}
+    self-check-first: ${SENSOR_INCIDENT_SELF_CHECK_FIRST:true}
+    situation-window-min: ${SENSOR_INCIDENT_SITUATION_WINDOW_MIN:5}
+    # 확인 화면 수신 완료가 이 시간 안에 없으면 무응답으로 본다(LLD-0085).
+    prompt-wait-sec: ${SENSOR_INCIDENT_PROMPT_WAIT_SEC:90}
+
+  followup:
+    enabled: ${SENSOR_FOLLOWUP_ENABLED:false}
+    reward-enabled: ${SENSOR_FOLLOWUP_REWARD_ENABLED:false}
+    # 어르신이 설문을 닫을 수 있는지. 실증 기간에는 false(닫기 막음), 정식 배포 때 true. 카드 응답 closeAllowed로 내려간다(LLD-0209).
+    close-allowed: ${SENSOR_FOLLOWUP_CLOSE_ALLOWED:false}
+
+  # 넘어짐 판정(LLD-0221). 켜면 워치 가속에서 충격을 찾고, 충격 15초 뒤(충격 뒤 10초 가속이 아직이면 최대 60초 뒤) 한 번 부른다.
+  fall-ai:
+    enabled: ${SENSOR_FALL_AI_ENABLED:false}
+    # 비우면 심박 판정과 같은 ai.server.url로 부른다. ver3 서버로 옮길 때 그 주소를 준다.
+    url: ${SENSOR_FALL_AI_URL:}
+    path: ${SENSOR_FALL_AI_PATH:/api/fall}
+    # 창 = [충격 첫 초 - before, 가장 센 초 + after]. 판정 서버의 앞 5분 걸음 칸이 첫 초 앞 300초를 본다.
+    window-before-sec: ${SENSOR_FALL_AI_WINDOW_BEFORE_SEC:300}
+    window-after-sec: ${SENSOR_FALL_AI_WINDOW_AFTER_SEC:15}
+    # 충격 뒤 10초 가속을 가장 센 초부터 이만큼 기다리고, 지나면 있는 자료로 부른다.
+    wait-max-sec: ${SENSOR_FALL_AI_WAIT_MAX_SEC:60}
+    # 가장 센 초에서 이만큼 지나서야 부를 수 있는 사건(늦게 도착한 충격 등)은 부르지 않는다.
+    late-sec: ${SENSOR_FALL_AI_LATE_SEC:300}
+    server-decider-id: ${SENSOR_FALL_AI_SERVER_DECIDER_ID:widyu-server}
+    server-decider-version: ${SENSOR_FALL_AI_SERVER_DECIDER_VERSION:abstain-v1}
