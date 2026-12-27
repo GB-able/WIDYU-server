@@ -62,7 +62,7 @@ Gradle 잠금 파일이 없어 소스만 검사하면 백엔드 라이브러리�
 
 ## 5. 라이브러리 갱신
 
-Dependabot이 매주 월요일 9시에 gradle, npm(admin), docker, github-actions별로 PR을 하나씩, 많아도 4개 연다. 큰 버전 갱신은 코드 수정이 따르므로 열지 않는다. Spring Cloud는 부 버전(릴리스 트레인)이 바뀌면 짝인 Spring Boot도 바뀌므로 패치만 받는다(LLD-0239). github-actions는 저장소가 `v4` 같은 큰 버전 태그를 써서 큰 버전도 연다.
+Dependabot이 매주 월요일 9시에 gradle, npm(admin), docker, github-actions별로 PR을 하나씩, 많아도 4개 연다. 큰 버전 갱신은 코드 수정이 따르므로 열지 않는다. Spring Cloud는 부 버전(릴리스 트레인)이 바뀌면 짝인 Spring Boot도 바뀌므로 패치만 받는다(LLD-0239). AWS SDK는 앱의 직접 올리기를 개발 서버에서 확인할 때까지 임시로 뺀다(#1349). github-actions는 저장소가 `v4` 같은 큰 버전 태그를 써서 큰 버전도 연다.
 
 ## 6. 선택과 버린 대안
 
