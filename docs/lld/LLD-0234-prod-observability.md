@@ -4,8 +4,8 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 상태 | Review (구현 #1315) |
-| Issue | #1315 |
+| 상태 | Review (구현 #1315, 대시보드와 RDS 지표 #1359) |
+| Issue | #1315, #1359 |
 | 관련 ADR | [ADR-0023](../adr/ADR-0023-production-single-container-deployment.md)(단일 컨테이너 배포), [ADR-0024](../adr/ADR-0024-development-observability-stack.md)(관측 스택) |
 | 작성자 | Claude |
 | 작성일 | 2026-12-26 |
@@ -26,7 +26,7 @@
 - Java 변경, 개발 서버 구성
 - Nginx 헤더, Docker 네트워크 대역(#1316)
 - 개발 서버의 alert-relay와 AI 분석
-- 서버 전체가 멈춘 것을 아는 외부 감시, RDS 지표, CPU 크레딧의 정확한 값(9절)
+- 서버 전체가 멈춘 것을 아는 외부 감시, CPU 크레딧의 정확한 값(9절)
 
 ## 3. 개발 서버와 운영의 대조
 
@@ -41,7 +41,7 @@
 | Prometheus 보존 | 기본값 15일, 크기 상한 없음 | 같음 | 있음 | 30일, 2GB 중 먼저 닿는 쪽 |
 | 알림 규칙 | 10개 | 없음 | 없음 | 운영 규칙 21개(5절) |
 | 알림 수신 | Grafana → alert-relay → Discord | 없음 | 없음 | Grafana → Discord. `DISCORD_WEBHOOK_URL` 필수 |
-| Grafana 대시보드 | 개발 로그용 1개 | 같은 파일(개발 로그만 조회해 빈 화면) | 다름 | 올리지 않음. Explore와 알림 화면을 쓴다 |
+| Grafana 대시보드 | 개발 로그용 1개 | 같은 파일(개발 로그만 조회해 빈 화면) | 다름 | 개발용은 올리지 않음. 운영용은 #1359에서 추가(11절) |
 | 컨테이너 로그 회전 | API, Redis, Nginx만 | API(50MB×5), Redis, Nginx만 | 일부 | 나머지 전부 10MB×3 |
 | 재시작 정책 | `unless-stopped` | API, Redis, Nginx `always`, 나머지 `unless-stopped` | 있음 | 그대로 |
 | healthcheck | API는 이미지 기본, Redis, 판정 서버 | API(90초 유예), Redis, 판정 서버 | 있음 | 그대로. 관측 스택은 배포 스크립트가 준비 상태를 확인한다 |
@@ -148,11 +148,15 @@ Grafana가 1분마다 규칙을 평가해 Discord로 보낸다. 규칙은 `monit
 - [ ] 10. 실제 운영 서버에서 디스크 지표(`mountpoint="/"`), Discord 수신, 타이머 실행을 확인한다. **미실행.** 로컬 Docker Desktop에는 `/` 디스크 지표가 없다.
 - [ ] 11. 「푸시 발송 키 사용 불가」 규칙이 운영 Grafana에서 오류 없이 평가된다. 로컬에서는 규칙 식을 promtool로 확인했다.
 
+- [x] 12. 운영과 같은 Grafana 13.4.0에서 대시보드가 첫 화면으로 열리고 모든 패널이 오류 없이 조회된다. 로컬에서 운영 지표와 로그를 읽어 확인했다.
+- [x] 13. CloudWatch 조회가 실패하거나 값이 없으면 RDS 지표 파일이 지워진다.
+- [ ] 14. 운영 서버에서 타이머가 서버 역할로 RDS 지표를 읽고 대시보드에 나온다. **미실행.**
+
 ## 9. 미결정 사항 (Open Questions)
 
 - [x] 1. 서버 전체가 멈추면 같은 서버의 Grafana도 멈춰 알림이 오지 않는다. GitHub Actions 예약 실행으로 서버 밖에서 확인한다([LLD-0237](LLD-0237-external-uptime-check.md)).
 - [ ] 2. 로그 보존 30일이 맞는가. 실제 하루 용량은 운영에서 재야 한다.
-- [ ] 3. RDS의 저장 공간, CPU, 연결 수는 CloudWatch 알림으로 따로 걸어야 한다.
+- [ ] 3. RDS의 저장 공간, CPU, 연결 수는 대시보드에서 볼 수 있지만(11절) 알림은 없다. 임계값을 정해 규칙을 더해야 한다.
 - [ ] 4. promtail 공식 이미지의 `latest`는 2026-03-25에 만든 3.6.8이고 그 뒤 새 판이 없다. 다른 수집기로 옮길 시점을 정해야 한다. 개발 서버도 같다.
 - [ ] 5. 힙 덤프 옵션(`HeapDumpPath=/app/logs`)은 볼륨이 root 소유라 실제로 파일을 쓰지 못한다. 쓰게 하면 디스크와 개인정보 보관 문제가 생기므로 이번에 바꾸지 않았다.
 
@@ -160,3 +164,18 @@ Grafana가 1분마다 규칙을 평가해 Discord로 보낸다. 규칙은 `monit
 
 - [Docker json-file 로그 드라이버](https://docs.docker.com/engine/logging/drivers/json-file/), [Grafana 알림 파일 설정](https://grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/file-provisioning/)
 - [LLD-0084](LLD-0084-discord-alert-ai-analysis.md), [LLD-0213](LLD-0213-dev-anomaly-alerts.md), [LLD-0222](LLD-0222-heart-ai-failure-alert.md)(개발 서버 알림), [LLD-0227](LLD-0227-prod-env-from-bitwarden.md)(배포 사전 검사)
+
+## 11. 대시보드와 RDS 지표 (#1359)
+
+`monitoring/grafana/dashboards-prod/`의 「WIDYU 운영 현황」 하나를 Grafana 첫 화면으로 띄운다. DB, API, 서버, 오류 로그를 담고, 그래프의 빨간 점선은 5절 알림의 임계값과 같다. DB CPU의 80%만 알림 없이 보기용으로 그었다. 파일로 관리하므로 화면에서 고친 내용은 저장되지 않는다.
+
+RDS의 CPU, 메모리, 저장 공간, 접속 수, 읽기와 쓰기 지연은 CloudWatch에만 있다. 서버의 타이머가 5분마다 `monitoring/rds/prod-rds-metrics.sh`로 읽어 `/var/lib/widyu-metrics/widyu_rds.prom`에 쓰고, 인증서 지표처럼 node-exporter가 읽는다.
+
+| 대안 | 기각 이유 |
+| --- | --- |
+| Grafana의 CloudWatch 데이터 소스에 서버 역할 사용 | 메타데이터 홉을 2로 늘려야 한다. 그러면 모든 컨테이너가 서버 역할의 자격 증명을 받을 수 있다 |
+| CloudWatch 데이터 소스에 IAM 사용자 키 사용 | 만료되지 않는 키를 Bitwarden과 서버에 하나 더 두게 된다 |
+
+- **권한**: 서버 역할에 `cloudwatch:GetMetricData` 하나를 더한다. 자원별로 좁힐 수 없는 작업이라 `Resource`는 `*`다.
+- **늦어지는 시간**: CloudWatch 도착 지연과 5분 간격 때문에 화면의 RDS 값은 몇 분 전 값이다. 급한 판단에는 API의 커넥션 지표를 먼저 본다.
+- **실패**: 조회가 실패하면 파일을 지운다. 그래프가 끊기고 위쪽 칸에 「자료 없음」이 나온다. 멈춘 옛 값을 정상으로 읽지 않게 하기 위해서다.

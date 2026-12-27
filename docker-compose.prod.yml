@@ -165,16 +165,18 @@ services:
     image: grafana/grafana:13.4.0
     container_name: widyu-grafana-prod
     volumes:
-      # 개발 서버용 대시보드는 개발 로그만 조회하므로 올리지 않는다.
+      # 개발 서버용 대시보드는 개발 로그만 조회하므로 운영용을 따로 올린다.
       !override
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./monitoring/grafana/alerting-prod:/etc/grafana/provisioning/alerting:ro
+      - ./monitoring/grafana/dashboards-prod:/etc/grafana/provisioning/dashboards:ro
     logging: *logging
     mem_limit: 512m
     environment:
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:?DISCORD_WEBHOOK_URL is required}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/production.json
   loki:
     image: grafana/loki:3.7.11
     container_name: widyu-loki-prod

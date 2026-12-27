@@ -111,6 +111,15 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      # RDS 지표를 5분마다 읽는 타이머가 쓴다(LLD-0234 11절). 이 작업은 자원별로 권한을 좁힐 수 없다.
+      Policies:
+        - PolicyName: read-metrics
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: cloudwatch:GetMetricData
+                Resource: "*"
 
   ServerInstanceProfile:
     Type: AWS::IAM::InstanceProfile
