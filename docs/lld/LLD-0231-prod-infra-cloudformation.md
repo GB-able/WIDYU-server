@@ -61,6 +61,7 @@
 | `ServerKeyName` | 없음 | 미리 만든 EC2 키 페어 |
 | `DbMasterPassword` | 없음 | 영문, 숫자, `_.~!#%^*+=-`로 16자 이상 41자 이하 |
 | `BudgetEmail` | 없음 | 알림을 받을 이메일 |
+| `BudgetExtraEmail` | 빈 값 | 예산 알림을 함께 받을 이메일 하나. 비우면 `BudgetEmail`로만 보낸다. 값을 바꾸면 `MonthlyBudget`이 교체된다 |
 | `ServerInstanceType` | `t4g.medium` | 부하 검증 뒤 올릴 때 `t4g.large`, `t4g.xlarge` |
 | `DbInstanceClass` | `db.t4g.small` | 올릴 때 `db.t4g.medium` |
 | `DbMaxStorageGb` | 500 | DB 자동 확장 상한. 요금은 늘어난 만큼만 낸다 |

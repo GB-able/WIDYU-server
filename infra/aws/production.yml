@@ -74,6 +74,12 @@ Parameters:
     AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"
     ConstraintDescription: Must be an email address.
     Description: Email address for budget alerts.
+  BudgetExtraEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|[^@ ]+@[^@ ]+[.][^@ ]+"
+    ConstraintDescription: Must be empty or an email address.
+    Description: Optional second email address for budget alerts. Leave empty to send only to BudgetEmail.
   BudgetMonthlyUsd:
     Type: Number
     Default: 150
@@ -88,6 +94,7 @@ Parameters:
 Conditions:
   DeploySsh: !Equals [!Ref EnableDeploySsh, "true"]
   DbInPrivateSubnets: !Equals [!Ref DbUsePrivateSubnets, "true"]
+  HasBudgetExtraEmail: !Not [!Equals [!Ref BudgetExtraEmail, ""]]
 
 Resources:
   # ---------- 서버 ----------
@@ -435,9 +442,13 @@ Resources:
         BudgetLimit: {Amount: !Ref BudgetMonthlyUsd, Unit: USD}
       NotificationsWithSubscribers:
         - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80}
-          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref BudgetEmail}
+            - !If [HasBudgetExtraEmail, {SubscriptionType: EMAIL, Address: !Ref BudgetExtraEmail}, !Ref "AWS::NoValue"]
         - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100}
-          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref BudgetEmail}
+            - !If [HasBudgetExtraEmail, {SubscriptionType: EMAIL, Address: !Ref BudgetExtraEmail}, !Ref "AWS::NoValue"]
 
 Outputs:
   ServerPublicIp:
