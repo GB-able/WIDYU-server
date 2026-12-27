@@ -67,6 +67,53 @@ class ProductionMonitoringTest(unittest.TestCase):
                 self.assertIn(text, rules)
                 self.assertIn(message, java)
 
+    def test_cpu_baseline_alert_ignores_missing_data(self):
+        rule = (ALERTING / "rules.yml").read_text().split("uid: widyu-prod-cpu-baseline")[1].split("- uid:")[0]
+        expr = " ".join(re.search(r"expr: >-\n(.*?)\n +- \{refId: C", rule, re.S).group(1).split())
+        threshold = float(re.search(r"type: gt, params: \[(\d+)\]", rule).group(1))
+
+        def series(cpu, mode, share, shape):
+            # 1분 간격. start는 이미 쌓인 카운터에서 이어지는 구간, reset은 0부터 다시 시작하는 구간이다.
+            step, value, parts = 60 * share, 50000, []
+            for kind, minutes in shape:
+                if kind == "gap":
+                    parts.append(f"_x{minutes}")
+                    value += step * minutes
+                    continue
+                if kind == "reset":
+                    value = 0
+                parts.append(f"{value:.4f}+{step:.4f}x{minutes - 1}")
+                value += step * minutes
+            return {"series": f'node_cpu_seconds_total{{job="node-exporter",cpu="{cpu}",mode="{mode}"}}',
+                    "values": " ".join(parts)}
+
+        # (상황, 실제 CPU, 24시간 자료의 모양, 기대하는 평균. None이면 판정하지 않는다)
+        cases = (
+            ("수집을 시작한 지 18시간", 3, [("gap", 361), ("start", 1080)], None),
+            ("수집을 시작한 지 22시간", 25, [("gap", 121), ("start", 1320)], 25),
+            ("24시간 내내 25%", 25, [("start", 1441)], 25),
+            ("Prometheus만 5시간 멈춤", 3, [("start", 600), ("gap", 300), ("start", 541)], 3),
+            ("서버를 5시간 끔", 3, [("start", 600), ("gap", 300), ("reset", 541)], None),
+            ("10분 재부팅, 낮은 CPU", 3, [("start", 600), ("gap", 10), ("reset", 831)], 3),
+            ("10분 재부팅, 높은 CPU", 25, [("start", 600), ("gap", 10), ("reset", 831)], 25),
+        )
+        image = self.config()["services"]["prometheus"]["image"]
+        tests = []
+        for name, used, shape, average in cases:
+            shares = {"idle": 0.99 - used / 100, "iowait": 0.01, "user": used / 100}
+            samples = [] if average is None else [{"labels": "{}", "value": average}]
+            tests.append({
+                "name": name, "interval": "1m",
+                "input_series": [series(cpu, mode, share, shape) for cpu in (0, 1) for mode, share in shares.items()],
+                "promql_expr_test": [
+                    {"expr": f"round({expr})", "eval_time": "24h", "exp_samples": samples},
+                    {"expr": f"round({expr}) > {threshold}", "eval_time": "24h", "exp_samples": samples if used > 20 else []}]})
+        result = subprocess.run(
+            ["docker", "run", "--rm", "-i", "--network", "none", "--entrypoint", "sh", image, "-c",
+             "cat > /tmp/test.yml && promtool test rules /tmp/test.yml"],
+            input=json.dumps({"tests": tests}), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_certificate_metric_names_match_the_renewal_script(self):
         script = (ROOT / "scripts/ssl/prod-cert.sh").read_text()
         rules = (ALERTING / "rules.yml").read_text()

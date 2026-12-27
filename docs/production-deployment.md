@@ -135,7 +135,7 @@ Prometheus, Grafana, Loki와 수집기 Node Exporter, Promtail을 기본 기동�
 {service=~"widyu-(api|nginx)-prod"} |= "<ID>"
 ```
 
-**알림**: Grafana가 규칙 21개를 평가해 Discord로 바로 보낸다. 조건과 임계값은 [LLD-0234 5절](lld/LLD-0234-prod-observability.md#5-알림)에 있다. 환경 파일의 `DISCORD_WEBHOOK_URL`은 필수이며 개발 서버와 다른 채널의 주소를 쓴다. 비거나 형식이 틀리면 배포가 컨테이너를 바꾸기 전에 실패한다. 첫 배포 뒤 Grafana의 Alerting → Contact points에서 시험 메시지를 보내 수신을 확인한다. 서버 전체가 멈추면 Grafana도 멈추므로 GitHub Actions의 `Uptime`이 서버 밖에서 약 5분 간격으로 상태를 확인하고, 상태가 바뀔 때만 배포 알림 채널로 알린다. 저장소 변수(production Environment가 아님) `UPTIME_HEALTH_URL`에 `https://운영도메인/actuator/health`를 넣어야 켜지고, 지우면 멈춘다. 예약 실행은 늦어지거나 빠질 수 있다([LLD-0237](lld/LLD-0237-external-uptime-check.md)). CPU 크레딧은 CloudWatch에서 본다.
+**알림**: Grafana가 규칙 21개를 평가해 Discord로 바로 보낸다. 조건과 임계값은 [LLD-0234 5절](lld/LLD-0234-prod-observability.md#5-알림)에 있다. 환경 파일의 `DISCORD_WEBHOOK_URL`은 필수이며 개발 서버와 다른 채널의 주소를 쓴다. 비거나 형식이 틀리면 배포가 컨테이너를 바꾸기 전에 실패한다. 첫 배포 뒤 Grafana의 Alerting → Contact points에서 시험 메시지를 보내 수신을 확인한다. 서버 전체가 멈추면 Grafana도 멈추므로 GitHub Actions의 `Uptime`이 서버 밖에서 약 5분 간격으로 상태를 확인하고, 상태가 바뀔 때만 배포 알림 채널로 알린다. 저장소 변수(production Environment가 아님) `UPTIME_HEALTH_URL`에 `https://운영도메인/actuator/health`를 넣어야 켜지고, 지우면 멈춘다. 예약 실행은 늦어지거나 빠질 수 있다([LLD-0237](lld/LLD-0237-external-uptime-check.md)). 「CPU 추가 요금 가능성」은 24시간 중 자료가 있는 시간이 90%(21.6시간)를 넘어야 판단하므로, 첫 배포 뒤나 서버를 2.4시간 넘게 껐다 켠 뒤 하루 가까이는 울리지 않는다. 그동안 CPU 크레딧은 CloudWatch에서 본다.
 
 **대시보드**: Grafana에 로그인하면 「WIDYU 운영 현황」이 첫 화면으로 열린다. 고치려면 `monitoring/grafana/dashboards-prod/json/production.json`을 바꿔 배포한다. RDS 칸은 서버의 5분 타이머가 채운다. 처음 한 번, 그리고 스크립트를 고친 뒤마다 배포가 끝난 서버에서 아래로 설치한다. 먼저 `infra/aws/production.yml`의 `read-metrics` 권한이 스택에 반영돼 있어야 한다.
 
