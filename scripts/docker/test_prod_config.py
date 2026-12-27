@@ -283,7 +283,8 @@ class ProductionComposeTest(unittest.TestCase):
                 config["services"]["widyu-api"]["environment"]["AUTH_PROXY_TRUSTEDCIDRS"] = value
                 validator.validate(config)
 
-    def run_prod_up_with_fakes(self, nginx_test_return=0, monitoring_return=0):
+    def run_prod_up_with_fakes(self, nginx_test_return=0, monitoring_return=0, pull_return=0,
+                               local_image="", image_tag="a" * 40):
         with tempfile.TemporaryDirectory() as directory:
             temporary = Path(directory)
             release_root = temporary / "release"
@@ -300,7 +301,9 @@ class ProductionComposeTest(unittest.TestCase):
             environment_file.write_text("")
             for command, body in {
                     "docker": "printf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\n"
-                              "case \"$*\" in *'nginx nginx -t'*) exit \"${FAKE_NGINX_TEST_RC:-0}\";; "
+                              "case \"$*\" in *' pull '*) exit \"$FAKE_PULL_RC\";; "
+                              "'image inspect '*) [[ \"${!#}\" = \"$FAKE_LOCAL_IMAGE\" ]] || exit 1; echo sha256:local;; "
+                              "*'nginx nginx -t'*) exit \"${FAKE_NGINX_TEST_RC:-0}\";; "
                               "*'node-exporter prometheus loki promtail grafana'*) exit \"${FAKE_MONITOR_RC:-0}\";; esac\n",
                     "curl": "printf 'curl %s\\n' \"$*\" >> \"$FAKE_LOG\"\n",
                     "flock": "exit 0\n",
@@ -312,9 +315,10 @@ class ProductionComposeTest(unittest.TestCase):
             environment = os.environ | {
                 "PATH": f"{bin_directory}:{os.environ['PATH']}", "FAKE_LOG": str(log_file),
                 "FAKE_NGINX_TEST_RC": str(nginx_test_return),
-                "FAKE_MONITOR_RC": str(monitoring_return), "PROD_ENV_FILE": str(environment_file),
+                "FAKE_MONITOR_RC": str(monitoring_return), "FAKE_PULL_RC": str(pull_return),
+                "FAKE_LOCAL_IMAGE": local_image, "PROD_ENV_FILE": str(environment_file),
                 "PROD_DEPLOY_LOCK_FILE": str(temporary / "deploy.lock"),
-                "DOCKER_IMAGE_NAME": "example/api", "IMAGE_TAG": "a" * 40,
+                "DOCKER_IMAGE_NAME": "example/api", "IMAGE_TAG": image_tag,
                 "PROD_DOMAIN": "prod.example.com",
             }
             result = subprocess.run(["bash", str(release_script)], cwd=release_root,
@@ -343,6 +347,26 @@ class ProductionComposeTest(unittest.TestCase):
         self.assertTrue(any("nginx nginx -t" in command for command in commands), commands)
         self.assertFalse(any("up -d --wait --wait-timeout 240 --no-build --no-deps widyu-api" in command
                              for command in commands))
+
+    def test_pull_failure_continues_only_with_the_same_image_on_the_server(self):
+        same = "example/api:" + "a" * 40
+        for pull_return, local_image, succeeds in (
+                (0, "", True), (1, same, True), (1, "", False),
+                (1, "example/api:" + "b" * 40, False), (1, "other/api:" + "a" * 40, False)):
+            with self.subTest(pull_return=pull_return, local_image=local_image):
+                result, commands = self.run_prod_up_with_fakes(pull_return=pull_return, local_image=local_image)
+                self.assertTrue(any(command.endswith(" pull widyu-api") for command in commands), commands)
+                self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+                self.assertEqual(any(" up " in command for command in commands), succeeds, commands)
+                self.assertEqual("WARNING: Image pull failed" in result.stderr, bool(pull_return and succeeds))
+                self.assertEqual(any(command.startswith("image inspect") for command in commands), bool(pull_return))
+
+    def test_moving_tag_is_rejected_before_any_docker_command(self):
+        result, commands = self.run_prod_up_with_fakes(
+            pull_return=1, local_image="example/api:latest", image_tag="latest")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(commands, [result.stderr])
+        self.assertIn("A full commit SHA is required.", result.stderr)
 
 
 if __name__ == "__main__":

@@ -37,7 +37,12 @@ if ! config_error=$("${compose[@]}" config --quiet 2>&1); then
 fi
 python3 scripts/docker/validate-prod.py "${compose[@]}"
 test -s admin/dist/index.html
-"${compose[@]}" pull widyu-api
+# 되돌릴 때는 이미지가 이미 서버에 있다. Docker Hub에 연결되지 않아도 같은 커밋 태그의 이미지가 있으면 계속한다(LLD-0234 7절).
+if ! "${compose[@]}" pull widyu-api; then
+  image_id=$(docker image inspect --format '{{.Id}}' "$DOCKER_IMAGE_NAME:$IMAGE_TAG") \
+    || { echo "Image pull failed and $IMAGE_TAG is not on this server." >&2; exit 1; }
+  echo "WARNING: Image pull failed; using the image already on this server: $IMAGE_TAG ($image_id)" >&2
+fi
 # Check certificates and the rendered proxy configuration before replacing a working API.
 "${compose[@]}" run --rm --no-deps --entrypoint sh certbot -c 'test -s "/etc/letsencrypt/live/$1/fullchain.pem" && test -s "/etc/letsencrypt/live/$1/privkey.pem"' sh "$PROD_DOMAIN"
 "${compose[@]}" run --rm --no-deps nginx nginx -t

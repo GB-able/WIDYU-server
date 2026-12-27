@@ -47,6 +47,7 @@ out/
 !admin/*.json
 !.well-known/assetlinks.json
 !monitoring/grafana/provisioning/dashboards/json/*.json
+!monitoring/grafana/dashboards-prod/json/*.json
 # 서버와 앱이 같이 보는 FCM 알림 계약(LLD-0198). 테스트가 코드와 비교하는 기준 파일이다.
 !docs/contracts/*.json
 
