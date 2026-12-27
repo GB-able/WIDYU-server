@@ -134,6 +134,8 @@ Grafana가 1분마다 규칙을 평가해 Discord로 보낸다. 규칙은 `monit
 
 직전 성공 기록이 없거나 컨테이너 상태를 읽지 못하면 아무것도 지우지 않는다. 볼륨 명령은 쓰지 않는다. 정리에 실패해도 배포는 성공이다.
 
+이전 릴리스로 되돌리는 것도 그 폴더의 `prod-up.sh`를 실행하는 배포라서 `.successful`에 다시 적힌다. 2026-12-27 운영에서 직전 버전으로 되돌렸다가 다시 올렸을 때 두 릴리스의 폴더와 이미지가 모두 남았다. 절차는 [운영 배포 문서](../production-deployment.md#장애-확인과-되돌리기)에 있다.
+
 ## 8. 인수조건 (Acceptance Criteria)
 
 - [x] 1. 운영 Compose로 띄운 API의 로그가 Loki에서 `{service="widyu-api-prod"}`로 조회된다. Docker 소켓은 연결하지 않는다.
