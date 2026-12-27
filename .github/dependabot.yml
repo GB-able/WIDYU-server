@@ -16,6 +16,10 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
+      # Spring Cloud는 트레인(2025.0, 2025.1)마다 짝인 Spring Boot가 다르다(LLD-0239).
+      # 트레인은 Spring Boot를 올릴 때 손으로 함께 올리고, 같은 트레인의 패치만 받는다.
+      - dependency-name: 'org.springframework.cloud:spring-cloud-dependencies'
+        update-types: ['version-update:semver-minor']
     labels: [Setting]
     commit-message:
       prefix: build
