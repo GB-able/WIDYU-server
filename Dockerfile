@@ -21,13 +21,16 @@ FROM --platform=$TARGETPLATFORM amazoncorretto:21-alpine
 
 WORKDIR /app
 
-# Apply OS security fixes newer than the base image, install dependencies and create non-root user
-RUN apk upgrade --no-cache && \
+# Create the non-root user first with fixed ids, then apply OS security fixes and install dependencies.
+# Host files mounted into the container (Firebase key, 0600) are owned by 100:101. `apk upgrade` adds a
+# system user that takes the next free id, so creating spring after it shifts spring to 101:102 (#1344).
+# If 100 or 101 is ever taken by the base image, this fails at build time instead of at runtime.
+RUN addgroup -S -g 101 spring && \
+    adduser -S -u 100 -G spring spring && \
+    apk upgrade --no-cache && \
     apk add --no-cache \
     ffmpeg \
-    wget && \
-    addgroup -S spring && \
-    adduser -S spring -G spring
+    wget
 USER spring:spring
 
 # Copy the built JAR from builder stage
