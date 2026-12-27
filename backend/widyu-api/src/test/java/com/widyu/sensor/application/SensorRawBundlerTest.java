@@ -7,8 +7,10 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 
 import com.widyu.global.config.JpaAuditingConfig;
@@ -35,6 +37,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -227,6 +230,25 @@ class SensorRawBundlerTest {
         assertThat(rows("sensor_batch_raw")).isZero();
         assertThat(objects).hasSize(6);
         assertAllReadable();
+    }
+
+    @Test
+    @DisplayName("PUT 실패 뒤 객체 행을 확인하는 DB 조회까지 실패해도 S3 실패로 세어 세 번 만에 주기를 끝낸다")
+    void PUT_실패_뒤_DB_확인도_실패하면_세_번_만에_멈춘다() {
+        // given
+        for (int index = 0; index < 5; index++) {
+            send(member, IMU, "run-" + index);
+        }
+        failUploads(Integer.MAX_VALUE, false);
+        SensorRawRepository brokenLookup = spy(sensorRawRepository);
+        willThrow(new QueryTimeoutException("db")).given(brokenLookup).objectExists(anyLong());
+
+        // when
+        new SensorRawBundler(brokenLookup, s3Service, deletionTasks, transactionManager, meterRegistry).runCycle();
+
+        // then
+        then(s3Service).should(times(3)).uploadBytes(anyString(), any(), anyString());
+        assertThat(rows("sensor_batch_raw")).isEqualTo(5);
     }
 
     @Test

@@ -195,15 +195,14 @@ public class SensorRawBundler {
             try {
                 upload(object);
             } catch (BusinessException e) {
-                consecutiveFailures++;
                 log.warn("센서 원문 묶음 S3 올리기 실패: memberId={}, sensorObjectId={}, errorType={}",
                         object.memberId(), object.id(), e.getClass().getSimpleName());
-                if (consecutiveFailures == MAX_CONSECUTIVE_FAILURES) {
-                    return false;
-                }
             } catch (RuntimeException e) {
                 log.error("센서 원문 묶음 처리 실패: memberId={}, sensorObjectId={}, errorType={}",
                         object.memberId(), object.id(), e.getClass().getSimpleName());
+            }
+            if (consecutiveFailures == MAX_CONSECUTIVE_FAILURES) {
+                return false;
             }
         }
         return true;
@@ -224,6 +223,8 @@ public class SensorRawBundler {
         try {
             s3Service.uploadBytes(object.objectKey(), compressed, CONTENT_TYPE);
         } catch (BusinessException e) {
+            // 아래 DB 확인까지 실패해도 S3 실패로 세도록 먼저 센다.
+            consecutiveFailures++;
             // 응답만 놓치고 객체는 저장됐을 수 있다. 객체 행이 이미 지워졌으면 다시 올릴 주기가 없어 여기서 키를 지운다.
             transaction.executeWithoutResult(status -> {
                 if (!sensorRawRepository.objectExists(object.id())) {
