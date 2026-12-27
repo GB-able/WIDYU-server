@@ -121,7 +121,7 @@ Actions의 Deploy production에서 배포 ref를 선택해 실행한다. 릴리�
 
 새 환경 파일이 사전 검증을 통과하면 서버의 .env를 바꾸고 직전 파일을 .env.previous로 한 벌 남긴다. 배포 로그의 `Production environment file was replaced.`는 바뀌었다는 뜻이고 `is unchanged.`는 값이 같아 그대로 뒀다는 뜻이다. 값을 받지 못하거나 사전 검증에 실패하면 기존 .env는 그대로 두고 배포가 실패한다. 받은 값은 로그에서 `***`로 가려지며, `prod`처럼 비밀이 아닌 값과 같은 글자도 함께 가려진다. 설계는 [LLD-0227](lld/LLD-0227-prod-env-from-bitwarden.md)에 있다.
 
-배포 중 진행 중인 영상 처리와 결제를 확인하고 점검 시간을 확보한다. 업로드된 릴리스는 SHA-run ID-attempt 경로에 두고, 성공한 배포가 끝나면 직전 성공 배포까지만 남긴다. 실패 시 자동 롤백하지 않으며 성공 문구를 출력하지 않는다.
+배포 중 진행 중인 영상 처리와 결제를 확인하고 점검 시간을 확보한다. 업로드된 릴리스는 SHA-run ID-attempt 경로에 두고, 성공한 배포가 끝나면 직전 성공 배포까지만 남긴다. 실패 시 자동 롤백하지 않으며 성공 문구를 출력하지 않는다. 되돌리는 방법은 [장애 확인과 되돌리기](#장애-확인과-되돌리기)에 있다.
 
 ## 운영 모니터링
 
@@ -192,28 +192,83 @@ docker stop -t 30 widyu-stage0 && docker rm widyu-stage0
 
 판정 상태는 `widyu-prod_stage0_data` 볼륨에 남아 다시 켜면 이어진다. 주소를 지운 동안에는 탈퇴 회원의 자료 삭제 요청도 ver3로 가지 않으므로([LLD-0225](lld/LLD-0225-withdrawn-member-ai-forget.md)), 끈 채로 둘 때는 볼륨에 남은 탈퇴 회원 자료를 따로 처리한다. 전송만 급히 멈추려면 `AI_STAGE0_URL`만 지우고 배포한다.
 
-## 장애 확인과 수동 복원
+## 장애 확인과 되돌리기
 
-docker logs widyu-api-prod와 docker logs widyu-nginx-prod로 원인을 확인하되 로그의 개인정보와 토큰을 외부에 공유하지 않는다. 이전 릴리스 디렉터리에서 아래를 실행한다. 환경변수는 실제 이전 이미지와 도메인 값으로 지정한다.
+`docker logs widyu-api-prod`와 `docker logs widyu-nginx-prod`로 원인을 확인하되 로그의 개인정보와 토큰을 외부에 공유하지 않는다.
+
+되돌리기는 서버에 남아 있는 이전 릴리스 폴더에서 배포 때와 같은 `prod-up.sh`를 다시 실행하는 것이다. API와 함께 admin 화면, Nginx 설정, 알림 규칙도 그 릴리스의 것으로 돌아간다. 배포 워크플로로도 이전 코드를 올릴 수 있지만 빌드부터 다시 해 약 10분이 걸리고, 실행 대상이 브랜치나 태그여야 해서 이전 커밋을 가리키는 것을 원본 저장소에 만들어야 한다.
+
+2026-12-27 운영에서 직전 버전으로 되돌렸다가 다시 올려 쟀다. 두 버전 사이에 DB 마이그레이션과 환경 파일 변경은 없었고, 이용자가 없는 상태였다.
+
+| | 명령부터 스크립트 종료 | 명령부터 HTTPS 상태 확인 통과 | API가 끊긴 시간 |
+| --- | --- | --- | --- |
+| 되돌리기 | 1분 50초 | 1분 12초 | 약 35초(502) |
+| 다시 올리기 | 1분 40초 | 1분 12초 | 약 33초(502) |
+
+### 되돌리기 전에 확인할 것
+
+- **DB**: 되돌려도 DB는 그대로다. 두 버전 사이에 마이그레이션이 있으면 이전 코드가 지금 스키마에서 동작하는지 먼저 확인한다. 내 PC의 저장소에서 `git diff --stat 이전_SHA 지금_SHA -- backend/widyu-api/src/main/resources/db/migration`의 출력이 비어 있으면 마이그레이션 차이는 없다. 칸이나 테이블을 지우거나 이름을 바꾼 마이그레이션이 있으면 되돌리지 말고 고친 버전을 새로 배포한다. 마이그레이션이 있는 상태의 되돌리기는 운영에서 해 보지 않았다.
+- **환경 파일**: 되돌리기는 지금 `.env`를 그대로 쓴다. 되돌릴 배포의 Actions 로그가 `is unchanged.`면 그대로 두면 된다. `was replaced.`이고 바뀐 값이 원인일 때만 아래 「환경 파일도 되돌리기」를 쓴다. `.env.previous`는 값이 마지막으로 바뀌기 전의 파일이지 이전 릴리스와 짝인 파일이 아니다. 리허설 때는 되돌아간 릴리스보다도 오래된 값이었다.
+- **진행 중인 작업**: API가 끊기므로 영상 처리와 결제가 진행 중인지 확인한다.
+
+### 실행
+
+1. 서버에서 돌아갈 릴리스를 고른다. `.successful`은 성공한 배포를 오래된 것부터 적은 기록이다. 폴더가 남아 있는 것 중 지금 이미지와 커밋이 다른 것을 고른다.
+
+   ```bash
+   docker inspect -f '{{.Config.Image}}' widyu-api-prod
+   cat /home/ec2-user/widyu/releases/.successful
+   ls /home/ec2-user/widyu/releases
+   ```
+
+2. 같은 셸에서 실행한다. `setsid`는 접속이 끊겨도 스크립트가 중간에 멈추지 않게 하고, `systemd-cat`은 출력을 서버의 저널에 남긴다.
+
+   ```bash
+   RELEASE=고른_폴더_이름
+   IMAGE=$(docker inspect -f '{{.Config.Image}}' widyu-api-prod)
+   export PROD_ENV_FILE=/home/ec2-user/.env
+   export DOCKER_IMAGE_NAME=${IMAGE%:*}
+   export IMAGE_TAG=${RELEASE:0:40}
+   export PROD_DOMAIN=운영도메인
+   cd "/home/ec2-user/widyu/releases/$RELEASE"
+   setsid systemd-cat -t widyu-rollback bash -c 'bash scripts/docker/prod-up.sh; echo "EXIT=$?"' </dev/null >/dev/null 2>&1 &
+   ```
+
+3. 진행을 본다. `Production deployment succeeded: <SHA>`와 `EXIT=0`이 나오면 끝이다. `variable is not set` 경고와 `curl: (35)`, `503` 몇 줄은 리허설에서 성공한 두 번 모두 나왔다.
+
+   ```bash
+   journalctl -t widyu-rollback -f -o cat
+   ```
+
+`EXIT`이 0이 아니면 저널의 마지막 줄을 본다. `Container widyu-api-prod Recreate`가 나오기 전에 실패했으면 API는 바뀌지 않았다. 스크립트는 이미지가 서버에 있어도 Docker Hub에 먼저 확인하므로, Docker Hub에 연결되지 않으면 이 단계에서 실패한다. 다른 배포가 실행 중이면 `Another production deployment is running.`으로 끝난다.
+
+### 되돌린 뒤 확인
 
 ```bash
-export PROD_ENV_FILE=/home/ec2-user/.env
-export DOCKER_IMAGE_NAME=조직/운영이미지
-export IMAGE_TAG=이전_40자리_커밋_SHA
-export PROD_DOMAIN=운영도메인
-bash scripts/docker/prod-up.sh
+docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+docker logs widyu-api-prod 2>&1 | grep -E 'Started WidyuApiApplication| ERROR '
+docker exec widyu-api-prod sh -c 'id; test -r /run/secrets/firebase-service-account.json && echo key_readable'
 ```
 
-위 명령은 현재 .env를 그대로 쓴다. 실패한 배포가 환경 파일도 바꿨고(로그의 `was replaced.`) 직전 값으로 돌아가야 하면, 마지막 줄 대신 아래를 실행한다. 직전 파일의 사본을 다시 검증한 뒤 .env와 바꾸고, 바꾸기 전 .env는 .env.previous에 남긴다.
+- 컨테이너가 모두 실행 중이고 `widyu-api-prod`의 이미지 태그가 돌아간 커밋이며 `healthy`다.
+- `Started` 줄이 있고 ERROR가 없다. Firebase 키를 읽을 수 있다. 읽지 못하면 푸시가 모두 실패한다.
+- 서버 밖에서 `https://운영도메인/actuator/health`가 `UP`이고, DB를 읽는 API가 200이다.
+
+되돌리기는 임시 조치다. 다음 배포는 고른 ref를 그대로 올리므로 develop에서 원인을 고치거나 revert하기 전에는 배포하지 않는다. 고치지 않고 원래 버전으로 돌아가려면 1번부터 그 릴리스 폴더로 다시 실행한다. 되돌리기 전 배포가 `.successful`에 있었다면 두 릴리스의 폴더와 이미지가 모두 남는다. 실패한 배포였다면 되돌린 뒤 정리될 수 있다. 서버에 없는 버전은 워크플로로 다시 만들어야 한다.
+
+### 환경 파일도 되돌리기
+
+위 2번의 마지막 줄 대신 아래를 실행한다. 직전 파일의 사본을 다시 검증한 뒤 .env와 바꾸고, 바꾸기 전 .env는 .env.previous에 남긴다. 운영에서는 해 보지 않았다.
 
 ```bash
 cp -p /home/ec2-user/.env.previous /home/ec2-user/.env.next-restore
-PROD_ENV_CANDIDATE=/home/ec2-user/.env.next-restore bash scripts/docker/prod-up.sh
+export PROD_ENV_CANDIDATE=/home/ec2-user/.env.next-restore
+setsid systemd-cat -t widyu-rollback bash -c 'bash scripts/docker/prod-up.sh; echo "EXIT=$?"' </dev/null >/dev/null 2>&1 &
 ```
 
 다음 배포는 Bitwarden 값으로 .env를 다시 쓴다. 복원한 뒤 Bitwarden의 잘못된 값도 고친다. 직전 파일은 한 벌뿐이므로 원인을 고치지 않은 채 값을 바꿔 가며 다시 배포하지 않는다.
 
-이전 API와 admin 산출물·Nginx 설정이 함께 복원된다. DB가 이전 앱과 호환되는지 먼저 확인한다. down -v 또는 clean.sh로 복원하지 않는다. 일반 prod-down.sh/logs.sh 대신 동일 project-name widyu-prod와 --env-file, 두 Compose 파일을 명시해야 정확한 프로젝트를 대상으로 한다.
+`down -v`나 `clean.sh`로 되돌리지 않는다. `prod-down.sh`와 `logs.sh`는 프로젝트 이름을 지정하지 않으므로 쓰지 않는다. compose 명령을 직접 쓸 때는 `--project-name widyu-prod`, `--env-file`, 두 Compose 파일을 모두 적는다.
 
 ## 인수조건
 
