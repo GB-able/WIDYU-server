@@ -114,7 +114,7 @@ DB와 환경변수는 바뀌지 않는다. 되돌리려면 이전 이미지를 �
 ## 9. 미결정 사항 (Open Questions)
 
 - [ ] 1. 닿지 않는 CRITICAL 5건을 남긴 채 머지할지와 Spring Boot 4로 올리는 시점. 3.x는 공개 지원이 끝나 앞으로 나오는 취약점도 고쳐지지 않는다.
-- [ ] 2. Dependabot은 Spring Cloud 2025.0 → 2025.1을 부 버전 상승으로 보고 제안할 수 있다. 2025.1은 Spring Boot 4의 짝이라 받으면 안 된다. 무시 규칙을 둘지 정해야 한다.
+- [x] 2. Dependabot은 Spring Cloud 2025.0 → 2025.1을 부 버전 상승으로 보고 제안할 수 있다. 2025.1은 Spring Boot 4의 짝이라 받으면 안 된다. **결정(2026-12-27):** `.github/dependabot.yml`에서 Spring Cloud BOM의 부 버전 상승을 무시하고 패치만 받는다. Spring Boot를 올릴 때 트레인을 손으로 함께 올린다(#1339).
 
 ## 10. 참고
 
