@@ -110,8 +110,10 @@ services:
       # AI Server (공통)
       AI_SERVER_URL: ${AI_SERVER_URL:-http://widyu-ai:5000}
 
-      # 위급 후속 설문과 응답 보상 (LLD-0180). .env에 없으면 꺼진다.
+      # 센서 원문을 DB에 잠시 두었다가 묶어 S3에 올리기 (LLD-0228). 켜기 전 할 일은 LLD-0228 9절.
       SENSOR_RAW_BUNDLE_ENABLED: ${SENSOR_RAW_BUNDLE_ENABLED:-false}
+
+      # 위급 후속 설문과 응답 보상 (LLD-0180). .env에 없으면 꺼진다.
       SENSOR_FOLLOWUP_ENABLED: ${SENSOR_FOLLOWUP_ENABLED:-false}
       SENSOR_FOLLOWUP_REWARD_ENABLED: ${SENSOR_FOLLOWUP_REWARD_ENABLED:-false}
       # 어르신 설문 닫기 허용 (LLD-0209). 실증 기간은 false, 정식 배포 때 true.

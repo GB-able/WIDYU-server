@@ -257,11 +257,12 @@ Grafana 경보는 「가장 오래된 행 30분 초과 또는 주기 끝 뒤 30�
 
 **켜기 전에 할 일.** 기본값이 꺼짐이라 머지와 배포는 아래를 기다리지 않는다.
 
-1. 10절 미결정 1~3번을 정한다.
+1. 10절 미결정 1~3번을 정한다. 객체 끝에 인덱스 행 사본(목록)을 붙이는 #1303을 먼저 배포한다. 목록 없이 올라간 객체의 인덱스 행은 나중에 S3로 옮길 수 없다.
 2. 설정을 끈 채 배포해 `s3_request_seconds_count{op="put"}`, `sensor_raw_store_seconds{mode="object"}`, 센서 ACK, CPU의 전 기준값을 하루 이상 모은다.
 3. MySQL binlog를 바꾼다. 지금 값은 `SELECT @@binlog_row_image, @@binlog_expire_logs_seconds;`로 본다.
    - 개발 서버: `docker-compose.dev.yml`의 MySQL `command`에 `--binlog-row-image=MINIMAL`, `--binlog-expire-logs-seconds=259200`을 더한다. MySQL 컨테이너가 다시 만들어지므로 서비스가 잠시 끊긴다. 바꾸기 전에 디스크 여유(`df -h`)를 본다.
-   - 운영 RDS: 파라미터 그룹에서 `binlog_row_image=MINIMAL`로 만들고, 자동 백업 보관 기간을 정한다.
+   - 운영 RDS: 파라미터 그룹에 `binlog_row_image=MINIMAL`을 넣는다. 2026-12-27 현재 `infra/aws/production.yml`에는 이 값이 없고 자동 백업 보관은 7일이다.
+   - 운영 경보: 올리기 멈춤 경보는 개발 서버 규칙에만 있다. 운영에서 켜기 전에 `monitoring/grafana/alerting-prod/rules.yml`에 같은 조건을 더한다.
 4. `/home/ec2-user/.env`에 `SENSOR_RAW_BUNDLE_ENABLED=true`를 넣고 API를 다시 띄운다.
 5. 10분 뒤 `sensor_raw_staged_oldest_age_seconds`가 약 300초 이하로 오르내리는지, `sensor_raw_bundle_bytes_total`이 느는지, CPU가 전보다 크게 늘지 않았는지 본다. CPU가 문제면 끈다.
 
@@ -290,7 +291,7 @@ Grafana 경보는 「가장 오래된 행 30분 초과 또는 주기 끝 뒤 30�
 - [ ] 1. 원문이 최대 5분(S3 장애 때는 더 길게) MySQL 한 곳에만 있는 것을 받아들이는가.
 - [ ] 2. 개발 MySQL의 binlog 설정 변경과 재시작 시점. 개발 서버 디스크 크기는 미확인이다.
 - [ ] 3. 켜는 시점. 워치 10명까지는 월 62달러 이하라 급하지 않다.
-- [ ] 4. 이 작업과 별개로 보존 기간 삭제의 하룻밤 상한(30만 행)은 워치 7명이 24시간 보내는 양(약 32만 행)부터 모자란다. 실제 삭제를 켜기 전에 올려야 한다.
+- [x] 4. 보존 기간 삭제의 하룻밤 상한(30만 행)은 워치 7명이 24시간 보내는 양(약 32만 행)부터 모자랐다. [LLD-0229](LLD-0229-retention-purge-nightly-cap.md)(#1302)에서 500만 행으로 올렸다.
 
 ## 11. 측정 근거
 

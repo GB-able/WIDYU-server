@@ -92,7 +92,7 @@ Grafana와 relay는 아래 형식에 의존한다. 로그 패턴(`application.ym
 | DEV 4xx 급증 | 상태별 10분 4xx > 30 | 즉시 | 📉 4xx 응답이 갑자기 늘었습니다 |
 | DEV 응답 지연 | 5분 평균 응답 > 1초 | 5분 | 📉 평균 응답 시간이 1초를 넘었습니다 |
 | DEV 심박 판정 서버 호출 실패 | 2분 창 `heart_ai_request_seconds_count{outcome=~"error\|timeout"}` 증가 > 0, 호출이 없으면 조용 | 5분 | 📉 심박 판정 서버 호출이 계속 실패합니다 (빨강) |
-| DEV 센서 원문 묶음 올리기 멈춤 | `sensor_raw_staged_oldest_age_seconds`와 `sensor_raw_bundle_idle_seconds` 중 큰 값 > 1800초 | 5분 | 📉 심박 판정 서버 호출이 계속 실패합니다 (빨강) |
+| DEV 센서 원문 묶음 올리기 멈춤 | `sensor_raw_staged_oldest_age_seconds`와 `sensor_raw_bundle_idle_seconds` 중 큰 값 > 1800초 | 5분 | 📉 센서 원문이 S3로 옮겨지지 않고 있습니다 (빨강) |
 
 **5xx 응답은 예외 종류와 상관없이 API 실패다.** 응답이 5xx인 `BusinessException`(결제·파일 업로드·외부 연동 실패)도 `[EXCEPTION]`으로 남는다.
 
