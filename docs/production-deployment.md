@@ -10,7 +10,7 @@ EC2, RDS, S3, 보안 그룹, IAM과 아래 1번의 설치는 [CloudFormation 템
 2. 운영 DNS를 EC2에 연결한다. 아래 접속·보안 그룹 기준으로 80/443을 공개하고 관리 접속과 배포 접속을 분리한다. RDS는 운영 EC2 보안 그룹에서만 접근하도록 구성한다.
 3. Bitwarden Secrets Manager의 운영 프로젝트에 운영 값을 넣는다. 항목 이름은 환경변수 이름, 항목 값은 따옴표를 붙이지 않은 원래 값이다. 배포가 이 값으로 /home/ec2-user/.env 전체를 새로 쓰므로 서버에서 파일을 직접 고치지 않는다. 프로젝트에 없는 항목은 서버 파일에서도 사라지므로 비밀이 아닌 설정값(4번, 5번 항목 포함)도 모두 넣는다. PROD_DOMAIN, DOCKER_IMAGE_NAME, IMAGE_TAG는 워크플로가 넘기므로 넣지 않는다. 공통 docker-compose.yml의 환경변수를 기준으로 RDS_ENDPOINT, RDS_PORT, RDS_USERNAME, RDS_PASSWORD, DB_NAME, REDIS_PASSWORD를 지정한다. JWT 변수는 JWT_ACCESS_TOKEN_SECRET, JWT_REFRESH_TOKEN_SECRET, JWT_TEMPORARY_TOKEN_SECRET과 각 EXPIRATION_TIME 이름을 사용한다. 세 비밀값은 각각 32바이트 이상이고 서로 달라야 한다. **만료 시간은 액세스와 리프레시가 초, 임시 토큰만 밀리초다.** 예를 들어 1시간, 90일, 30분은 3600, 7776000, 1800000이다. WIDYU_ENCRYPTION_AES_KEY는 `openssl rand -base64 32`로 만들며, 잃으면 암호화된 칸을 복호화할 수 없다. 쓰지 않는 선택 항목은 빈 값으로 넣지 말고 항목을 만들지 않는다. FCM outbox 배포 시 기존 `FCM_DELIVERY_MAX_RETRIES`, `FCM_DELIVERY_NORMAL_TTL`, `FCM_DELIVERY_EMERGENCY_TTL` 값이 승인 기본값(5, 86400s, 300s)과 일치하는지 확인한다. 파일을 source하거나 내용을 로그에 출력하지 않는다.
 4. DB 연결 수와 WebSocket 스레드 수는 DB_POOL_MAX_SIZE, WS_HEART_THREADS, WS_LOCATION_THREADS, WS_SENSOR_THREADS, WS_OUTBOUND_THREADS로 바꿀 수 있다. 처음에는 넣지 않고 기본값(10, 8, 8, 8, 4)으로 시작한다. 근거와 필수 값 목록은 [LLD-0227](lld/LLD-0227-prod-env-from-bitwarden.md) 12절에 있다. NGINX_HTTP_PORT=80, NGINX_HTTPS_PORT=443, SPRING_PROFILES_ACTIVE=prod, REDIS_HOST=redis, REDIS_PORT=6379를 설정한다. MYSQL_SSL_MODE 기본값은 REQUIRED로, 암호화되지 않은 DB 연결을 거부하지만 인증서는 확인하지 않는다(#1156). 인증서까지 확인하려면 RDS CA를 JVM 신뢰 저장소에 등록하고 MYSQL_SSL_MODE=VERIFY_IDENTITY를 설정한다. Redis가 TLS 종단을 제공하는 구성에서만 REDIS_SSL_ENABLED=true를 설정한다. FFMPEG_PATH와 FFPROBE_PATH는 컨테이너의 /usr/bin/ffmpeg, /usr/bin/ffprobe를 사용한다.
-5. Firebase 파일은 Bitwarden에서 받지 않으므로 서버에 직접 둔다. FIREBASE_CREDENTIALS_FILE은 그 파일의 절대 경로로 지정하고 파일이 컨테이너 spring 사용자에게 읽히는지 확인한다. 읽지 못하거나 형식이 틀리면 상태 확인이 DOWN이라 배포가 실패하고, API 로그의 `[FCM_CREDENTIALS]`에 원인이 남는다. 이때 새 API는 떠 있어 푸시 말고는 동작하므로, 키 파일을 고친 뒤 다시 배포한다. `docker-compose.yml`의 기본 FCM 발송 주소는 `widu-87c96` 프로젝트다(앱 코드 기본값은 `widyu-d384f`). 키가 다른 Firebase 프로젝트 것이면 `FIREBASE_MESSAGING_URL=https://fcm.googleapis.com/v1/projects/<키의 project_id>/messages:send`도 함께 지정한다. 둘의 프로젝트가 다르면 FCM이 403 `PERMISSION_DENIED`로 거부한다. OAuth redirect, S3, 결제, SMS, 관리자 계정은 운영 값을 사용한다. private Docker Hub 이미지는 서버에서도 읽기 전용 자격증명으로 docker login을 준비한다.
+5. Firebase 파일은 Bitwarden에서 받지 않으므로 서버에 직접 둔다. FIREBASE_CREDENTIALS_FILE은 그 파일의 절대 경로로 지정하고 파일이 컨테이너 spring 사용자에게 읽히는지 확인한다. 읽지 못하거나 형식이 틀리면 상태 확인이 DOWN이라 배포가 실패하고, API 로그의 `[FCM_CREDENTIALS]`에 원인이 남는다. 이때 새 API는 떠 있어 푸시 말고는 동작하므로, 키 파일을 고친 뒤 다시 배포한다. `docker-compose.yml`의 기본 FCM 발송 주소는 `widu-87c96` 프로젝트다(앱 코드 기본값은 `widyu-d384f`). 키가 다른 Firebase 프로젝트 것이면 `FIREBASE_MESSAGING_URL=https://fcm.googleapis.com/v1/projects/<키의 project_id>/messages:send`도 함께 지정한다. 둘의 프로젝트가 다르면 FCM이 403 `PERMISSION_DENIED`로 거부한다. OAuth redirect, S3, 결제, SMS, 관리자 계정은 운영 값을 사용한다. API 이미지는 공개 Docker Hub 저장소에 있어 서버는 로그인 없이 받는다. 최종 이미지에 넣는 우리 파일은 JAR뿐이고 빌드 인자를 쓰지 않으며, 비밀값은 모두 실행할 때 환경변수와 파일 마운트로 넣는다. 소스 저장소도 공개다. 이미지에 비밀값을 넣는 변경을 하면 안 된다.
 6. RDS 스냅샷과 복구 절차를 확보한다. 스키마는 앱이 기동하면서 Flyway로 만든다. 빈 DB에는 `backend/widyu-api/src/main/resources/db/migration`의 `V1__baseline.sql`(2026-11-14 개발 서버 기준 스키마)부터 순서대로 적용되고, 그 뒤 `ddl-auto: validate`가 엔티티와 대조한다. 앱 DB 계정에 테이블 생성, 변경 권한이 있어야 한다. 이력 테이블(`flyway_schema_history`) 없이 이미 테이블이 있는 DB는 prod에서 기동을 멈추므로, 운영 DB는 빈 DB로 시작한다. 스키마 변경은 버전 파일로만 하며 `scripts/mysql/*.sql`을 운영에 손으로 적용하지 않는다(LLD-0154).
 7. S3 직접 업로드용 CORS와 ETag 노출, 미완료 multipart 1일 후 중단, albums/staging/ 7일 만료 규칙을 확인한다. 운영 버킷은 공개 읽기를 모두 막고, 서버가 프로필과 앨범을 서명 주소로 내려준다. `docker-compose.prod.yml`이 `S3_MEDIA_PUBLIC_READ=false`로 고정하므로 환경 파일에 넣을 값은 없다. 유효 시간은 기본 48시간이고 `S3_MEDIA_READ_URL_TTL`로 바꾼다. 최대 7일이며, `FCM_DELIVERY_NORMAL_TTL`(기본 24시간)의 두 배보다 짧으면 늦게 받은 푸시의 사진이 비어 보일 수 있다([LLD-0232](lld/LLD-0232-media-signed-read-url.md)).
 
@@ -67,7 +67,7 @@ EC2, RDS, S3, 보안 그룹, IAM과 아래 1번의 설치는 [CloudFormation 템
    awk -v host="$HOST" '{print host, $1, $2}' /etc/ssh/ssh_host_*_key.pub
    ```
 
-5. production Environment의 배포 허용 브랜치를 확인한다. 배포 역할은 이 Environment에서 온 실행을 모두 받아들인다.
+5. production Environment의 배포 허용 브랜치가 `main`뿐인지 확인한다. 배포 역할은 이 Environment에서 온 실행을 모두 받아들인다.
 6. 첫 배포가 끝나면 VPC 콘솔의 관리형 접두사 목록에서 `widyu-prod-deploy-ssh`가 비어 있는지 확인한다.
 
 끌 때는 진행 중인 배포가 없는지 확인하고 `EnableDeploySsh`를 `false`로 갱신한다. 목록, 22번 규칙, OIDC 공급자, 역할이 함께 없어진다. 이후 배포는 SSH 접속 열기 단계에서 실패한다. 다시 켜면 목록 ID가 바뀌므로 변수도 다시 넣는다.
@@ -83,7 +83,7 @@ EC2, RDS, S3, 보안 그룹, IAM과 아래 1번의 설치는 [CloudFormation 템
 인증서가 없는 서버에서 첫 배포 전에 한 번 실행한다. DNS가 서버에 연결돼 있고 80 포트가 비어 있어야 한다. 도메인과 이메일은 실제 값으로 바꾼다. 스크립트는 인증서를 발급하고, 자신을 `/usr/local/sbin/widyu-prod-cert`로 복사한 뒤 매일 도는 systemd 타이머를 설치한다. 저장소가 비공개로 바뀌면 파일을 직접 옮긴다.
 
 ```bash
-curl -fsSLo /tmp/prod-cert.sh https://raw.githubusercontent.com/GB-able/WIDYU-server/develop/scripts/ssl/prod-cert.sh
+curl -fsSLo /tmp/prod-cert.sh https://raw.githubusercontent.com/GB-able/WIDYU-server/main/scripts/ssl/prod-cert.sh
 sudo bash /tmp/prod-cert.sh issue 운영도메인 담당자이메일
 ```
 
@@ -99,9 +99,36 @@ systemctl list-timers widyu-prod-cert.timer
 
 타이머는 매일 04:20~04:50(한국 시간)에 갱신을 확인하고, 인증서가 바뀌었을 때만 Nginx에 다시 읽힌다. 이틀 넘게 성공하지 못하거나 만료가 14일 안으로 다가오면 Discord로 알린다. 원인은 `journalctl -u widyu-prod-cert`로 본다. 스크립트를 고친 뒤에는 새 파일을 내려받아 `sudo bash /tmp/prod-cert.sh install 운영도메인`으로 다시 설치한다. 설계는 [LLD-0234](lld/LLD-0234-prod-observability.md)에 있다.
 
+## 릴리스와 급한 수정
+
+운영은 `main`에서만 배포한다. 기능 PR은 develop에 머지해 개발 서버에서 확인하고, 운영에 올릴 때 develop을 main으로 합친다. main에 머지해도 배포는 시작되지 않으며, 배포는 손으로 실행한다.
+
+### 릴리스
+
+1. develop에서 main으로 가는 릴리스 PR을 만든다.
+
+   ```bash
+   gh pr create --repo GB-able/WIDYU-server --base main --head develop
+   ```
+
+2. 「Create a merge commit」으로 머지한다. **squash와 rebase는 쓰지 않는다.** main에 develop과 다른 커밋이 생겨, 다음 릴리스 PR마다 이미 나간 커밋이 다시 보이고 충돌이 날 수 있다.
+3. main에서 배포한다.
+
+   ```bash
+   gh workflow run deploy-prod.yml --repo GB-able/WIDYU-server --ref main
+   ```
+
+### 급한 수정
+
+develop에 아직 운영에 올리지 않을 변경이 있을 때 쓴다. 그런 변경이 없으면 위 릴리스 절차로 충분하다.
+
+1. main에서 작업 브랜치를 만들어 고치고, main으로 PR을 낸다.
+2. 머지한 뒤 위 3번 명령으로 배포한다.
+3. main에서 develop으로 가는 PR을 만들어 「Create a merge commit」으로 머지한다. 빠뜨리면 개발 서버에는 수정이 없고, 같은 곳을 develop에서 고치면 다음 릴리스에서 충돌한다. 충돌이 나면 develop에서 브랜치를 만들어 main을 합치고 그 브랜치로 PR을 낸다.
+
 ## GitHub 설정과 실행
 
-production Environment에 배포 허용 브랜치 정책을 지정한다. 수동 실행 대상으로 승인된 ref만 허용한다. 아래 변수는 현재 SSH 방식 기준이며, 먼저 위 배포 접속 경로를 준비해야 한다. SSM 전환 시 필요한 IAM/OIDC 설정과 변수는 워크플로 변경에 맞춰 갱신한다.
+production Environment의 배포 허용 브랜치는 `main`뿐이다. 다른 ref로 실행하면 GitHub이 배포를 거부한다. 아래 변수는 현재 SSH 방식 기준이며, 먼저 위 배포 접속 경로를 준비해야 한다. SSM 전환 시 필요한 IAM/OIDC 설정과 변수는 워크플로 변경에 맞춰 갱신한다.
 
 | 종류 | 이름 |
 | --- | --- |
@@ -115,7 +142,7 @@ PROD_BWS_ACCESS_TOKEN은 저장소 비밀값이 아니라 production Environment
 
 SSH 호스트 키는 별도 신뢰 경로로 확인해 등록한다. 사용자와 경로는 ec2-user, /home/ec2-user/widyu/releases로 고정한다.
 
-Actions의 Deploy production에서 배포 ref를 선택해 실행한다. 릴리스 Java 전체 정적 검사 → 테스트 → admin 빌드 → ARM 이미지 게시 → Bitwarden에서 환경 값 받기 → 릴리스와 새 환경 파일 업로드 → 환경 값, 인증서, Nginx 설정 사전 검증 → 서버 환경 파일 교체 → (STAGE0_IMAGE가 있으면) ver3 판정 서버 기동 → API 교체/health 대기 → Nginx 교체/HTTPS health 확인 → 모니터링 기동/준비 확인 순서다. 모니터링 준비 실패는 배포를 실패로 표시하지만, 이 시점에는 API와 Nginx가 이미 정상화되어 수동 복원을 막지 않는다. workflow는 기본 브랜치에 반영돼야 수동 실행 목록에 표시된다.
+Actions의 Deploy production에서 `main`을 선택하거나 위 릴리스 3번 명령으로 실행한다. 릴리스 Java 전체 정적 검사 → 테스트 → admin 빌드 → ARM 이미지 게시 → Bitwarden에서 환경 값 받기 → 릴리스와 새 환경 파일 업로드 → 환경 값, 인증서, Nginx 설정 사전 검증 → 서버 환경 파일 교체 → (STAGE0_IMAGE가 있으면) ver3 판정 서버 기동 → API 교체/health 대기 → Nginx 교체/HTTPS health 확인 → 모니터링 기동/준비 확인 순서다. 모니터링 준비 실패는 배포를 실패로 표시하지만, 이 시점에는 API와 Nginx가 이미 정상화되어 수동 복원을 막지 않는다. workflow는 기본 브랜치에 반영돼야 수동 실행 목록에 표시된다.
 
 정적 검사는 `bash scripts/docker/validate-release.sh`로 두 backend 모듈의 추적 중인 main Java 소스 전체를 검사한다. 깨끗한 체크아웃에서도 실행되며 기존 코드의 규칙 위반도 배포를 차단한다.
 
@@ -204,7 +231,7 @@ docker stop -t 30 widyu-stage0 && docker rm widyu-stage0
 
 `docker logs widyu-api-prod`와 `docker logs widyu-nginx-prod`로 원인을 확인하되 로그의 개인정보와 토큰을 외부에 공유하지 않는다.
 
-되돌리기는 서버에 남아 있는 이전 릴리스 폴더에서 배포 때와 같은 `prod-up.sh`를 다시 실행하는 것이다. API와 함께 admin 화면, Nginx 설정, 알림 규칙도 그 릴리스의 것으로 돌아간다. 배포 워크플로로도 이전 코드를 올릴 수 있지만 빌드부터 다시 해 약 10분이 걸리고, 실행 대상이 브랜치나 태그여야 해서 이전 커밋을 가리키는 것을 원본 저장소에 만들어야 한다.
+되돌리기는 서버에 남아 있는 이전 릴리스 폴더에서 배포 때와 같은 `prod-up.sh`를 다시 실행하는 것이다. API와 함께 admin 화면, Nginx 설정, 알림 규칙도 그 릴리스의 것으로 돌아간다. 배포 워크플로를 새로 실행하면 `main`의 최신 커밋이 올라간다. 이전 코드를 이 방법으로 올리려면 main에서 되돌리는 PR을 머지해야 하고, 빌드부터 다시 해 약 10분이 걸린다.
 
 2026-12-27 운영에서 직전 버전으로 되돌렸다가 다시 올려 쟀다. 두 버전 사이에 DB 마이그레이션과 환경 파일 변경은 없었고, 이용자가 없는 상태였다.
 
@@ -248,7 +275,7 @@ docker stop -t 30 widyu-stage0 && docker rm widyu-stage0
    journalctl -t widyu-rollback -f -o cat
    ```
 
-`EXIT`이 0이 아니면 저널의 마지막 줄을 본다. `Container widyu-api-prod Recreate`가 나오기 전에 실패했으면 API는 바뀌지 않았다. 스크립트는 이미지가 서버에 있어도 Docker Hub에 먼저 확인하므로, Docker Hub에 연결되지 않으면 이 단계에서 실패한다. 다른 배포가 실행 중이면 `Another production deployment is running.`으로 끝난다.
+`EXIT`이 0이 아니면 저널의 마지막 줄을 본다. `Container widyu-api-prod Recreate`가 나오기 전에 실패했으면 API는 바뀌지 않았다. Docker Hub에 연결되지 않아도 같은 커밋 태그의 이미지가 서버에 있으면 경고를 남기고 계속한다. 이 동작은 #1362가 든 릴리스부터 있으며, 그보다 앞선 릴리스로 되돌릴 때는 이 단계에서 실패한다. 다른 배포가 실행 중이면 `Another production deployment is running.`으로 끝난다.
 
 ### 되돌린 뒤 확인
 
@@ -262,7 +289,7 @@ docker exec widyu-api-prod sh -c 'id; test -r /run/secrets/firebase-service-acco
 - `Started` 줄이 있고 ERROR가 없다. Firebase 키를 읽을 수 있다. 읽지 못하면 푸시가 모두 실패한다.
 - 서버 밖에서 `https://운영도메인/actuator/health`가 `UP`이고, DB를 읽는 API가 200이다.
 
-되돌리기는 임시 조치다. 다음 배포는 고른 ref를 그대로 올리므로 develop에서 원인을 고치거나 revert하기 전에는 배포하지 않는다. 고치지 않고 원래 버전으로 돌아가려면 1번부터 그 릴리스 폴더로 다시 실행한다. 되돌리기 전 배포가 `.successful`에 있었다면 두 릴리스의 폴더와 이미지가 모두 남는다. 실패한 배포였다면 되돌린 뒤 정리될 수 있다. 서버에 없는 버전은 워크플로로 다시 만들어야 한다.
+되돌리기는 임시 조치다. 다음 배포는 main을 그대로 올리므로, 원인을 고치거나 revert한 커밋이 main에 들어가기 전에는 배포하지 않는다. 고치는 순서는 [릴리스와 급한 수정](#릴리스와-급한-수정)을 따른다. 고치지 않고 원래 버전으로 돌아가려면 1번부터 그 릴리스 폴더로 다시 실행한다. 되돌리기 전 배포가 `.successful`에 있었다면 두 릴리스의 폴더와 이미지가 모두 남는다. 실패한 배포였다면 되돌린 뒤 정리될 수 있다. 서버에 없는 버전이 필요하면 main에서 revert한 뒤 워크플로로 배포한다.
 
 ### 환경 파일도 되돌리기
 
