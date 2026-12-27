@@ -4,7 +4,7 @@ Amazon Linux 2023 ARM64 / t4g.medium에서 API 한 개를 교체한다. 블루�
 
 ## 최초 준비
 
-EC2, RDS, S3, 보안 그룹, IAM과 아래 1번의 설치는 [CloudFormation 템플릿](../infra/aws/production.yml)으로 만든다. 입력값과 절차는 [LLD-0231](lld/LLD-0231-prod-infra-cloudformation.md)을 따른다. 새 스택은 DB를 인터넷 경로가 없는 전용 프라이빗 서브넷에 만든다. DB가 아직 기본 서브넷에 있는 스택은 `DbUsePrivateSubnets`를 `false`로 두고 LLD-0231 6.2절 순서로 옮긴다. 템플릿은 실증 자료를 지우지 않도록 7번의 albums/staging/ 만료 규칙을 넣지 않는다.
+EC2, RDS, S3, 보안 그룹, IAM과 아래 1번의 설치는 [CloudFormation 템플릿](../infra/aws/production.yml)으로 만든다. 입력값과 절차는 [LLD-0231](lld/LLD-0231-prod-infra-cloudformation.md)을 따른다. 새 스택은 DB를 인터넷 경로가 없는 전용 프라이빗 서브넷에 만든다. 운영 스택 `widyu-prod`의 DB도 2026-12-27에 이 서브넷으로 옮겼으므로, 스택을 갱신할 때 `DbUsePrivateSubnets`는 `true`를 유지한다. DB가 기본 서브넷에 있는 다른 스택은 `false`로 두고 LLD-0231 6.2절 순서로 옮긴다. 템플릿은 실증 자료를 지우지 않도록 7번의 albums/staging/ 만료 규칙을 넣지 않는다.
 
 1. EC2에 Docker Engine, Docker Compose v2.24.4 이상(`!override`, `up --wait`, `--wait-timeout` 지원), Python 3, curl, tar, util-linux(flock)를 설치한다. ec2-user가 Docker를 실행할 수 있도록 준비한다.
 2. 운영 DNS를 EC2에 연결한다. 아래 접속·보안 그룹 기준으로 80/443을 공개하고 관리 접속과 배포 접속을 분리한다. RDS는 운영 EC2 보안 그룹에서만 접근하도록 구성한다.
