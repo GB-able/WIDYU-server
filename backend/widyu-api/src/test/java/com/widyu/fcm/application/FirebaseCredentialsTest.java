@@ -76,7 +76,9 @@ class FirebaseCredentialsTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "not json SECRET-PART", "{\"type\":\"service_account\",\"private_key\":\"SECRET-PART\"}",
             "{\"type\":\"service_account\",\"client_id\":\"1\",\"client_email\":\"a@b.c\",\"private_key_id\":\"k\","
-                    + "\"private_key\":\"SECRET-PART\"}"})
+                    + "\"private_key\":\"SECRET-PART\"}",
+            "{\"type\":\"authorized_user\",\"client_id\":\"1\",\"client_secret\":\"SECRET-PART\","
+                    + "\"refresh_token\":\"SECRET-PART\"}"})
     @DisplayName("키 파일 형식이 틀리면 상태 확인이 DOWN이고 파일 내용은 로그에 남기지 않는다")
     void 키_파일_형식이_틀리면_상태_확인이_DOWN이다(String content, CapturedOutput output) throws Exception {
         // given

@@ -2,6 +2,7 @@ package com.widyu.fcm.application;
 
 import com.google.auth.Retryable;
 import com.google.auth.oauth2.GoogleCredentials;
+import com.google.auth.oauth2.ServiceAccountCredentials;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +42,9 @@ class FirebaseCredentials {
     /** 키 파일을 읽고 형식을 확인한다. Google에는 요청하지 않는다. */
     GoogleCredentials load() throws IOException {
         try (var stream = loader.getResource(properties.configPath()).getInputStream()) {
-            return GoogleCredentials.fromStream(stream, BoundedGoogleHttpTransport::new).createScoped(List.of(SCOPE));
+            // GoogleCredentials.fromStream은 개인 계정 형식(authorized_user)도 받으므로 서비스 계정만 받는 쪽을 쓴다.
+            return ServiceAccountCredentials.fromStream(stream, BoundedGoogleHttpTransport::new)
+                    .createScoped(List.of(SCOPE));
         } catch (IOException | RuntimeException exception) {
             report(KEY_FILE, exception);
             throw exception;
