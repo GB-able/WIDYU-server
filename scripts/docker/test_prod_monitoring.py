@@ -53,6 +53,8 @@ class ProductionMonitoringTest(unittest.TestCase):
                 ("SCHEDULER", '"[SCHEDULER] Task='), ("WS_EXCEPTION", '"[WS_EXCEPTION] Api='),
                 ("websocket_work_rejected_total", '"websocket.work.rejected"'),
                 ("heart_ai_request_seconds_count", '"heart.ai.request"'),
+                ("fcm_credentials_failure_total", '"fcm.credentials.failure"'),
+                ("[FCM_CREDENTIALS]", 'log.error("[FCM_CREDENTIALS] Reason={}'),
                 ("fcm_degraded_(dropped|skipped)_total", '"fcm.degraded.dropped"'),
                 ("fcm_degraded_(dropped|skipped)_total", '"fcm.degraded.skipped"')):
             with self.subTest(text=text):
