@@ -9,6 +9,11 @@ management:
     prometheus:
       enabled: true
   metrics:
+    web:
+      server:
+        # http_server_requests에 남기는 경로 수 상한(기본 100). 차면 새 경로가 지표와 5xx, 응답 시간 알림에서 빠진다.
+        # 등록된 경로 193개(2026-12-27)에 여유를 더했다. 모자라면 HttpMetricsUriLimitTest가 실패한다.
+        max-uri-tags: 300
     tags:
       application: ${spring.application.name:widyu-api}
     distribution:
