@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.google.auth.oauth2.GoogleCredentials;
 import com.widyu.fcm.dto.FcmMessageDto;
 import com.widyu.fcm.dto.FcmSendDto;
 import com.widyu.fcm.DeliveryMode;
@@ -13,7 +12,6 @@ import com.widyu.fcm.NotificationType;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -28,7 +26,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.concurrent.*;
@@ -62,16 +59,10 @@ public class FcmHttpTransport implements FcmTransport {
             new ThreadPoolExecutor.AbortPolicy());
 
     @Autowired
-    public FcmHttpTransport(FcmMessagingUrl url, ObjectMapper mapper, ResourceLoader loader,
+    public FcmHttpTransport(FcmMessagingUrl url, ObjectMapper mapper, FirebaseCredentials credentials,
             FirebaseProperties properties, NotificationContractValidator contractValidator) {
-        this(url.value(), mapper, () -> {
-            try (var stream = loader.getResource(properties.configPath()).getInputStream()) {
-                GoogleCredentials google = GoogleCredentials.fromStream(stream, BoundedGoogleHttpTransport::new)
-                        .createScoped(List.of("https://www.googleapis.com/auth/firebase.messaging"));
-                google.refreshIfExpired();
-                return google.getAccessToken().getTokenValue();
-            }
-        }, properties.http().totalTimeout(), Clock.systemUTC(), contractValidator);
+        this(url.value(), mapper, credentials::accessToken, properties.http().totalTimeout(), Clock.systemUTC(),
+                contractValidator);
     }
 
     FcmHttpTransport(URI endpoint, ObjectMapper mapper, AccessTokenProvider credentials, Duration totalTimeout) {

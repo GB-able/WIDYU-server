@@ -116,6 +116,28 @@ groups:
                 or increase({__name__=~"fcm_degraded_(dropped|skipped)_total",reason!="throttled"}[5m]))
           - {refId: C, datasourceUid: __expr__, relativeTimeRange: {from: 0, to: 0}, model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}}
 
+      - uid: widyu-prod-push-credentials
+        title: 푸시 발송 키 사용 불가
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels: {severity: critical}
+        annotations:
+          summary: 서버가 Firebase 키를 쓰지 못해 위급 푸시를 포함한 모든 푸시가 나가지 않습니다.
+          description: '이유 {{ .Labels.reason }}. key_file이면 키 파일의 경로, 소유자, 권한, 형식을 보고 token_rejected면 키가 폐기됐는지 확인하세요. {service="widyu-api-prod"} |= "[FCM_CREDENTIALS]"에 원인이 있습니다.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum by (reason) ((fcm_credentials_failure_total{reason!="token_unavailable"} unless fcm_credentials_failure_total{reason!="token_unavailable"} offset 5m)
+                or increase(fcm_credentials_failure_total{reason!="token_unavailable"}[5m]))
+          - {refId: C, datasourceUid: __expr__, relativeTimeRange: {from: 0, to: 0}, model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}}
+
       - uid: widyu-prod-heart-ai-failing
         title: 심박 판정 서버 호출 실패
         condition: C

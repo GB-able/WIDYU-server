@@ -139,12 +139,30 @@ OAuth 자격증명 갱신과 DB preflight가 끝난 뒤 잔여 시간을 계산�
 | 정지, 토큰 비활성·소유자 변경, 설정 OFF, 가족 해제 | HTTP 없이 CANCELLED |
 | TTL 경과 / 시도 소진 | EXPIRED / EXHAUSTED |
 | credential refresh 도중 만료·자격 변경 | HTTP 직전 preflight에서 만료는 EXPIRED, 자격 변경은 CANCELLED; lease·fence 상실은 결과 미반영 |
+| 키 파일을 읽을 수 없음, 키 거부, 토큰 서버 오류 | 제한 내 재시도. 아래 「자격 증명 실패」대로 로그, 지표, 상태 확인에 드러낸다 |
 | lease 중복 claim / 오래된 finalize | 발송 소유권 획득 실패 / 결과 미반영 |
 | 커밋 후 최초 실행기 거절 | 업무 응답은 유지하고 polling으로 회수 |
 
 FCM HTTP 성공 직후 DB 반영 전에 종료되면 중복 발송이 가능하다. fence는 오래된 DB 변경을 막지만 이미 수행한 HTTP를 되돌릴 수 없다.
 
 preflight가 끝난 직후 실제 HTTP를 시작하기 전 회원·토큰·가족 상태가 바뀌는 경쟁 구간은 남는다. 외부 호출 동안 DB 잠금을 유지하지 않으므로 이 구간까지 원자적으로 막는다고 보장하지 않는다.
+
+### 자격 증명 실패 (#1346)
+
+`FcmHttpTransport.send`는 모든 전송 예외를 재시도로 바꾼다. 그래서 서버가 키 파일을 읽지 못해도 원인이 남지 않았고, `[FCM_FAILED]`는 위급이 약 5분(TTL), 일반이 약 16분(재시도 소진) 뒤에 `EXPIRED`나 `RETRY_EXHAUSTED`로만 남았다. 관리자 테스트 발송은 로그가 전혀 없었다. 재시도 동작은 유지하고, 키를 읽고 토큰을 받는 `FirebaseCredentials` 한 곳에서 실패를 드러낸다.
+
+| 이유(`reason`) | 뜻 | 로그 | 운영 알림 |
+| --- | --- | --- | --- |
+| `key_file` | 파일이 없거나, 읽을 수 없거나, 형식이 틀리다 | ERROR | 울린다 |
+| `token_rejected` | Google이 키를 거부했다 | ERROR | 울린다 |
+| `token_unavailable` | 토큰 서버에 닿지 못했거나 일시적인 서버 오류다 | WARN | 울리지 않는다 |
+
+- **지표**: `fcm.credentials.failure{reason}`을 실패마다 센다. 상태 확인에서 난 실패도 들어가므로 푸시가 없는 시간에도 늘어난다. 실패한 푸시 건수로 읽지 않는다.
+- **로그**: `[FCM_CREDENTIALS]`를 이유마다 10분에 한 번만 남긴다. 파일을 열지 못한 이유만 예외 문구를 싣고, 나머지는 계정 주소나 응답 본문이 섞일 수 있어 예외 종류만 싣는다.
+- **상태 확인**: `dev`와 `prod`에서 키 파일을 읽을 수 없거나 형식이 틀리면 `/actuator/health`가 DOWN이다. 두 배포 스크립트가 상태 확인으로 성공을 판단하므로 배포가 실패한다. 개발은 직전 이미지로 자동 되돌린다.
+- **기동을 막지 않는 이유**: 운영 배포에는 자동 되돌리기가 없다. 기동을 실패시키면 푸시 문제 하나로 심박과 위치 수신까지 멈춘다. DOWN이면 배포는 실패로 끝나지만 API는 요청을 계속 받는다.
+- **Google에 묻지 않는 이유**: 상태 확인에서 토큰을 받으면 Google 장애가 서버 장애로 보이고 정상 배포가 막힌다. 폐기된 키는 상태 확인이 아니라 첫 발송 때 `token_rejected`로 드러난다.
+- 키 없이 띄우는 `local`과 `test`에는 상태 확인을 붙이지 않는다. 로그와 지표는 남는다.
 
 ## 7. 인수조건 (Acceptance Criteria)
 
@@ -163,6 +181,9 @@ preflight가 끝난 직후 실제 HTTP를 시작하기 전 회원·토큰·가�
 - [x] AC13: loopback에서 OAuth/preflight 대기를 차감한 Android TTL, APNs 절대 만료, 재시도 notificationId 유지 및 만료 시 HTTP 0건을 확인한다.
 - [x] AC14: 승인된 재시도·TTL 기본값을 prod YAML/Compose에서 제공하고, 운영 YAML 로드와 Compose 기본값을 회귀로 확인한다.
 - [x] AC15: 수신자 불명 legacy 행은 토큰 계정 전환 뒤에도 앱 목록·개수·개별/전체 읽음 경로에서 숨기고 DB 원본은 보존한다.
+- [x] AC16: 키 파일이 없거나, 읽을 수 없거나, 형식이 틀리면 `dev`와 `prod`의 상태 확인이 DOWN이고 원인이 ERROR에 남으며 파일 내용은 남지 않는다. 정상이면 Google 요청 없이 UP이다(#1346).
+- [x] AC17: 발송 중 자격 증명 실패가 이유별 지표에 매번 남고, 반복돼도 로그는 10분에 한 번이며, 결과는 지금처럼 재시도다(#1346).
+- [ ] AC18: 개발 서버 배포 뒤 키 파일이 정상인 상태에서 상태 확인이 UP이다(#1346).
 
 최종 `bash scripts/harness/verify.sh`는 exit 0으로 통과했다. Gradle 전체 테스트 실행은 29초이며 Domain 28건 통과, API 574건 중 571건 통과·3건 skipped·실패/오류 0건이다. 합계 599건 통과·3건 skipped다. skipped 3건은 `test_300mb.mp4`가 없는 `VideoCompressionBenchmarkTest` 로컬 벤치마크다. outbox 통합 테스트 13건은 XML 기준 0.213초에 통과했고 HTTP 14케이스는 loopback으로 검증했다. compileJava와 정적 검사도 통과했다. 이 수치는 로컬 회귀 실행시간이며 운영 성능 실측이 아니다.
 

@@ -46,6 +46,7 @@ flowchart LR
 | 상황 | 처리 |
 | --- | --- |
 | timeout / 429 / 5xx | 제한 내 재시도. Retry-After가 자체 지연보다 길면 반영 |
+| Firebase 키 파일이나 토큰 발급 실패 | 제한 내 재시도. `[FCM_CREDENTIALS]` 로그와 `fcm.credentials.failure` 지표를 남긴다. 키 파일 문제면 개발과 운영의 상태 확인이 DOWN |
 | 토큰 영구 무효 | 발송 당시 토큰과 현재 소유자가 일치하는 경우만 비활성화하고 종료 |
 | 회원 정지 / 토큰 이전 / 설정 OFF / 가족 해제 | 발송 전 검증에서 CANCELLED |
 | 만료 / 시도 소진 | EXPIRED / EXHAUSTED |
