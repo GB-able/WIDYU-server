@@ -85,11 +85,11 @@ class ProductionEnvironmentTest(unittest.TestCase):
                  "BWS_PROJECT_ID": PROJECT_ID} | environment, capture_output=True, text=True)
 
     def deploy(self, fail_on="never-matches"):
-        """config는 실제 Compose와 실제 validate-prod.py로 확인하고 나머지 docker 명령은 기록만 한다."""
+        """config는 실제 Compose와 실제 validate-prod.py로 확인하고 나머지 docker 명령은 기록만 한다. 서버에 이미지는 없다."""
         docker = shutil.which("docker")
         self.assertIsNotNone(docker, "docker compose가 필요합니다")
         self.executable("docker", f"printf '%s\\n' \"$*\" >> '{self.log}'\n"
-                                  f"case \"$*\" in *' config '*) exec '{docker}' \"$@\";; *'{fail_on}'*) exit 1;; esac\n")
+                                  f"case \"$*\" in *' config '*) exec '{docker}' \"$@\";; 'image inspect '*|*'{fail_on}'*) exit 1;; esac\n")
         self.executable("curl", "exit 0\n")
         self.executable("flock", "exit 0\n")
         return subprocess.run(
