@@ -14,10 +14,26 @@ Parameters:
     Description: Default public subnet for the server (routed to an internet gateway). Do not change after creation.
   DbSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: Default subnets for the DB subnet group. Select at least two in different Availability Zones.
+    Description: Default subnets in at least two Availability Zones. The DB subnet group uses them only when DbUsePrivateSubnets is false.
   DbAvailabilityZone:
     Type: AWS::EC2::AvailabilityZone::Name
-    Description: Availability Zone for the DB. Use the same zone as the server subnet; a different zone adds transfer cost and latency. DbSubnetIds must include a subnet in this zone.
+    Description: Availability Zone for the DB. Use the same zone as the server subnet; a different zone adds transfer cost and latency. When DbUsePrivateSubnets is false, DbSubnetIds must include a subnet in this zone.
+  DbSecondAvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: Second Availability Zone of the DB subnet group. Must differ from DbAvailabilityZone. Do not change after creation.
+  DbPrivateSubnetCidrA:
+    Type: String
+    Default: 172.31.64.0/24
+    Description: IPv4 range of the private DB subnet in DbAvailabilityZone. Must not overlap existing subnets. Do not change after creation.
+  DbPrivateSubnetCidrB:
+    Type: String
+    Default: 172.31.65.0/24
+    Description: IPv4 range of the private DB subnet in DbSecondAvailabilityZone. Must not overlap existing subnets. Do not change after creation.
+  DbUsePrivateSubnets:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Puts the private subnets in the DB subnet group. For a stack whose DB is still in DbSubnetIds, use false until the DB has been moved.
   ServerImageId:
     Type: AWS::EC2::Image::Id
     Description: Amazon Linux 2023 standard arm64 AMI ID. Do not change after creation; a change replaces the server.
@@ -71,6 +87,7 @@ Parameters:
 
 Conditions:
   DeploySsh: !Equals [!Ref EnableDeploySsh, "true"]
+  DbInPrivateSubnets: !Equals [!Ref DbUsePrivateSubnets, "true"]
 
 Resources:
   # ---------- 서버 ----------
@@ -177,7 +194,7 @@ Resources:
           docker compose version
 
   # ---------- DB ----------
-  # DB를 남기면 DB가 쓰는 보안 그룹, 서브넷 그룹, 파라미터 그룹도 지울 수 없어 함께 남긴다.
+  # DB를 남기면 DB가 쓰는 보안 그룹, 서브넷과 서브넷 그룹, 파라미터 그룹도 지울 수 없어 함께 남긴다.
   DbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     DeletionPolicy: Retain
@@ -197,13 +214,64 @@ Resources:
       SourceSecurityGroupId: !GetAtt ServerSecurityGroup.GroupId
       Description: MySQL from server
 
+  # DB 전용 프라이빗 서브넷. 라우팅 표에 경로를 넣지 않아 VPC 안에서만 닿는다.
+  # 연결도 남긴다. 연결이 없어지면 서브넷이 인터넷 경로가 있는 VPC 기본 라우팅 표를 쓴다.
+  DbPrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: !Ref VpcId
+      AvailabilityZone: !Ref DbAvailabilityZone
+      CidrBlock: !Ref DbPrivateSubnetCidrA
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName}-db-private-a"}
+
+  DbPrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: !Ref VpcId
+      AvailabilityZone: !Ref DbSecondAvailabilityZone
+      CidrBlock: !Ref DbPrivateSubnetCidrB
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName}-db-private-b"}
+
+  DbPrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: !Ref VpcId
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName}-db-private"}
+
+  DbPrivateSubnetARoute:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      SubnetId: !Ref DbPrivateSubnetA
+      RouteTableId: !Ref DbPrivateRouteTable
+
+  DbPrivateSubnetBRoute:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      SubnetId: !Ref DbPrivateSubnetB
+      RouteTableId: !Ref DbPrivateRouteTable
+
   DbSubnetGroup:
     Type: AWS::RDS::DBSubnetGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
       DBSubnetGroupDescription: WIDYU production database
-      SubnetIds: !Ref DbSubnetIds
+      SubnetIds: !If [DbInPrivateSubnets, [!Ref DbPrivateSubnetA, !Ref DbPrivateSubnetB], !Ref DbSubnetIds]
 
   DbParameterGroup:
     Type: AWS::RDS::DBParameterGroup
@@ -372,6 +440,12 @@ Outputs:
   RdsEndpoint:
     Description: RDS_ENDPOINT
     Value: !GetAtt Database.Endpoint.Address
+  DbPrivateSubnetIdA:
+    Description: Private DB subnet in DbAvailabilityZone
+    Value: !Ref DbPrivateSubnetA
+  DbPrivateSubnetIdB:
+    Description: Private DB subnet in DbSecondAvailabilityZone
+    Value: !Ref DbPrivateSubnetB
   S3BucketName:
     Description: S3_BUCKET_NAME
     Value: !Ref Bucket
