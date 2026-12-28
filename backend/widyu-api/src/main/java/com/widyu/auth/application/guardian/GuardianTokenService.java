@@ -7,6 +7,8 @@ import com.widyu.global.security.JwtTokenProvider;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.member.Member;
 import com.widyu.member.MemberRole;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,16 +22,23 @@ public class GuardianTokenService {
 
     private final JwtTokenProvider jwtTokenProvider;
     private final MemberUtil memberUtil;
+    private final EntityManager entityManager;
 
     /**
      * 리프레시 토큰으로 새로운 토큰 쌍 발급
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public TokenPairResponse reissueTokenPair(RefreshTokenRequest request) {
 
         RefreshTokenDto refreshTokenDto = jwtTokenProvider.retrieveRefreshToken(request.refreshToken());
 
         Member member = memberUtil.getMemberByMemberId(refreshTokenDto.memberId());
+
+        // 비밀번호 재설정과 겹치면 계정 행 잠금으로 줄을 세운다. 기다리는 사이 토큰이 지워졌으면 다시 확인할 때 거부된다
+        if (member.getLocalAccount() != null) {
+            entityManager.refresh(member.getLocalAccount(), LockModeType.PESSIMISTIC_WRITE);
+            jwtTokenProvider.retrieveRefreshToken(request.refreshToken());
+        }
 
         // 토큰 재발급이므로 기존 loginType을 유지하기 위해 회원의 계정 타입 확인
         String loginType = resolveLoginType(member);

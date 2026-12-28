@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
@@ -31,6 +32,8 @@ import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.LocalAccountRepository;
 import com.widyu.member.repository.MemberRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Optional;
@@ -57,6 +60,7 @@ class LocalLoginServiceTest {
     @Mock private AuthLimitStore authLimitStore;
     @Mock private ClientIpResolver clientIpResolver;
     @Mock private RefreshTokenRepository refreshTokenRepository;
+    @Mock private EntityManager entityManager;
 
     @InjectMocks
     private LocalLoginService localLoginService;
@@ -376,6 +380,43 @@ class LocalLoginServiceTest {
         // then
         assertThat(account.getPassword()).isEqualTo("encoded-new");
         verify(refreshTokenRepository).deleteById(2L);
+    }
+
+    @Test
+    @DisplayName("소셜 로그인만 쓰는 회원이 비밀번호 재설정을 요청하면 MEMBER_NOT_FOUND 예외가 발생하고 로그인을 끊지 않는다")
+    void 로컬_계정이_없는_회원의_비밀번호_재설정은_로그인을_끊지_않는다() {
+        // given
+        HttpServletRequest httpRequest = mock(HttpServletRequest.class);
+        TemporaryMember temporaryMember = TemporaryMember.createTemporaryMember("홍길동", "01000000004");
+        given(temporaryMemberUtil.getTemporaryMemberFromRequest(httpRequest)).willReturn(temporaryMember);
+        Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01000000004");
+        given(memberRepository.findTop2ByPhoneNumberAndName("01000000004", "홍길동")).willReturn(List.of(member));
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.changePassword(new ChangePasswordRequest("newPass1!"), httpRequest))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.MEMBER_NOT_FOUND);
+        verifyNoInteractions(refreshTokenRepository);
+    }
+
+    @Test
+    @DisplayName("비밀번호를 확인한 뒤 계정을 잠그는 사이 비밀번호가 바뀌면 토큰을 발급하지 않고 INVALID_PASSWORD 예외가 발생한다")
+    void 로그인_도중_비밀번호가_바뀌면_토큰을_발급하지_않는다() {
+        // given
+        Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01000000005");
+        LocalAccount account = LocalAccount.createLocalAccount(member, "race@test.com", "encoded-old");
+        given(localAccountRepository.findByEmail("race@test.com")).willReturn(Optional.of(account));
+        given(passwordEncoder.matches("oldPass1!", "encoded-old")).willReturn(true);
+        willAnswer(invocation -> {
+            account.changePassword("encoded-new");
+            return null;
+        }).given(entityManager).refresh(account, LockModeType.PESSIMISTIC_WRITE);
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.signIn(new LocalGuardianSignInRequest("race@test.com", "oldPass1!")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_PASSWORD);
+        verifyNoInteractions(jwtTokenProvider);
     }
 
     @Test

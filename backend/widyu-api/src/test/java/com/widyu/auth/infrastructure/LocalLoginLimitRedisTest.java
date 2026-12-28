@@ -21,6 +21,7 @@ import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.LocalAccountRepository;
 import com.widyu.member.repository.MemberRepository;
+import jakarta.persistence.EntityManager;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,11 +42,13 @@ class LocalLoginLimitRedisTest {
     @Mock private TemporaryMemberUtil temporary;
     @Mock private ClientIpResolver ip;
     @Mock private RefreshTokenRepository refreshTokens;
+    @Mock private EntityManager entityManager;
 
     private LocalLoginService service(AuthRedisFixture fixture) {
         given(ip.resolve()).willReturn("192.0.2.1");
         var store = new AuthLimitStore(fixture.redis, new AuthLimitProperties(60, 3, 10, 30, 1000, 900, 10, 100));
-        return new LocalLoginService(encoder, members, accounts, tokens, temporary, store, ip, refreshTokens);
+        return new LocalLoginService(encoder, members, accounts, tokens, temporary, store, ip, refreshTokens,
+                entityManager);
     }
 
     private LocalAccount account() {

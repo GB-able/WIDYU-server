@@ -2,27 +2,38 @@ package com.widyu.auth.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.widyu.auth.TemporaryMember;
 import com.widyu.auth.application.SmsService;
 import com.widyu.auth.application.VerificationCodeService;
 import com.widyu.auth.application.guardian.local.LocalLoginService;
+import com.widyu.auth.dto.request.LocalGuardianSignInRequest;
 import com.widyu.auth.dto.response.LocalSignupResponse;
 import com.widyu.auth.repository.TemporaryMemberRepository;
 import com.widyu.fcm.application.FcmTransport;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
+import com.widyu.member.LocalAccount;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.SocialAccount;
 import com.widyu.member.repository.LocalAccountRepository;
 import com.widyu.member.repository.MemberRepository;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -51,6 +62,7 @@ class LocalGuardianSignupIntegrationTest {
     @Autowired private LocalLoginService localLoginService;
     @Autowired private MemberRepository memberRepository;
     @Autowired private LocalAccountRepository localAccountRepository;
+    @SpyBean private PasswordEncoder passwordEncoder;
 
     // Redis 레포지토리는 H2 테스트 환경에서 MockBean으로 대체
     @MockBean private TemporaryMemberRepository temporaryMemberRepository;
@@ -173,5 +185,31 @@ class LocalGuardianSignupIntegrationTest {
         // then
         assertThat(tokenPair).isNotNull();
         assertThat(tokenPair.accessToken()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("옛 비밀번호를 확인한 직후 다른 요청이 비밀번호를 바꾸면 로그인을 거부하고 리프레시 토큰을 저장하지 않는다")
+    void 로그인_도중_비밀번호가_바뀌면_새_토큰을_저장하지_않는다() {
+        // given
+        localLoginService.signupGuardianWithLocal(
+                TemporaryMember.createTemporaryMember("홍길동", "01012345678"), "race@test.com", "password1!");
+        clearInvocations(refreshTokenRepository);
+        willAnswer(invocation -> {
+            Object matched = invocation.callRealMethod();
+            // 다른 스레드의 별도 트랜잭션이 비밀번호를 바꾸고 커밋한다
+            CompletableFuture.runAsync(() -> {
+                LocalAccount account = localAccountRepository.findByEmail("race@test.com").orElseThrow();
+                account.changePassword("encoded-new");
+                localAccountRepository.save(account);
+            }).join();
+            return matched;
+        }).given(passwordEncoder).matches(eq("password1!"), any());
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.signIn(
+                new LocalGuardianSignInRequest("race@test.com", "password1!")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_PASSWORD);
+        verify(refreshTokenRepository, never()).save(any());
     }
 }
