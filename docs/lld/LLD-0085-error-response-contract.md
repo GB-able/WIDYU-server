@@ -32,7 +32,7 @@
 ### Out of scope
 - **DTO 검증 보강**: 길이 검증 `@Size`, 빠진 `@Valid`, page·size·year·month 범위 검증. #756의 두 번째 PR에서 한다.
 - **`IllegalArgumentException`·`DateTimeException`의 전역 400 매핑**: 서버 버그도 같은 예외를 던지므로 전역에서 400으로 바꾸지 않는다. 원인 지점의 검증으로 막는다.
-- **JWT 필터의 별도 오류 응답 형식**(`ErrorResponse`, traceId 없음)
+- **JWT 필터의 별도 오류 응답 형식**(`ErrorResponse`, traceId 없음). 토큰 오류에만 쓴다. 필터의 서버 오류는 #1298부터 이 문서의 계약을 따른다([LLD-0060](LLD-0060-inactive-member-token-block.md) 6절)
 - **WebSocket STOMP 오류 응답**(LLD-0084의 `WebSocketExceptionHandler`)
 - **도메인 ErrorCode 정리**: 401인데 `APPLE_5003`처럼 상태와 맞지 않는 코드 등
 
