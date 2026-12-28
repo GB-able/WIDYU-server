@@ -12,6 +12,7 @@ import com.widyu.auth.dto.response.MemberInfoResponse;
 import com.widyu.auth.dto.response.SignUpUserInfo;
 import com.widyu.auth.dto.response.TokenPairResponse;
 import com.widyu.auth.dto.response.UserProfile;
+import com.widyu.auth.repository.RefreshTokenRepository;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.security.JwtTokenProvider;
@@ -23,6 +24,8 @@ import com.widyu.member.MemberType;
 import com.widyu.member.SocialAccount;
 import com.widyu.member.repository.LocalAccountRepository;
 import com.widyu.member.repository.MemberRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +44,8 @@ public class LocalLoginService {
     private final TemporaryMemberUtil temporaryMemberUtil;
     private final AuthLimitStore authLimitStore;
     private final ClientIpResolver clientIpResolver;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final EntityManager entityManager;
 
     // Valid BCrypt hash used only to equalize the password work for unknown accounts.
     private static final String DUMMY_PASSWORD = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
@@ -85,7 +90,7 @@ public class LocalLoginService {
         return !localAccountRepository.existsByEmail(request.email());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public TokenPairResponse signIn(LocalGuardianSignInRequest request) {
         if (request.email() == null || request.email().isBlank() || request.email().length() > 254
                 || request.password() == null || request.password().isBlank() || request.password().length() > 256) {
@@ -106,7 +111,8 @@ public class LocalLoginService {
         boolean matches = passwordEncoder.matches(request.password(), encodedPassword);
         // 보호자 로그인은 일반 회원만 받는다. 관리자 계정은 관리자 로그인 경로로만 들어온다
         boolean authenticated = localAccount != null && matches
-                && localAccount.getMember().getRole() == MemberRole.USER;
+                && localAccount.getMember().getRole() == MemberRole.USER
+                && isPasswordUnchangedAfterLock(localAccount, encodedPassword);
         authLimitStore.completeLogin(attempt, authenticated);
         if (!authenticated) {
             throw new BusinessException(ErrorCode.INVALID_PASSWORD);
@@ -114,6 +120,12 @@ public class LocalLoginService {
 
         Member member = localAccount.getMember();
         return jwtTokenProvider.generateTokenPair(member.getId(), member.getRole(), "local");
+    }
+
+    // 비밀번호 재설정이 토큰을 지운 뒤에 옛 비밀번호로 새 토큰을 저장하지 않게, 계정 행을 잠그고 그 사이 바뀌었는지 본다
+    private boolean isPasswordUnchangedAfterLock(LocalAccount localAccount, String checkedPassword) {
+        entityManager.refresh(localAccount, LockModeType.PESSIMISTIC_WRITE);
+        return checkedPassword.equals(localAccount.getPassword());
     }
 
     // SMS로 본인 확인한 이름·전화번호의 회원만 조회한다. 요청 본문만으로는 다른 회원의 이메일을 볼 수 없다
@@ -142,8 +154,18 @@ public class LocalLoginService {
 
         Member member = findOnlyMemberByPhoneNumberAndName(phoneNumber, name);
 
+        LocalAccount localAccount = member.getLocalAccount();
+        // 소셜 로그인만 쓰는 회원은 바꿀 비밀번호가 없다. 로그인을 끊기 전에 거부한다
+        if (localAccount == null) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+
         String encodedPw = passwordEncoder.encode(request.password());
-        member.getLocalAccount().changePassword(encodedPw);
+        // 계정을 뺏긴 사람이 비밀번호를 바꾸면 이미 로그인된 다른 기기도 끊는다. 지우지 못하면 비밀번호도 바꾸지 않는다.
+        // 로그인과 토큰 재발급도 같은 행을 잠그므로, 삭제와 커밋 사이에 새 토큰이 저장되지 않는다
+        entityManager.refresh(localAccount, LockModeType.PESSIMISTIC_WRITE);
+        refreshTokenRepository.deleteById(member.getId());
+        localAccount.changePassword(encodedPw);
 
         temporaryMemberUtil.deleteTemporaryMember(temporaryMember.getId());
 

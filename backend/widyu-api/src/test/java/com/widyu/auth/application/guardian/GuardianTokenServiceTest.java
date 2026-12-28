@@ -1,6 +1,7 @@
 package com.widyu.auth.application.guardian;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -10,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import com.widyu.auth.dto.RefreshTokenDto;
 import com.widyu.auth.dto.request.RefreshTokenRequest;
 import com.widyu.auth.dto.response.TokenPairResponse;
+import com.widyu.global.error.BusinessException;
+import com.widyu.global.error.ErrorCode;
 import com.widyu.global.security.JwtTokenProvider;
 import com.widyu.global.util.MemberUtil;
 import com.widyu.member.LocalAccount;
@@ -17,6 +20,7 @@ import com.widyu.member.Member;
 import com.widyu.member.MemberRole;
 import com.widyu.member.MemberType;
 import com.widyu.member.SocialAccount;
+import jakarta.persistence.EntityManager;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -33,6 +37,7 @@ class GuardianTokenServiceTest {
 
     @Mock private JwtTokenProvider jwtTokenProvider;
     @Mock private MemberUtil memberUtil;
+    @Mock private EntityManager entityManager;
 
     @InjectMocks
     private GuardianTokenService guardianTokenService;
@@ -118,5 +123,25 @@ class GuardianTokenServiceTest {
         // then
         verify(jwtTokenProvider, never()).createRefreshTokenDto(any());
         verify(jwtTokenProvider).generateTokenPair(any(), eq(MemberRole.USER), eq("kakao"));
+    }
+
+    @Test
+    @DisplayName("계정을 잠그는 사이 비밀번호 재설정이 토큰을 지웠으면 새 토큰을 발급하지 않고 INVALID_REFRESH_TOKEN 예외가 발생한다")
+    void 재발급_도중_토큰이_지워지면_새_토큰을_발급하지_않는다() {
+        // given
+        Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01012345678");
+        ReflectionTestUtils.setField(member, "id", 1L);
+        ReflectionTestUtils.setField(member, "localAccount",
+                LocalAccount.createLocalAccount(member, "test@test.com", "pw"));
+        given(jwtTokenProvider.retrieveRefreshToken("refresh-token"))
+                .willReturn(new RefreshTokenDto(1L, "refresh-token", 604800L))
+                .willThrow(new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN));
+        given(memberUtil.getMemberByMemberId(1L)).willReturn(member);
+
+        // when & then
+        assertThatThrownBy(() -> guardianTokenService.reissueTokenPair(new RefreshTokenRequest("refresh-token")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REFRESH_TOKEN);
+        verify(jwtTokenProvider, never()).generateTokenPair(any(), any(), any());
     }
 }

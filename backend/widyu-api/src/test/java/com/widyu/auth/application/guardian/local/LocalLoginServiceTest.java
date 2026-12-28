@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -20,6 +22,7 @@ import com.widyu.auth.dto.request.SmsVerificationRequest;
 import com.widyu.auth.dto.response.LocalSignupResponse;
 import com.widyu.auth.dto.response.MemberInfoResponse;
 import com.widyu.auth.dto.response.TokenPairResponse;
+import com.widyu.auth.repository.RefreshTokenRepository;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.security.JwtTokenProvider;
@@ -29,6 +32,8 @@ import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.member.repository.LocalAccountRepository;
 import com.widyu.member.repository.MemberRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Optional;
@@ -38,6 +43,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -53,6 +59,8 @@ class LocalLoginServiceTest {
 
     @Mock private AuthLimitStore authLimitStore;
     @Mock private ClientIpResolver clientIpResolver;
+    @Mock private RefreshTokenRepository refreshTokenRepository;
+    @Mock private EntityManager entityManager;
 
     @InjectMocks
     private LocalLoginService localLoginService;
@@ -353,13 +361,14 @@ class LocalLoginServiceTest {
     }
 
     @Test
-    @DisplayName("일반 보호자가 비밀번호 재설정을 요청하면 새 비밀번호로 바꾼다")
-    void 일반_보호자는_비밀번호를_재설정한다() {
+    @DisplayName("일반 보호자가 비밀번호 재설정을 요청하면 새 비밀번호로 바꾸고 기존 리프레시 토큰을 지운다")
+    void 비밀번호를_재설정하면_기존_로그인을_끊는다() {
         // given
         HttpServletRequest httpRequest = mock(HttpServletRequest.class);
         TemporaryMember temporaryMember = TemporaryMember.createTemporaryMember("홍길동", "01000000002");
         given(temporaryMemberUtil.getTemporaryMemberFromRequest(httpRequest)).willReturn(temporaryMember);
         Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01000000002");
+        ReflectionTestUtils.setField(member, "id", 2L);
         LocalAccount account = LocalAccount.createLocalAccount(member, "guardian@test.com", "encoded-old");
         ReflectionTestUtils.setField(member, "localAccount", account);
         given(memberRepository.findTop2ByPhoneNumberAndName("01000000002", "홍길동")).willReturn(List.of(member));
@@ -370,5 +379,64 @@ class LocalLoginServiceTest {
 
         // then
         assertThat(account.getPassword()).isEqualTo("encoded-new");
+        verify(refreshTokenRepository).deleteById(2L);
+    }
+
+    @Test
+    @DisplayName("소셜 로그인만 쓰는 회원이 비밀번호 재설정을 요청하면 MEMBER_NOT_FOUND 예외가 발생하고 로그인을 끊지 않는다")
+    void 로컬_계정이_없는_회원의_비밀번호_재설정은_로그인을_끊지_않는다() {
+        // given
+        HttpServletRequest httpRequest = mock(HttpServletRequest.class);
+        TemporaryMember temporaryMember = TemporaryMember.createTemporaryMember("홍길동", "01000000004");
+        given(temporaryMemberUtil.getTemporaryMemberFromRequest(httpRequest)).willReturn(temporaryMember);
+        Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01000000004");
+        given(memberRepository.findTop2ByPhoneNumberAndName("01000000004", "홍길동")).willReturn(List.of(member));
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.changePassword(new ChangePasswordRequest("newPass1!"), httpRequest))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.MEMBER_NOT_FOUND);
+        verifyNoInteractions(refreshTokenRepository);
+    }
+
+    @Test
+    @DisplayName("비밀번호를 확인한 뒤 계정을 잠그는 사이 비밀번호가 바뀌면 토큰을 발급하지 않고 INVALID_PASSWORD 예외가 발생한다")
+    void 로그인_도중_비밀번호가_바뀌면_토큰을_발급하지_않는다() {
+        // given
+        Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01000000005");
+        LocalAccount account = LocalAccount.createLocalAccount(member, "race@test.com", "encoded-old");
+        given(localAccountRepository.findByEmail("race@test.com")).willReturn(Optional.of(account));
+        given(passwordEncoder.matches("oldPass1!", "encoded-old")).willReturn(true);
+        willAnswer(invocation -> {
+            account.changePassword("encoded-new");
+            return null;
+        }).given(entityManager).refresh(account, LockModeType.PESSIMISTIC_WRITE);
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.signIn(new LocalGuardianSignInRequest("race@test.com", "oldPass1!")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_PASSWORD);
+        verifyNoInteractions(jwtTokenProvider);
+    }
+
+    @Test
+    @DisplayName("리프레시 토큰을 지우지 못하면 비밀번호를 바꾸지 않고 임시 토큰도 남긴다")
+    void 리프레시_토큰을_지우지_못하면_비밀번호를_바꾸지_않는다() {
+        // given
+        HttpServletRequest httpRequest = mock(HttpServletRequest.class);
+        TemporaryMember temporaryMember = TemporaryMember.createTemporaryMember("홍길동", "01000000003");
+        given(temporaryMemberUtil.getTemporaryMemberFromRequest(httpRequest)).willReturn(temporaryMember);
+        Member member = Member.createMember(MemberType.GUARDIAN, "홍길동", "01000000003");
+        ReflectionTestUtils.setField(member, "id", 3L);
+        LocalAccount account = LocalAccount.createLocalAccount(member, "guardian3@test.com", "encoded-old");
+        ReflectionTestUtils.setField(member, "localAccount", account);
+        given(memberRepository.findTop2ByPhoneNumberAndName("01000000003", "홍길동")).willReturn(List.of(member));
+        willThrow(new RedisConnectionFailureException("redis down")).given(refreshTokenRepository).deleteById(3L);
+
+        // when & then
+        assertThatThrownBy(() -> localLoginService.changePassword(new ChangePasswordRequest("newPass1!"), httpRequest))
+                .isInstanceOf(RedisConnectionFailureException.class);
+        assertThat(account.getPassword()).isEqualTo("encoded-old");
+        verify(temporaryMemberUtil, never()).deleteTemporaryMember(any());
     }
 }
