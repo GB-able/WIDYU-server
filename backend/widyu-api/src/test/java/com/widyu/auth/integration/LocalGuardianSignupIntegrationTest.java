@@ -4,16 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import com.widyu.auth.RefreshToken;
 import com.widyu.auth.TemporaryMember;
 import com.widyu.auth.application.SmsService;
 import com.widyu.auth.application.VerificationCodeService;
+import com.widyu.auth.application.guardian.GuardianAuthService;
 import com.widyu.auth.application.guardian.local.LocalLoginService;
 import com.widyu.auth.dto.request.LocalGuardianSignInRequest;
+import com.widyu.auth.dto.request.RefreshTokenRequest;
 import com.widyu.auth.dto.response.LocalSignupResponse;
 import com.widyu.auth.repository.TemporaryMemberRepository;
 import com.widyu.fcm.application.FcmTransport;
@@ -25,7 +29,9 @@ import com.widyu.member.MemberType;
 import com.widyu.member.SocialAccount;
 import com.widyu.member.repository.LocalAccountRepository;
 import com.widyu.member.repository.MemberRepository;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,6 +42,7 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import software.amazon.awssdk.services.s3.S3Client;
 
 @SpringBootTest
@@ -60,6 +67,7 @@ class LocalGuardianSignupIntegrationTest {
 
     @Autowired private VerificationCodeService verificationCodeService;
     @Autowired private LocalLoginService localLoginService;
+    @Autowired private GuardianAuthService guardianAuthService;
     @Autowired private MemberRepository memberRepository;
     @Autowired private LocalAccountRepository localAccountRepository;
     @SpyBean private PasswordEncoder passwordEncoder;
@@ -211,5 +219,30 @@ class LocalGuardianSignupIntegrationTest {
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_PASSWORD);
         verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("이메일로 가입한 보호자가 리프레시 토큰으로 재발급하면 쓰기 트랜잭션에서 계정을 잠그고 새 토큰을 반환한다")
+    void 이메일로_가입한_보호자의_토큰을_재발급한다() {
+        // given
+        LocalSignupResponse signup = localLoginService.signupGuardianWithLocal(
+                TemporaryMember.createTemporaryMember("홍길동", "01012345678"), "reissue@test.com", "password1!");
+        Long memberId = memberRepository.findTop2ByPhoneNumber("01012345678").get(0).getId();
+        given(refreshTokenRepository.findById(memberId)).willReturn(Optional.of(
+                RefreshToken.builder().memberId(memberId).token(signup.refreshToken()).ttl(1000L).build()));
+        // MySQL은 읽기 전용 트랜잭션의 잠금 조회를 거절하지만 H2는 허용한다. H2로 도는 CI에서도 드러나게 직접 확인한다
+        AtomicBoolean readOnly = new AtomicBoolean();
+        willAnswer(invocation -> {
+            readOnly.set(TransactionSynchronizationManager.isCurrentTransactionReadOnly());
+            return invocation.getArgument(0);
+        }).given(refreshTokenRepository).save(any());
+
+        // when
+        var tokenPair = guardianAuthService.reissueTokenPair(new RefreshTokenRequest(signup.refreshToken()));
+
+        // then
+        assertThat(tokenPair.accessToken()).isNotBlank();
+        assertThat(tokenPair.refreshToken()).isNotBlank();
+        assertThat(readOnly).isFalse();
     }
 }

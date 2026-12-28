@@ -112,7 +112,8 @@ public class GuardianAuthService {
         return localLoginService.findMemberByPhoneNumberAndName(request, httpServletRequest);
     }
 
-    @Transactional(readOnly = true)
+    // 재발급은 계정 행을 잠근다. MySQL은 읽기 전용 트랜잭션의 잠금 조회를 거절하므로 readOnly로 두지 않는다
+    @Transactional
     public TokenPairResponse reissueTokenPair(RefreshTokenRequest request) {
         return guardianTokenService.reissueTokenPair(request);
     }
