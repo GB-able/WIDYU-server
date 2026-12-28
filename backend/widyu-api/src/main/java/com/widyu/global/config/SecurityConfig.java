@@ -4,7 +4,8 @@ import com.widyu.admin.validator.AdminAccessValidator;
 import com.widyu.global.filter.JwtAuthenticationFilter;
 import com.widyu.global.security.ActiveMemberValidator;
 import com.widyu.global.security.JwtTokenProvider;
-import lombok.RequiredArgsConstructor;
+import jakarta.servlet.DispatcherType;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -19,18 +20,15 @@ import org.springframework.security.web.header.writers.DelegatingRequestMatcherH
 import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration
 @EnableWebSecurity
-@RequiredArgsConstructor
 public class SecurityConfig {
 
-    private final JwtTokenProvider jwtTokenProvider;
-    private final AdminAccessValidator adminAccessValidator;
-    private final ActiveMemberValidator activeMemberValidator;
-
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationFilter jwtAuthenticationFilter)
+            throws Exception {
         // CSRF 비활성화, 기본 인증 및 폼 로그인 비활성화, 세션 STATELESS 설정
         http.httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -56,6 +54,8 @@ public class SecurityConfig {
         http.authorizeHttpRequests(
                         authorize ->
                                 authorize
+                                        // 이미 실패한 요청의 오류 응답이다. 막으면 500, 400이 본문 없는 401로 바뀐다 (LLD-0060)
+                                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                                         // SockJS 핸드쉐이크 및 통신 경로 허용
                                         .requestMatchers("/ws/location/**").permitAll()
                                         // 인증/인가 관련 API 경로 허용
@@ -81,7 +81,7 @@ public class SecurityConfig {
 
         // JWT 인증 필터 추가
         http.addFilterBefore(
-                jwtAuthenticationFilter(jwtTokenProvider),
+                jwtAuthenticationFilter,
                 UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
@@ -94,7 +94,11 @@ public class SecurityConfig {
 
     @Bean
     public JwtAuthenticationFilter jwtAuthenticationFilter(
-            JwtTokenProvider jwtTokenProvider) {
-        return new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator);
+            JwtTokenProvider jwtTokenProvider,
+            AdminAccessValidator adminAccessValidator,
+            ActiveMemberValidator activeMemberValidator,
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
+        return new JwtAuthenticationFilter(
+                jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
     }
 }

@@ -28,6 +28,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -44,6 +45,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenProvider jwtTokenProvider;
     private final AdminAccessValidator adminAccessValidator;
     private final ActiveMemberValidator activeMemberValidator;
+    private final HandlerExceptionResolver exceptionResolver;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
@@ -73,6 +75,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } catch (BusinessException e) {
                 SecurityContextHolder.clearContext();
                 writeErrorResponse(response, e);
+                return;
+            } catch (RuntimeException e) {
+                // DB 연결 실패 같은 서버 오류다. 필터 밖으로 던지면 인증 정보 없이 /error로 넘어가 401이 되므로,
+                // 컨트롤러 예외와 같은 처리기(GlobalExceptionHandler)로 응답한다 (LLD-0060)
+                SecurityContextHolder.clearContext();
+                if (exceptionResolver.resolveException(request, response, null, e) == null) {
+                    throw e; // 응답을 만들지 못했다. 빈 200이 나가지 않게 컨테이너의 500 처리로 넘긴다
+                }
                 return;
             }
         }

@@ -1,6 +1,7 @@
 package com.widyu.global.filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
@@ -21,10 +22,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("JWT 인증 필터 단위 테스트")
@@ -39,6 +42,9 @@ class JwtAuthenticationFilterTest {
     @Mock
     private ActiveMemberValidator activeMemberValidator;
 
+    @Mock
+    private HandlerExceptionResolver exceptionResolver;
+
     @ParameterizedTest
     @ValueSource(strings = {
             "/api/v1/auth/guardians/sign-up/local",
@@ -52,7 +58,7 @@ class JwtAuthenticationFilterTest {
             throws IOException, ServletException {
         // given
         JwtAuthenticationFilter filter =
-                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator);
+                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
         MockHttpServletRequest request = new MockHttpServletRequest("POST", requestUri);
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer temporary-token");
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -71,7 +77,7 @@ class JwtAuthenticationFilterTest {
     void 애플_전화번호_보강_API는_액세스_토큰을_검증한다() throws IOException, ServletException {
         // given
         JwtAuthenticationFilter filter =
-                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator);
+                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
         MockHttpServletRequest request =
                 new MockHttpServletRequest("PATCH", "/api/v1/auth/guardians/apple/phone-number");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer access-token");
@@ -94,7 +100,7 @@ class JwtAuthenticationFilterTest {
     void 애플_전화번호_보강_API에_임시_토큰을_헤더로_보내면_401을_반환한다() throws IOException, ServletException {
         // given
         JwtAuthenticationFilter filter =
-                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator);
+                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
         MockHttpServletRequest request =
                 new MockHttpServletRequest("PATCH", "/api/v1/auth/guardians/apple/phone-number");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer temporary-token");
@@ -116,7 +122,7 @@ class JwtAuthenticationFilterTest {
     void 비활성_회원의_토큰으로_요청하면_401을_반환한다() throws IOException, ServletException {
         // given
         JwtAuthenticationFilter filter =
-                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator);
+                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/mypage");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer access-token");
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -138,7 +144,7 @@ class JwtAuthenticationFilterTest {
     void 활성_회원의_토큰으로_요청하면_다음_필터로_넘긴다() throws IOException, ServletException {
         // given
         JwtAuthenticationFilter filter =
-                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator);
+                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/mypage");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer access-token");
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -160,7 +166,7 @@ class JwtAuthenticationFilterTest {
     void 관리자_토큰은_활성_회원_확인을_하지_않는다() throws IOException, ServletException {
         // given
         JwtAuthenticationFilter filter =
-                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator);
+                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/members");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer admin-token");
         MockFilterChain filterChain = new MockFilterChain();
@@ -173,5 +179,25 @@ class JwtAuthenticationFilterTest {
         then(adminAccessValidator).should().validateMemberId(1L);
         then(activeMemberValidator).shouldHaveNoInteractions();
         assertThat(filterChain.getRequest()).isSameAs(request);
+    }
+
+    @Test
+    @DisplayName("회원 확인이 서버 오류로 실패했는데 예외 처리기가 응답을 만들지 못하면 그 예외를 던지고 다음 필터로 넘기지 않는다")
+    void 예외_처리기가_응답을_만들지_못하면_예외를_던진다() {
+        // given
+        JwtAuthenticationFilter filter =
+                new JwtAuthenticationFilter(jwtTokenProvider, adminAccessValidator, activeMemberValidator, exceptionResolver);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/mypage");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer access-token");
+        MockFilterChain filterChain = new MockFilterChain();
+        DataAccessResourceFailureException failure = new DataAccessResourceFailureException("pool exhausted");
+        given(jwtTokenProvider.retrieveAccessToken("access-token"))
+                .willReturn(new AccessTokenDto(7L, MemberRole.USER, "local", "access-token"));
+        willThrow(failure).given(activeMemberValidator).validate(7L);
+
+        // when & then
+        assertThatThrownBy(() -> filter.doFilter(request, new MockHttpServletResponse(), filterChain))
+                .isSameAs(failure);
+        assertThat(filterChain.getRequest()).isNull();
     }
 }
