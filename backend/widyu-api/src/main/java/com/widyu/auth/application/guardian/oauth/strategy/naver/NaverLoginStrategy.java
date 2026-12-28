@@ -1,5 +1,6 @@
 package com.widyu.auth.application.guardian.oauth.strategy.naver;
 
+import static com.widyu.global.constant.SecurityConstant.NAVER_TOKEN_URL;
 import static com.widyu.global.constant.SecurityConstant.NAVER_USER_ME_URL;
 import static com.widyu.global.constant.SecurityConstant.NAVER_WITHDRAW_URL;
 import static com.widyu.global.constant.SecurityConstant.TOKEN_PREFIX;
@@ -9,6 +10,7 @@ import com.widyu.auth.application.guardian.oauth.strategy.UserInfo;
 import com.widyu.auth.OAuthProvider;
 import com.widyu.auth.dto.request.SocialLoginRequest;
 import com.widyu.auth.dto.response.NaverAuthResponse;
+import com.widyu.auth.dto.response.NaverTokenResponse;
 import com.widyu.auth.dto.response.SocialClientResponse;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
@@ -42,14 +44,20 @@ public class NaverLoginStrategy implements SocialLoginStrategy {
             log.warn("네이버 액세스 토큰이 누락되었습니다");
             throw new BusinessException(ErrorCode.OAUTH_ACCESS_TOKEN_IS_BLANK);
         }
+        if (request.refreshToken() == null || request.refreshToken().isBlank()) {
+            log.warn("네이버 리프레시 토큰이 누락되었습니다");
+            throw new BusinessException(ErrorCode.NAVER_TOKEN_IS_BLANK);
+        }
     }
 
     @Override
     public SocialClientResponse getUserInfo(SocialLoginRequest request) {
         try {
+            String accessToken = issueAccessTokenForOurApp(request.refreshToken());
+
             NaverAuthResponse naverAuthResponse = restClient.get()
                     .uri(NAVER_USER_ME_URL)
-                    .header("Authorization", TOKEN_PREFIX + request.accessToken())
+                    .header("Authorization", TOKEN_PREFIX + accessToken)
                     .exchange((req, response) -> {
                         if (!response.getStatusCode().is2xxSuccessful()) {
                             log.error("네이버 사용자 조회 실패, 상태 코드: {}", response.getStatusCode());
@@ -73,6 +81,35 @@ public class NaverLoginStrategy implements SocialLoginStrategy {
             log.error("네이버 사용자 정보 조회 실패");
             throw new BusinessException(ErrorCode.NAVER_COMMUNICATION_ERROR);
         }
+    }
+
+    // 네이버에는 토큰의 발급 앱을 알려 주는 API가 없다. 우리 client 정보로 갱신되는 리프레시 토큰만 우리 앱에 발급된 것이다.
+    // 앱이 보낸 액세스 토큰은 다른 앱 것일 수 있으므로 회원 조회에는 여기서 새로 받은 토큰만 쓴다 (LLD-0240)
+    private String issueAccessTokenForOurApp(String refreshToken) {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("grant_type", "refresh_token");
+        form.add("client_id", naverProperties.clientId());
+        form.add("client_secret", naverProperties.clientSecret());
+        form.add("refresh_token", refreshToken);
+
+        NaverTokenResponse token = restClient.post()
+                .uri(NAVER_TOKEN_URL)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(form)
+                .exchange((req, res) -> {
+                    if (!res.getStatusCode().is2xxSuccessful()) {
+                        log.error("네이버 토큰 갱신 실패, 상태 코드: {}", res.getStatusCode());
+                        throw new BusinessException(ErrorCode.NAVER_COMMUNICATION_ERROR);
+                    }
+                    return Objects.requireNonNull(res.bodyTo(NaverTokenResponse.class));
+                });
+
+        if (token.error() != null || token.accessToken() == null || token.accessToken().isBlank()) {
+            log.warn("우리 앱으로 갱신되지 않는 네이버 토큰을 거부했습니다: error={}, description={}",
+                    token.error(), token.errorDescription());
+            throw new BusinessException(ErrorCode.NAVER_COMMUNICATION_ERROR);
+        }
+        return token.accessToken();
     }
 
     @Override

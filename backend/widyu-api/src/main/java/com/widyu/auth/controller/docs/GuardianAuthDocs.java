@@ -186,7 +186,7 @@ public interface GuardianAuthDocs {
                     소셜 토큰으로 사용자 정보를 조회한 후, 서비스 토큰 페어(Access/Refresh)를 발급합니다.
                     
                     • Kakao: accessToken 필드 사용
-                    • Naver: accessToken 및 refreshToken 필드 사용 (회원 탈퇴 시 자동 사용)
+                    • Naver: accessToken 및 refreshToken 필드 필수 (refreshToken으로 위듀 앱에 발급된 토큰인지 확인하며, 없으면 400 NAVER_4000)
                     • Apple: authorizationCode 및 profile 필드 사용
                       - profile은 최초 로그인 시에만 Apple에서 제공 (이메일, 이름 포함)
                       - 재로그인 시에는 profile 없이 authorizationCode만 전달
