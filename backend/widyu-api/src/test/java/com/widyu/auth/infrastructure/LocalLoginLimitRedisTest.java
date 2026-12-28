@@ -10,6 +10,7 @@ import com.widyu.auth.application.guardian.local.LocalLoginService;
 import com.widyu.auth.dto.request.LocalGuardianSignInRequest;
 import com.widyu.auth.dto.response.TokenPairResponse;
 import com.widyu.auth.exception.AuthRateLimitException;
+import com.widyu.auth.repository.RefreshTokenRepository;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.properties.AuthLimitProperties;
@@ -39,11 +40,12 @@ class LocalLoginLimitRedisTest {
     @Mock private JwtTokenProvider tokens;
     @Mock private TemporaryMemberUtil temporary;
     @Mock private ClientIpResolver ip;
+    @Mock private RefreshTokenRepository refreshTokens;
 
     private LocalLoginService service(AuthRedisFixture fixture) {
         given(ip.resolve()).willReturn("192.0.2.1");
         var store = new AuthLimitStore(fixture.redis, new AuthLimitProperties(60, 3, 10, 30, 1000, 900, 10, 100));
-        return new LocalLoginService(encoder, members, accounts, tokens, temporary, store, ip);
+        return new LocalLoginService(encoder, members, accounts, tokens, temporary, store, ip, refreshTokens);
     }
 
     private LocalAccount account() {

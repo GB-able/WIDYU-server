@@ -12,6 +12,7 @@ import com.widyu.auth.dto.response.MemberInfoResponse;
 import com.widyu.auth.dto.response.SignUpUserInfo;
 import com.widyu.auth.dto.response.TokenPairResponse;
 import com.widyu.auth.dto.response.UserProfile;
+import com.widyu.auth.repository.RefreshTokenRepository;
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import com.widyu.global.security.JwtTokenProvider;
@@ -41,6 +42,7 @@ public class LocalLoginService {
     private final TemporaryMemberUtil temporaryMemberUtil;
     private final AuthLimitStore authLimitStore;
     private final ClientIpResolver clientIpResolver;
+    private final RefreshTokenRepository refreshTokenRepository;
 
     // Valid BCrypt hash used only to equalize the password work for unknown accounts.
     private static final String DUMMY_PASSWORD = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
@@ -143,6 +145,8 @@ public class LocalLoginService {
         Member member = findOnlyMemberByPhoneNumberAndName(phoneNumber, name);
 
         String encodedPw = passwordEncoder.encode(request.password());
+        // 계정을 뺏긴 사람이 비밀번호를 바꾸면 이미 로그인된 다른 기기도 끊는다. 지우지 못하면 비밀번호도 바꾸지 않는다
+        refreshTokenRepository.deleteById(member.getId());
         member.getLocalAccount().changePassword(encodedPw);
 
         temporaryMemberUtil.deleteTemporaryMember(temporaryMember.getId());
