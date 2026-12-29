@@ -656,7 +656,7 @@ class HeartRateServiceTest {
         // 위급 사건도 저장 트랜잭션이 끝난 뒤 연다. 커넥션 두 개를 동시에 쥐지 않는다(LLD-0160).
         InOrder inOrder = inOrder(heartRatePersistenceService);
         inOrder.verify(heartRatePersistenceService).saveMeasurement(memberId, request, HeartRateStatus.EMERGENCY, true);
-        inOrder.verify(heartRatePersistenceService).notifyEmergency(memberId, null);
+        inOrder.verify(heartRatePersistenceService).notifyEmergency(memberId, null, measuredAt);
         inOrder.verify(heartRatePersistenceService)
                 .updateLatestResult(memberId, HeartRateStatus.EMERGENCY, 185, measuredAt);
         // 주소 채우기는 카카오를 기다리므로 최신값 갱신 뒤에 한다(#1287).

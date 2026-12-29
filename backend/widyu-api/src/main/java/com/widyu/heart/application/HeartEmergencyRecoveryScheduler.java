@@ -1,0 +1,107 @@
+package com.widyu.heart.application;
+
+import com.widyu.fcm.event.heart.dto.HeartRateEmergencyEvent;
+import com.widyu.global.error.BusinessException;
+import com.widyu.heart.repository.HeartRateEmergencyRepository;
+import com.widyu.heart.repository.HeartRateEmergencyRepository.PendingIncident;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/**
+ * 저장은 됐는데 사건을 열지 못한 심박 위급을 다시 연다(LLD-0242 5.2).
+ *
+ * <p>위급 기록의 처리 시각이 사건 열기 대기 표식이다. 정상 경로가 끝낼 시간(grace)이 지나도 비어 있으면 사건 열기가
+ * 실패했거나 그 사이 서버가 멈춘 것으로 본다. 정상 경로와 겹쳐도 사건 트랜잭션의 조건부 UPDATE가 한쪽만 통과시킨다.
+ * 대상 조회와 건별 트랜잭션을 나누는 것은 {@code IncidentTimeoutScheduler}와 같다.
+ */
+@Slf4j
+@Component
+public class HeartEmergencyRecoveryScheduler {
+
+    private static final int POLL_LIMIT = 100;
+    private static final int MAX_PAGES = 10;
+    /** 측정 시각은 기기의 한국 시각이다({@code HeartRatePersistenceService}와 같은 기준). */
+    private static final ZoneId HEART_RATE_ZONE = ZoneId.of("Asia/Seoul");
+
+    private final HeartRateEmergencyRepository heartRateEmergencyRepository;
+    private final HeartRateEmergencyNotificationService emergencyNotificationService;
+    private final MeterRegistry meterRegistry;
+    private final long graceSec;
+    private final long maxAgeMin;
+
+    public HeartEmergencyRecoveryScheduler(
+            HeartRateEmergencyRepository heartRateEmergencyRepository,
+            HeartRateEmergencyNotificationService emergencyNotificationService,
+            MeterRegistry meterRegistry,
+            @Value("${sensor.incident.heart-recovery-grace-sec:30}") long graceSec,
+            @Value("${sensor.incident.heart-recovery-max-age-min:30}") long maxAgeMin) {
+        this.heartRateEmergencyRepository = heartRateEmergencyRepository;
+        this.emergencyNotificationService = emergencyNotificationService;
+        this.meterRegistry = meterRegistry;
+        this.graceSec = graceSec;
+        this.maxAgeMin = maxAgeMin;
+    }
+
+    @Scheduled(fixedDelayString = "${sensor.incident.heart-recovery-poll-ms:30000}")
+    public void recoverPendingIncidents() {
+        // 저장 시각(created_at)은 서버 시각, 측정 시각은 기기의 한국 시각이라 기준을 나눠 잡는다.
+        LocalDateTime createdBefore = LocalDateTime.now().minusSeconds(graceSec);
+        LocalDateTime oldestMeasuredAt = LocalDateTime.now(HEART_RATE_ZONE).minusMinutes(maxAgeMin);
+        long afterId = 0L;
+        for (int page = 0; page < MAX_PAGES; page++) {
+            List<PendingIncident> pending = heartRateEmergencyRepository.findPendingIncidents(
+                    createdBefore, afterId, PageRequest.of(0, POLL_LIMIT));
+            if (pending.isEmpty()) {
+                return;
+            }
+            afterId = pending.getLast().getId();
+            for (PendingIncident emergency : pending) {
+                recover(emergency, oldestMeasuredAt);
+            }
+            if (pending.size() < POLL_LIMIT) {
+                return;
+            }
+        }
+    }
+
+    private void recover(PendingIncident emergency, LocalDateTime oldestMeasuredAt) {
+        if (emergency.getMeasuredAt().isBefore(oldestMeasuredAt)) {
+            expire(emergency, "too_old");
+            return;
+        }
+        try {
+            // 판정 식별자는 넘기지 않는다. 사건은 단건 위급처럼 회원과 종류로 붙거나 열린다(LLD-0242 5.2).
+            boolean opened = emergencyNotificationService.handleHeartRateEmergency(
+                    new HeartRateEmergencyEvent(emergency.getMemberId(), null, emergency.getMeasuredAt()));
+            if (!opened) {
+                // 조회와 처리 사이에 정상 경로가 먼저 처리했다.
+                return;
+            }
+            meterRegistry.counter("heart.emergency.incident.recovered").increment();
+            log.warn("심박 위급 사건 복구: emergencyId={}, memberId={}", emergency.getId(), emergency.getMemberId());
+        } catch (BusinessException e) {
+            // 회원이 없는 등 다시 해도 열 수 없는 위급은 만료로 남겨 매 주기 같은 실패를 반복하지 않는다.
+            expire(emergency, e.getErrorCode().name());
+        } catch (RuntimeException e) {
+            log.warn("심박 위급 사건 복구 실패, 다음 주기에 다시 시도: emergencyId={}, errorType={}",
+                    emergency.getId(), e.getClass().getSimpleName());
+        }
+    }
+
+    private void expire(PendingIncident emergency, String reason) {
+        if (heartRateEmergencyRepository.markIncidentExpired(emergency.getId(), LocalDateTime.now()) == 0) {
+            return;
+        }
+        meterRegistry.counter("heart.emergency.incident.expired").increment();
+        // 측정 시각은 로그에 남기지 않는다(#639).
+        log.warn("심박 위급 사건 열기 만료, 알리지 않음: emergencyId={}, memberId={}, reason={}",
+                emergency.getId(), emergency.getMemberId(), reason);
+    }
+}

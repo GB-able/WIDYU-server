@@ -4,7 +4,12 @@ import com.widyu.heart.HeartRateEmergency;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -26,4 +31,38 @@ public interface HeartRateEmergencyRepository extends JpaRepository<HeartRateEme
 
     long countByMemberId(Long memberId);
     long countByMeasuredAtAfter(LocalDateTime measuredAt);
+
+    /**
+     * 사건 열기 대기인 위급에 처리 시각을 채운다(LLD-0242 5.1). 1이면 이 호출이 처리권을 얻었고, 0이면 이미 처리된 위급이다.
+     * 사건 열기와 같은 트랜잭션에서 불러 사건과 함께 커밋되거나 함께 롤백되게 한다.
+     */
+    @Modifying
+    @Query("update HeartRateEmergency e set e.incidentProcessedAt = :now "
+            + "where e.member.id = :memberId and e.measuredAt = :measuredAt and e.incidentProcessedAt is null")
+    int markIncidentProcessed(@Param("memberId") Long memberId,
+                              @Param("measuredAt") LocalDateTime measuredAt,
+                              @Param("now") LocalDateTime now);
+
+    /** 사건을 열지 않고 처리 시각만 채운다(오래된 위급의 만료, LLD-0242 5.2). */
+    @Transactional
+    @Modifying
+    @Query("update HeartRateEmergency e set e.incidentProcessedAt = :now "
+            + "where e.id = :id and e.incidentProcessedAt is null")
+    int markIncidentExpired(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    /** 저장 시각이 {@code createdBefore}보다 앞선 사건 열기 대기 위급. id 키셋으로 나눠 읽는다(LLD-0242 5.2). */
+    @Query("select e.id as id, e.member.id as memberId, e.measuredAt as measuredAt from HeartRateEmergency e "
+            + "where e.incidentProcessedAt is null and e.createdAt < :createdBefore and e.id > :afterId "
+            + "order by e.id")
+    List<PendingIncident> findPendingIncidents(@Param("createdBefore") LocalDateTime createdBefore,
+                                               @Param("afterId") Long afterId,
+                                               Pageable pageable);
+
+    interface PendingIncident {
+        Long getId();
+
+        Long getMemberId();
+
+        LocalDateTime getMeasuredAt();
+    }
 }

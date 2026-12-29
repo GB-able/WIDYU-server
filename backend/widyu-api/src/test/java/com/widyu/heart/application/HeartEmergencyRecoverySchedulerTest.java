@@ -1,0 +1,116 @@
+package com.widyu.heart.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.never;
+
+import com.widyu.fcm.event.heart.dto.HeartRateEmergencyEvent;
+import com.widyu.global.error.BusinessException;
+import com.widyu.global.error.ErrorCode;
+import com.widyu.heart.repository.HeartRateEmergencyRepository;
+import com.widyu.heart.repository.HeartRateEmergencyRepository.PendingIncident;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class HeartEmergencyRecoverySchedulerTest {
+
+    private static final LocalDateTime RECENT = LocalDateTime.now(ZoneId.of("Asia/Seoul")).minusMinutes(1);
+
+    @Mock private HeartRateEmergencyRepository emergencies;
+    @Mock private HeartRateEmergencyNotificationService emergencyNotifications;
+
+    @Test
+    @DisplayName("다시 해도 열 수 없는 위급이면 만료로 표시해 같은 실패를 반복하지 않는다")
+    void 다시_해도_열_수_없는_위급이면_만료로_표시해_같은_실패를_반복하지_않는다() {
+        // given
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        given(emergencies.findPendingIncidents(any(), eq(0L), any())).willReturn(List.of(pending(7L, 1L)));
+        willThrow(new BusinessException(ErrorCode.MEMBER_NOT_FOUND))
+                .given(emergencyNotifications).handleHeartRateEmergency(any(HeartRateEmergencyEvent.class));
+        given(emergencies.markIncidentExpired(eq(7L), any())).willReturn(1);
+
+        // when
+        scheduler(meterRegistry).recoverPendingIncidents();
+
+        // then
+        then(emergencies).should().markIncidentExpired(eq(7L), any());
+        assertThat(meterRegistry.counter("heart.emergency.incident.expired").count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter("heart.emergency.incident.recovered").count()).isZero();
+    }
+
+    @Test
+    @DisplayName("일시적인 오류로 사건 열기가 실패하면 만료하지 않고 다음 위급을 계속 처리한다")
+    void 일시적인_오류로_사건_열기가_실패하면_만료하지_않고_다음_위급을_계속_처리한다() {
+        // given
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        given(emergencies.findPendingIncidents(any(), eq(0L), any()))
+                .willReturn(List.of(pending(7L, 1L), pending(8L, 2L)));
+        willThrow(new IllegalStateException("db busy"))
+                .given(emergencyNotifications).handleHeartRateEmergency(new HeartRateEmergencyEvent(1L, null, RECENT));
+        given(emergencyNotifications.handleHeartRateEmergency(new HeartRateEmergencyEvent(2L, null, RECENT)))
+                .willReturn(true);
+
+        // when
+        scheduler(meterRegistry).recoverPendingIncidents();
+
+        // then
+        // 처리 시각이 비어 있으므로 다음 주기에 다시 시도한다.
+        then(emergencies).should(never()).markIncidentExpired(anyLong(), any());
+        then(emergencyNotifications).should().handleHeartRateEmergency(new HeartRateEmergencyEvent(2L, null, RECENT));
+        assertThat(meterRegistry.counter("heart.emergency.incident.recovered").count()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("조회 뒤 정상 경로가 먼저 처리한 위급이면 복구 지표를 올리지 않는다")
+    void 조회_뒤_정상_경로가_먼저_처리한_위급이면_복구_지표를_올리지_않는다() {
+        // given
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        given(emergencies.findPendingIncidents(any(), eq(0L), any())).willReturn(List.of(pending(7L, 1L)));
+        given(emergencyNotifications.handleHeartRateEmergency(new HeartRateEmergencyEvent(1L, null, RECENT)))
+                .willReturn(false);
+
+        // when
+        scheduler(meterRegistry).recoverPendingIncidents();
+
+        // then
+        assertThat(meterRegistry.counter("heart.emergency.incident.recovered").count()).isZero();
+        then(emergencies).should(never()).markIncidentExpired(anyLong(), any());
+    }
+
+    private HeartEmergencyRecoveryScheduler scheduler(MeterRegistry meterRegistry) {
+        return new HeartEmergencyRecoveryScheduler(emergencies, emergencyNotifications, meterRegistry, 30, 30);
+    }
+
+    private static PendingIncident pending(Long id, Long memberId) {
+        return new PendingIncident() {
+            @Override
+            public Long getId() {
+                return id;
+            }
+
+            @Override
+            public Long getMemberId() {
+                return memberId;
+            }
+
+            @Override
+            public LocalDateTime getMeasuredAt() {
+                return RECENT;
+            }
+        };
+    }
+}

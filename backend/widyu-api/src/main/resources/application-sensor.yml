@@ -91,6 +91,11 @@ sensor:
     situation-window-min: ${SENSOR_INCIDENT_SITUATION_WINDOW_MIN:5}
     # 확인 화면 수신 완료가 이 시간 안에 없으면 무응답으로 본다(LLD-0085).
     prompt-wait-sec: ${SENSOR_INCIDENT_PROMPT_WAIT_SEC:90}
+    # 저장은 됐는데 사건을 열지 못한 심박 위급을 다시 여는 주기와 기준(LLD-0242). 저장 뒤 grace가 지나도 처리 시각이
+    # 비어 있으면 다시 열고, 측정 뒤 max-age가 지난 위급은 알리지 않고 만료로 남긴다.
+    heart-recovery-poll-ms: ${SENSOR_INCIDENT_HEART_RECOVERY_POLL_MS:30000}
+    heart-recovery-grace-sec: ${SENSOR_INCIDENT_HEART_RECOVERY_GRACE_SEC:30}
+    heart-recovery-max-age-min: ${SENSOR_INCIDENT_HEART_RECOVERY_MAX_AGE_MIN:30}
 
   followup:
     enabled: ${SENSOR_FOLLOWUP_ENABLED:false}
