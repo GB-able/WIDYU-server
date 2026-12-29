@@ -427,7 +427,7 @@ public class SensorBatchService {
         SensorProperties.Config config = sensorProperties.config();
         List<String> mismatchedFields = new ArrayList<>();
 
-        Optional<String> baselineMode = baselineCollectionMode(attribution);
+        Optional<String> baselineMode = baselineCollectionMode(attribution, memberId);
         // 모르는 회차면 기준이 없다. 다른 필드는 그대로 대조하고 수집 모드만 건너뛴다.
         if (baselineMode.isPresent() && !baselineMode.get().equals(request.collectionMode())) {
             mismatchedFields.add("collection_mode");
@@ -453,14 +453,16 @@ public class SensorBatchService {
     }
 
     /**
-     * 기준 수집 모드. 회차가 없으면 서버가 내려 준 기본 모드다(운영 product, 개발 서버 research, #989).
+     * 기준 수집 모드. 회차가 없으면 진행 중인 실증 참가자는 research(#1376), 그 밖에는 서버가 내려 준
+     * 기본 모드다(운영 product, 개발 서버 research, #989).
      * 회차는 정해졌는데 그 값을 모르면
      * (앱이 {@code run_id}를 실어 보냈거나 재전송이라 서버가 회차를 조회하지 않은 경우)
      * 배치당 한 번 조회한다. 모르는 회차면 기준이 없어 비워 둔다.
      */
-    private Optional<String> baselineCollectionMode(RunAttribution attribution) {
+    private Optional<String> baselineCollectionMode(RunAttribution attribution, Long memberId) {
         if (attribution.runId() == null) {
-            return Optional.of(sensorProperties.config().defaultCollectionMode());
+            return Optional.of(collectionRunService.findParticipantCollectionMode(memberId)
+                    .orElseGet(() -> sensorProperties.config().defaultCollectionMode()));
         }
         if (attribution.collectionMode() != null) {
             return Optional.of(attribution.collectionMode());

@@ -8,6 +8,7 @@ import com.widyu.global.config.JpaAuditingConfig;
 import com.widyu.member.Member;
 import com.widyu.member.MemberType;
 import com.widyu.study.StudyParticipation;
+import com.widyu.study.StudyParticipationStatus;
 import com.widyu.study.WithdrawalScope;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -92,6 +93,34 @@ class StudyParticipationRepositoryTest {
                 StudyParticipation.of("STUDY-2027", "part-0006", member, "IRB-v1", CONSENTED_AT,
                         Map.of(), null, null, null, null)))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("진행 중인 참여가 있을 때만 회원의 ACTIVE 참여가 있다고 답한다")
+    void 진행_중인_참여가_있을_때만_회원의_ACTIVE_참여가_있다고_답한다() {
+        // given
+        Member active = persistSenior("01055550001");
+        Member ended = persistSenior("01055550002");
+        Member withdrawn = persistSenior("01055550003");
+        Member none = persistSenior("01055550004");
+        studyParticipationRepository.saveAndFlush(participation(active, "part-0009"));
+        StudyParticipation endedParticipation = participation(ended, "part-0010");
+        endedParticipation.end(CONSENTED_AT.plusDays(30), CONSENTED_AT.plusDays(30));
+        studyParticipationRepository.saveAndFlush(endedParticipation);
+        StudyParticipation withdrawnParticipation = participation(withdrawn, "part-0011");
+        withdrawnParticipation.withdraw(WithdrawalScope.ALL, null, LocalDateTime.now());
+        studyParticipationRepository.saveAndFlush(withdrawnParticipation);
+
+        // when & then
+        assertThat(hasActive(active)).isTrue();
+        assertThat(hasActive(ended)).isFalse();
+        assertThat(hasActive(withdrawn)).isFalse();
+        assertThat(hasActive(none)).isFalse();
+    }
+
+    private boolean hasActive(Member member) {
+        return studyParticipationRepository.existsByMemberIdAndStatus(
+                member.getId(), StudyParticipationStatus.ACTIVE);
     }
 
     private Member persistSenior(String phoneNumber) {
