@@ -51,9 +51,8 @@ public class HeartEmergencyRecoveryScheduler {
 
     @Scheduled(fixedDelayString = "${sensor.incident.heart-recovery-poll-ms:30000}")
     public void recoverPendingIncidents() {
-        // 저장 시각(created_at)은 서버 시각, 측정 시각은 기기의 한국 시각이라 기준을 나눠 잡는다.
+        // 저장 시각(created_at)은 서버 시각이다. 측정 시각 기준의 만료는 건마다 처리 직전에 판단한다.
         LocalDateTime createdBefore = LocalDateTime.now().minusSeconds(graceSec);
-        LocalDateTime oldestMeasuredAt = LocalDateTime.now(HEART_RATE_ZONE).minusMinutes(maxAgeMin);
         long afterId = 0L;
         for (int page = 0; page < MAX_PAGES; page++) {
             List<PendingIncident> pending = heartRateEmergencyRepository.findPendingIncidents(
@@ -63,7 +62,7 @@ public class HeartEmergencyRecoveryScheduler {
             }
             afterId = pending.getLast().getId();
             for (PendingIncident emergency : pending) {
-                recover(emergency, oldestMeasuredAt);
+                recover(emergency);
             }
             if (pending.size() < POLL_LIMIT) {
                 return;
@@ -72,16 +71,19 @@ public class HeartEmergencyRecoveryScheduler {
     }
 
     /** 건별 실패는 여기서 끝낸다. 한 건의 DB 오류가 같은 주기의 다른 위급 복구를 막지 않는다. */
-    private void recover(PendingIncident emergency, LocalDateTime oldestMeasuredAt) {
+    private void recover(PendingIncident emergency) {
         try {
-            recoverOne(emergency, oldestMeasuredAt);
+            recoverOne(emergency);
         } catch (RuntimeException e) {
             log.warn("심박 위급 사건 복구 실패, 다음 주기에 다시 시도: emergencyId={}, errorType={}",
                     emergency.getId(), e.getClass().getSimpleName());
         }
     }
 
-    private void recoverOne(PendingIncident emergency, LocalDateTime oldestMeasuredAt) {
+    private void recoverOne(PendingIncident emergency) {
+        // 앞선 건의 잠금 대기로 주기가 길어져도 30분 한도를 넘긴 위급을 알리지 않게, 처리 직전 시각으로 본다.
+        // 측정 시각은 기기의 한국 시각이다.
+        LocalDateTime oldestMeasuredAt = LocalDateTime.now(HEART_RATE_ZONE).minusMinutes(maxAgeMin);
         if (emergency.getMeasuredAt().isBefore(oldestMeasuredAt)) {
             expire(emergency, "too_old");
             return;

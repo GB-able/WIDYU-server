@@ -75,7 +75,7 @@ HTTP, WebSocket 요청과 응답은 바뀌지 않는다.
 1. `@Scheduled(fixedDelay = heart-recovery-poll-ms)`. 트랜잭션 없음. 기존 `IncidentTimeoutScheduler`처럼 대상 조회와 건별 트랜잭션을 나눈다.
 2. `incident_processed_at IS NULL AND created_at < now - grace` 인 행을 id 키셋으로 최대 100건씩, 한 번에 최대 10쪽 조회한다.
 3. 건마다:
-   - `measured_at`이 `now - max-age`보다 오래됐으면 처리 시각만 채우고(만료) WARN 로그와 만료 카운터를 남긴다. 사건은 열지 않는다(9절).
+   - 건마다 처리 직전 시각으로 `measured_at`이 `now - max-age`보다 오래됐는지 본다. 오래됐으면 처리 시각만 채우고(만료) WARN 로그와 만료 카운터를 남긴다. 사건은 열지 않는다(9절).
    - 아니면 `handleHeartRateEmergency(new HeartRateEmergencyEvent(memberId, null, measuredAt))`. 5.1의 조건부 UPDATE가 정상 경로와의 경합을 막는다.
    - 예외는 만료 처리를 포함해 건별로 잡아 WARN 로그만 남기고 다음 건으로 간다. 한 건의 DB 오류가 같은 주기의 다른 위급 복구를 막지 않는다. 다음 주기에 다시 시도한다.
 4. `handleHeartRateEmergency`가 실제로 사건을 열거나 붙였을 때(true)만 복구 성공 카운터를 올린다. 조회와 처리 사이에 정상 경로가 먼저 처리했으면 false라 세지 않는다.
