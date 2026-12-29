@@ -64,6 +64,20 @@ class SensorConfigServiceTest {
     }
 
     @Test
+    @DisplayName("열린 회차가 없어도 진행 중인 실증 참가자가 조회하면 수집 모드가 research다")
+    void 열린_회차가_없어도_진행_중인_실증_참가자는_수집_모드가_research다() {
+        // given
+        given(collectionRunService.findOpenRunCollectionMode(MEMBER_ID)).willReturn(Optional.empty());
+        given(collectionRunService.findParticipantCollectionMode(MEMBER_ID)).willReturn(Optional.of("research"));
+
+        // when
+        SensorConfigResponse response = service().currentConfig(MEMBER_ID);
+
+        // then
+        assertThat(response.collectionMode()).isEqualTo("research");
+    }
+
+    @Test
     @DisplayName("기본 수집 모드를 research로 두면 열린 회차가 없어도 수집 모드가 research다")
     void 기본_수집_모드를_research로_두면_열린_회차가_없어도_research다() {
         // given

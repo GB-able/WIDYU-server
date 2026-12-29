@@ -29,6 +29,8 @@ import com.widyu.run.repository.CollectionRunRepository;
 import com.widyu.run.repository.RunDeviceAssignmentRepository;
 import com.widyu.run.repository.RunMarkerRepository;
 import com.widyu.sensor.application.ClockMappingService;
+import com.widyu.study.StudyParticipationStatus;
+import com.widyu.study.repository.StudyParticipationRepository;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -60,6 +62,7 @@ class CollectionRunServiceTest {
     @Mock private RunMarkerRepository runMarkerRepository;
     @Mock private RunMarkerInsertService runMarkerInsertService;
     @Mock private MemberRepository memberRepository;
+    @Mock private StudyParticipationRepository studyParticipationRepository;
     @Mock private ClockMappingService clockMappingService;
     @Mock private com.widyu.admin.application.AdminAuditLogService adminAuditLogService;
 
@@ -428,6 +431,28 @@ class CollectionRunServiceTest {
 
         // when & then
         assertThat(collectionRunService.findOpenRunCollectionMode(MEMBER_ID)).contains("product");
+    }
+
+    @Test
+    @DisplayName("진행 중인 실증 참여가 있으면 참가자 수집 모드가 research다")
+    void 진행_중인_실증_참여가_있으면_참가자_수집_모드가_research다() {
+        // given
+        given(studyParticipationRepository.existsByMemberIdAndStatus(MEMBER_ID, StudyParticipationStatus.ACTIVE))
+                .willReturn(true);
+
+        // when & then
+        assertThat(collectionRunService.findParticipantCollectionMode(MEMBER_ID)).contains("research");
+    }
+
+    @Test
+    @DisplayName("진행 중인 실증 참여가 없으면 참가자 수집 모드가 비어 있다")
+    void 진행_중인_실증_참여가_없으면_참가자_수집_모드가_비어_있다() {
+        // given
+        given(studyParticipationRepository.existsByMemberIdAndStatus(MEMBER_ID, StudyParticipationStatus.ACTIVE))
+                .willReturn(false);
+
+        // when & then
+        assertThat(collectionRunService.findParticipantCollectionMode(MEMBER_ID)).isEmpty();
     }
 
     private void givenEmptyRunContents(CollectionRun run) {

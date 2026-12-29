@@ -21,6 +21,8 @@ import com.widyu.run.repository.RunDeviceAssignmentRepository;
 import com.widyu.run.repository.RunMarkerRepository;
 import com.widyu.sensor.application.ClockMappingService;
 import com.widyu.sensor.dto.request.SensorBatchRequest;
+import com.widyu.study.StudyParticipationStatus;
+import com.widyu.study.repository.StudyParticipationRepository;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,6 +61,7 @@ public class CollectionRunService {
     private final RunMarkerRepository runMarkerRepository;
     private final RunMarkerInsertService runMarkerInsertService;
     private final MemberRepository memberRepository;
+    private final StudyParticipationRepository studyParticipationRepository;
     private final ClockMappingService clockMappingService;
     private final AdminAuditLogService adminAuditLogService;
 
@@ -249,6 +252,19 @@ public class CollectionRunService {
     @Transactional(readOnly = true)
     public Optional<String> findOpenRunCollectionMode(Long memberId) {
         return collectionRunRepository.findCollectionModeByMemberIdAndStatus(memberId, CollectionRunStatus.OPEN);
+    }
+
+    /**
+     * 열린 회차가 없는 실증 참가자의 수집 모드(#1376). 진행 중(ACTIVE)인 참여가 있으면 research, 없으면 비어 있다.
+     * 회차를 열지 않았거나 중간에 닫아도 참가자의 기기 상태 기록이 끊기지 않게 한다. 설정 하달과 배치 대조가
+     * 같은 값을 쓰도록 여기 한 곳에 둔다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<String> findParticipantCollectionMode(Long memberId) {
+        if (studyParticipationRepository.existsByMemberIdAndStatus(memberId, StudyParticipationStatus.ACTIVE)) {
+            return Optional.of(RESEARCH_MODE);
+        }
+        return Optional.empty();
     }
 
     /** 연구 회차는 대상 회원의 ACTIVE 참여 기록 없이 열 수 없다(LLD-0052 5절). */

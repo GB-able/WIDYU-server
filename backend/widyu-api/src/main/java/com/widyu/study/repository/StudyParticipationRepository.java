@@ -20,4 +20,7 @@ public interface StudyParticipationRepository extends JpaRepository<StudyPartici
     /** 같은 연구·회원의 ACTIVE 참여는 하나뿐이다(LLD-0052 5절). */
     boolean existsByStudyIdAndMemberIdAndStatus(
             String studyId, Long memberId, StudyParticipationStatus status);
+
+    /** 연구와 관계없이 회원이 이 상태의 참여를 갖고 있는지 본다. 회차가 없을 때의 수집 모드를 정한다(LLD-0046). */
+    boolean existsByMemberIdAndStatus(Long memberId, StudyParticipationStatus status);
 }

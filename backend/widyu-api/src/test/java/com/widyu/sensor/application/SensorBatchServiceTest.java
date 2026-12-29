@@ -906,6 +906,23 @@ class SensorBatchServiceTest {
     }
 
     @Test
+    @DisplayName("진행 중인 실증 참가자가 회차 없이 보낸 research 배치는 불일치로 표시되지 않는다")
+    void 실증_참가자가_회차_없이_보낸_research_배치는_불일치가_아니다() {
+        // given
+        givenMemberExists();
+        given(sensorBatchRepository.findByBatchId(BATCH_ID)).willReturn(Optional.empty());
+        given(collectionRunService.findParticipantCollectionMode(MEMBER_ID)).willReturn(Optional.of("research"));
+        String researchBatch = batch(ACC, "null")
+                .replace("\"collection_mode\": \"product\"", "\"collection_mode\": \"research\"");
+
+        // when
+        service().ingest(MEMBER_ID, researchBatch.getBytes(UTF_8), SensorIngestChannel.REST);
+
+        // then
+        assertThat(savedBatch().getConfigMismatch()).isFalse();
+    }
+
+    @Test
     @DisplayName("기본 수집 모드가 research면 회차 없는 product 배치는 불일치로 표시된다")
     void 기본_수집_모드가_research면_회차_없는_product_배치는_불일치다() {
         // given

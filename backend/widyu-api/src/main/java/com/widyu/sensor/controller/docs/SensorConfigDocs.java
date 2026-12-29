@@ -17,8 +17,9 @@ public interface SensorConfigDocs {
             description = """
                     워치가 적용할 수집 설정을 내려줍니다. 회원은 액세스 토큰에서 확정합니다.
 
-                    **수집 모드는 서버가 정합니다.** 호출한 회원에게 열린 측정회차가 있으면 `research`,
-                    없으면 `product`입니다. 회차를 열고 닫는 것(#643)이 곧 전환 수단이라 별도 변경 API는 없습니다.
+                    **수집 모드는 서버가 정합니다.** 호출한 회원에게 열린 측정회차가 있으면 그 회차의 모드,
+                    없으면 진행 중인 실증 참가자는 `research`, 그 밖에는 서버 기본값(운영 `product`)입니다.
+                    회차와 실증 참여 등록이 곧 전환 수단이라 별도 변경 API는 없습니다.
 
                     **나머지 값은 서버 설정값**이며 모든 회원에게 같습니다. 참가자별 개별 설정은 없습니다.
 
@@ -39,7 +40,7 @@ public interface SensorConfigDocs {
                     schema = @Schema(implementation = ApiResponseTemplate.class),
                     examples = {
                             @ExampleObject(
-                                    name = "연구 세션 중 (열린 회차 있음)",
+                                    name = "연구 세션 중 (열린 회차가 있거나 실증 참여 중)",
                                     value = """
                                             {
                                               "code": "200",
@@ -64,7 +65,7 @@ public interface SensorConfigDocs {
                                             """
                             ),
                             @ExampleObject(
-                                    name = "평시 (열린 회차 없음)",
+                                    name = "평시 (열린 회차도 실증 참여도 없음)",
                                     value = """
                                             {
                                               "code": "200",
