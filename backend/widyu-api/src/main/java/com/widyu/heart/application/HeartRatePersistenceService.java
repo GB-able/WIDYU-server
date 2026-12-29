@@ -191,7 +191,7 @@ public class HeartRatePersistenceService {
             }
             geocodingService.findAddress(location.getLatitude(), location.getLongitude()).ifPresent(address -> {
                 emergency.assignLocation(address);
-                heartRateEmergencyRepository.save(emergency);
+                heartRateEmergencyRepository.assignLocationIfEmpty(emergency.getId(), address);
             });
         } catch (RuntimeException e) {
             meterRegistry.counter("heart.emergency.address.failed").increment();

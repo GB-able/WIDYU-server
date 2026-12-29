@@ -74,6 +74,14 @@ public class HeartRateEmergency extends BaseTimeEntity {
                 .build();
     }
 
+    /** 사건을 이미 연 경로가 저장할 때 처리 시각을 함께 채워 복구 대상에서 뺀다(LLD-0242). 이미 있으면 바꾸지 않는다. */
+    public void markIncidentProcessed(LocalDateTime processedAt) {
+        if (this.incidentProcessedAt != null) {
+            return;
+        }
+        this.incidentProcessedAt = processedAt;
+    }
+
     /** 위급 당시 주소를 나중에 채운다(#1287). 이미 있는 주소는 바꾸지 않는다. */
     public void assignLocation(String location) {
         if (this.location != null) {

@@ -71,7 +71,17 @@ public class HeartEmergencyRecoveryScheduler {
         }
     }
 
+    /** 건별 실패는 여기서 끝낸다. 한 건의 DB 오류가 같은 주기의 다른 위급 복구를 막지 않는다. */
     private void recover(PendingIncident emergency, LocalDateTime oldestMeasuredAt) {
+        try {
+            recoverOne(emergency, oldestMeasuredAt);
+        } catch (RuntimeException e) {
+            log.warn("심박 위급 사건 복구 실패, 다음 주기에 다시 시도: emergencyId={}, errorType={}",
+                    emergency.getId(), e.getClass().getSimpleName());
+        }
+    }
+
+    private void recoverOne(PendingIncident emergency, LocalDateTime oldestMeasuredAt) {
         if (emergency.getMeasuredAt().isBefore(oldestMeasuredAt)) {
             expire(emergency, "too_old");
             return;
@@ -89,9 +99,6 @@ public class HeartEmergencyRecoveryScheduler {
         } catch (BusinessException e) {
             // 회원이 없는 등 다시 해도 열 수 없는 위급은 만료로 남겨 매 주기 같은 실패를 반복하지 않는다.
             expire(emergency, e.getErrorCode().name());
-        } catch (RuntimeException e) {
-            log.warn("심박 위급 사건 복구 실패, 다음 주기에 다시 시도: emergencyId={}, errorType={}",
-                    emergency.getId(), e.getClass().getSimpleName());
         }
     }
 

@@ -273,7 +273,9 @@ class HeartRatePersistenceServiceTest {
 
         // then
         assertThat(emergency.getLocation()).isEqualTo("서울 강남구 테헤란로 1");
-        then(heartRateEmergencyRepository).should().save(emergency);
+        // 엔티티 전체를 다시 저장하지 않고 주소 칸만 바꾼다. 사건 처리 시각을 덮지 않는다(LLD-0242).
+        then(heartRateEmergencyRepository).should().assignLocationIfEmpty(emergency.getId(), "서울 강남구 테헤란로 1");
+        then(heartRateEmergencyRepository).should(never()).save(emergency);
     }
 
     @Test

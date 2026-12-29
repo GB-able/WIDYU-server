@@ -186,6 +186,26 @@ class HeartEmergencyIncidentRecoveryTest {
         then(fcmService).shouldHaveNoInteractions();
     }
 
+    @Test
+    @DisplayName("복구가 처리 시각을 채운 뒤 주소를 채워도 처리 시각이 비지 않는다")
+    void 복구가_처리_시각을_채운_뒤_주소를_채워도_처리_시각이_비지_않는다() {
+        // given
+        given(sensorProperties.incident()).willReturn(new SensorProperties.Incident(60, 5000, true, 0, 90));
+        LocalDateTime measuredAt = LocalDateTime.now(HEART_RATE_ZONE).minusMinutes(1).withNano(0);
+        Long seniorId = saveSeniorWithEmergency("01000001387", measuredAt);
+        // 주소 채우기는 트랜잭션 없이 위급 기록을 읽고 카카오를 기다린다. 그 사이 복구가 처리 시각을 채운다.
+        HeartRateEmergency readBeforeRecovery = emergencies.findByMemberIdAndMeasuredAt(seniorId, measuredAt).orElseThrow();
+        scheduler(new SimpleMeterRegistry(), -1).recoverPendingIncidents();
+
+        // when
+        emergencies.assignLocationIfEmpty(readBeforeRecovery.getId(), "서울 강남구 테헤란로 1");
+
+        // then
+        HeartRateEmergency stored = emergencies.findByMemberIdAndMeasuredAt(seniorId, measuredAt).orElseThrow();
+        assertThat(stored.getLocation()).isEqualTo("서울 강남구 테헤란로 1");
+        assertThat(stored.getIncidentProcessedAt()).isNotNull();
+    }
+
     /** grace를 음수로 두면 방금 저장한 위급도 대상이 된다. 테스트가 시간을 기다리지 않게 한다. */
     private HeartEmergencyRecoveryScheduler scheduler(MeterRegistry meterRegistry, long graceSec) {
         return new HeartEmergencyRecoveryScheduler(emergencies, emergencyNotifications, meterRegistry, graceSec, 30);

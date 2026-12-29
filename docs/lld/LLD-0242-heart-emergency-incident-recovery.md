@@ -67,13 +67,17 @@ HTTP, WebSocket 요청과 응답은 바뀌지 않는다.
    4. 1이면 지금과 같이 사건을 열거나 붙이고 최초 알림을 낸다. 처리 시각과 사건은 같은 트랜잭션으로 커밋되거나 함께 롤백된다.
 4. 예외는 지금처럼 `notifyEmergency`가 잡는다. ERROR 로그에 더해 실패 카운터를 올린다. 처리 시각이 롤백되어 NULL로 남으므로 복구 대상이 된다.
 
+### 5.1.1 위급 기록을 쓰는 다른 경로
+- 개발용 위급 발생(`DevIncidentService`)은 위급 기록을 저장하고 같은 트랜잭션에서 사건을 직접 연다. 저장할 때 처리 시각을 함께 채워 복구 대상에서 뺀다. 비워 두면 테스터가 30초 안에 사건을 끝냈을 때 복구가 같은 위급으로 사건을 다시 열고 알림을 또 보낸다.
+- 위급 주소 채우기(`fillEmergencyAddress`, #1287)는 트랜잭션 없이 위급 기록을 읽고 카카오를 기다린 뒤 저장했다. 그 사이 복구가 처리 시각을 채우면 엔티티 병합이 읽어 둔 NULL로 덮는다. 주소 칸만 바꾸는 조건부 UPDATE(`assignLocationIfEmpty`)로 바꾼다.
+
 ### 5.2 복구 스케줄러 `HeartEmergencyRecoveryScheduler`
 1. `@Scheduled(fixedDelay = heart-recovery-poll-ms)`. 트랜잭션 없음. 기존 `IncidentTimeoutScheduler`처럼 대상 조회와 건별 트랜잭션을 나눈다.
 2. `incident_processed_at IS NULL AND created_at < now - grace` 인 행을 id 키셋으로 최대 100건씩, 한 번에 최대 10쪽 조회한다.
 3. 건마다:
    - `measured_at`이 `now - max-age`보다 오래됐으면 처리 시각만 채우고(만료) WARN 로그와 만료 카운터를 남긴다. 사건은 열지 않는다(9절).
    - 아니면 `handleHeartRateEmergency(new HeartRateEmergencyEvent(memberId, null, measuredAt))`. 5.1의 조건부 UPDATE가 정상 경로와의 경합을 막는다.
-   - 예외는 건별로 잡아 WARN 로그만 남기고 다음 건으로 간다. 다음 주기에 다시 시도한다.
+   - 예외는 만료 처리를 포함해 건별로 잡아 WARN 로그만 남기고 다음 건으로 간다. 한 건의 DB 오류가 같은 주기의 다른 위급 복구를 막지 않는다. 다음 주기에 다시 시도한다.
 4. `handleHeartRateEmergency`가 실제로 사건을 열거나 붙였을 때(true)만 복구 성공 카운터를 올린다. 조회와 처리 사이에 정상 경로가 먼저 처리했으면 false라 세지 않는다.
 
 배치 위급을 복구할 때는 판정 식별자를 넘기지 않는다. 사건은 단건 위급처럼 회원과 종류로 붙거나 열리고, 사건의 `decision_id`, `level`, `run_id`와 판정 기록의 알림 도달 기록(LLD-0053 5.2)은 비게 된다. 복구는 드문 경로라 이 손실을 받아들인다.

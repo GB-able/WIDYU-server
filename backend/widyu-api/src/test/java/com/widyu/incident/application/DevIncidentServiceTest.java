@@ -31,6 +31,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import com.widyu.heart.HeartRateEmergency;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -81,6 +83,25 @@ class DevIncidentServiceTest {
         order.verify(incidentRepository).findFirstByMemberIdAndKindAndStateInAndSituationEndedAtMsIsNullOrderByOpenedAtMsDesc(
                 eq(SENIOR_ID), eq(IncidentKind.HR_ANOMALY), anyList());
         order.verify(incidentService).openForAlert(SENIOR_ID, IncidentKind.HR_ANOMALY);
+    }
+
+    @Test
+    @DisplayName("개발용 위급을 만들면 사건을 직접 연 위급 기록에 처리 시각을 채워 복구 대상에서 뺀다")
+    void 개발용_위급을_만들면_사건을_직접_연_위급_기록에_처리_시각을_채워_복구_대상에서_뺀다() {
+        // given
+        Member senior = member(SENIOR_ID, MemberType.SENIOR);
+        given(memberRepository.findById(SENIOR_ID)).willReturn(Optional.of(senior));
+        given(memberRepository.findByIdForUpdate(SENIOR_ID)).willReturn(Optional.of(senior));
+        given(incidentService.openForAlert(SENIOR_ID, IncidentKind.HR_ANOMALY)).willReturn(incident("inc-new"));
+        ArgumentCaptor<HeartRateEmergency> saved = ArgumentCaptor.forClass(HeartRateEmergency.class);
+
+        // when
+        devIncidentService.triggerHeartEmergency(SENIOR_ID, null);
+
+        // then
+        // 처리 시각이 비면 복구 스케줄러가 같은 위급으로 사건을 다시 열고 알림을 또 보낸다(LLD-0242).
+        then(heartRateEmergencyRepository).should().save(saved.capture());
+        assertThat(saved.getValue().getIncidentProcessedAt()).isNotNull();
     }
 
     @Test

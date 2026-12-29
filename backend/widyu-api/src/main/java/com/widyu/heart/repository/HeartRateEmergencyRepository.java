@@ -43,6 +43,15 @@ public interface HeartRateEmergencyRepository extends JpaRepository<HeartRateEme
                               @Param("measuredAt") LocalDateTime measuredAt,
                               @Param("now") LocalDateTime now);
 
+    /**
+     * 비어 있는 주소만 채운다(#1287). 엔티티를 다시 저장하면 읽은 뒤 다른 트랜잭션이 채운 사건 처리 시각을
+     * 읽어 둔 값(NULL)으로 덮을 수 있어 주소 칸만 바꾼다(LLD-0242).
+     */
+    @Transactional
+    @Modifying
+    @Query("update HeartRateEmergency e set e.location = :location where e.id = :id and e.location is null")
+    int assignLocationIfEmpty(@Param("id") Long id, @Param("location") String location);
+
     /** 사건을 열지 않고 처리 시각만 채운다(오래된 위급의 만료, LLD-0242 5.2). */
     @Transactional
     @Modifying

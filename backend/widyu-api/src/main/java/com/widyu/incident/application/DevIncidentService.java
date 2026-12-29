@@ -134,7 +134,10 @@ public class DevIncidentService {
             }
         }
         if (!heartRateEmergencyRepository.existsByMemberIdAndMeasuredAt(senior.getId(), measuredAt)) {
-            heartRateEmergencyRepository.save(HeartRateEmergency.of(senior, TEST_HEART_RATE, measuredAt, null));
+            HeartRateEmergency emergency = HeartRateEmergency.of(senior, TEST_HEART_RATE, measuredAt, null);
+            // 이 경로는 같은 트랜잭션에서 사건을 직접 연다. 처리 시각을 채워 복구 스케줄러가 다시 열지 않게 한다(LLD-0242).
+            emergency.markIncidentProcessed(LocalDateTime.now());
+            heartRateEmergencyRepository.save(emergency);
         }
     }
 

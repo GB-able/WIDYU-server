@@ -91,11 +91,33 @@ class HeartEmergencyRecoverySchedulerTest {
         then(emergencies).should(never()).markIncidentExpired(anyLong(), any());
     }
 
+    @Test
+    @DisplayName("한 위급의 만료 처리가 DB 오류로 실패해도 같은 주기의 다음 위급을 계속 복구한다")
+    void 한_위급의_만료_처리가_DB_오류로_실패해도_같은_주기의_다음_위급을_계속_복구한다() {
+        // given
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        PendingIncident old = pendingMeasuredAt(7L, 1L, RECENT.minusMinutes(40));
+        given(emergencies.findPendingIncidents(any(), eq(0L), any())).willReturn(List.of(old, pending(8L, 2L)));
+        willThrow(new IllegalStateException("db busy")).given(emergencies).markIncidentExpired(eq(7L), any());
+        given(emergencyNotifications.handleHeartRateEmergency(new HeartRateEmergencyEvent(2L, null, RECENT)))
+                .willReturn(true);
+
+        // when
+        scheduler(meterRegistry).recoverPendingIncidents();
+
+        // then
+        assertThat(meterRegistry.counter("heart.emergency.incident.recovered").count()).isEqualTo(1.0);
+    }
+
     private HeartEmergencyRecoveryScheduler scheduler(MeterRegistry meterRegistry) {
         return new HeartEmergencyRecoveryScheduler(emergencies, emergencyNotifications, meterRegistry, 30, 30);
     }
 
     private static PendingIncident pending(Long id, Long memberId) {
+        return pendingMeasuredAt(id, memberId, RECENT);
+    }
+
+    private static PendingIncident pendingMeasuredAt(Long id, Long memberId, LocalDateTime measuredAt) {
         return new PendingIncident() {
             @Override
             public Long getId() {
@@ -109,7 +131,7 @@ class HeartEmergencyRecoverySchedulerTest {
 
             @Override
             public LocalDateTime getMeasuredAt() {
-                return RECENT;
+                return measuredAt;
             }
         };
     }
