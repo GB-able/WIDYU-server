@@ -17,3 +17,5 @@ ai:
     wait-time: ${AI_STAGE0_WAIT:60s}
     # 송신 주기(앞 주기가 끝난 뒤 이만큼 쉰다).
     interval: ${AI_STAGE0_INTERVAL:5s}
+    # ver3 판정 기록 CSV 폴더. compose가 ver3 볼륨(stage0_data)을 여기에 읽기 전용으로 연결한다(LLD-0241).
+    record-dir: ${AI_STAGE0_RECORD_DIR:/stage0/logs}
