@@ -34,6 +34,9 @@ class Stage0RecordServiceTest {
         Files.writeString(Files.createDirectory(logs.resolve("pseudonymized")).resolve("alerts.csv"), "가명");
         Files.writeString(Files.createDirectory(volume.resolve("state")).resolve("28.pkl"), "상태");
 
+        Path secret = Files.writeString(volume.resolve("secret.json"), "비밀");
+        Files.createSymbolicLink(logs.resolve("suppressed.csv"), secret);
+
         // when
         Map<String, String> entries = unzip(new Stage0RecordService(logs).zip());
 

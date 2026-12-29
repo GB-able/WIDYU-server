@@ -1,9 +1,12 @@
 package com.widyu.heart.application;
 
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
 import com.widyu.global.error.BusinessException;
 import com.widyu.global.error.ErrorCode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,7 +21,8 @@ import org.springframework.stereotype.Service;
  * ver3 판정 서버가 남긴 판정 기록 CSV를 zip으로 묶는다(LLD-0241).
  *
  * <p>ver3의 기록 볼륨을 읽기 전용으로 연결한 폴더를 읽는다. 바로 아래의 CSV만 담으므로 옆 폴더의 판정 상태와
- * 하위 폴더의 가명 기록은 나가지 않는다. 내용은 해석하지 않고 로그에도 남기지 않는다.
+ * 하위 폴더의 가명 기록은 나가지 않는다. 링크를 따라가면 이 컨테이너의 다른 파일(비밀 키 등)이 담길 수 있어
+ * 링크는 담지 않는다. 내용은 해석하지 않고 로그에도 남기지 않는다.
  */
 @Service
 public class Stage0RecordService {
@@ -39,7 +43,9 @@ public class Stage0RecordService {
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
             for (Path record : records) {
                 zip.putNextEntry(new ZipEntry(record.getFileName().toString()));
-                Files.copy(record, zip);
+                try (InputStream in = Files.newInputStream(record, NOFOLLOW_LINKS)) {
+                    in.transferTo(zip);
+                }
                 zip.closeEntry();
             }
         } catch (IOException e) {
@@ -54,7 +60,7 @@ public class Stage0RecordService {
             return List.of();
         }
         try (Stream<Path> files = Files.list(recordDir)) {
-            return files.filter(Files::isRegularFile)
+            return files.filter(file -> Files.isRegularFile(file, NOFOLLOW_LINKS))
                     .filter(file -> file.getFileName().toString().endsWith(".csv"))
                     .sorted()
                     .toList();
