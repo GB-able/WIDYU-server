@@ -160,6 +160,8 @@ services:
 
     volumes:
       - app_logs:/app/logs
+      # ver3 판정 기록을 관리자 API로 내려준다(LLD-0241). ver3가 없는 서버에서는 빈 볼륨이다.
+      - stage0_data:/stage0:ro
     secrets:
       - source: firebase-service-account
         target: firebase-service-account.json

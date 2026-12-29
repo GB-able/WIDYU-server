@@ -198,6 +198,10 @@ class ProductionComposeTest(unittest.TestCase):
         self.assertEqual((mount["type"], mount["source"], mount["target"]), ("volume", "stage0_data", "/data"))
         self.assertEqual(config["volumes"]["stage0_data"]["name"], "widyu-prod_stage0_data")
 
+    def test_api_reads_stage0_records_read_only(self):
+        mounts = {mount["target"]: mount for mount in self.config()["services"]["widyu-api"]["volumes"]}
+        self.assertEqual((mounts["/stage0"]["source"], mounts["/stage0"]["read_only"]), ("stage0_data", True))
+
     def test_production_proxy_drops_client_forwarded_headers(self):
         template = (ROOT / "nginx/prod/templates/default.conf.template").read_text()
         self.assertNotIn("upstream spring_backend", template)
