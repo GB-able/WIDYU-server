@@ -56,7 +56,7 @@ public class Stage0RecordService {
 
     /** ver3가 없는 서버는 볼륨이 비어 있어 폴더가 없다. */
     private List<Path> records() {
-        if (!Files.isDirectory(recordDir)) {
+        if (!Files.isDirectory(recordDir, NOFOLLOW_LINKS)) {
             return List.of();
         }
         try (Stream<Path> files = Files.list(recordDir)) {

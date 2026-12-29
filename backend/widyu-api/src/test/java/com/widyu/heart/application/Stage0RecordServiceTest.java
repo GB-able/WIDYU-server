@@ -60,6 +60,17 @@ class Stage0RecordServiceTest {
         assertNotFound(volume);
     }
 
+    @Test
+    @DisplayName("기록 폴더가 다른 폴더를 가리키는 링크면 찾을 수 없다는 예외가 발생한다")
+    void 기록_폴더가_링크면_찾을_수_없다는_예외가_발생한다() throws IOException {
+        // given
+        Path other = Files.createDirectory(volume.resolve("other"));
+        Files.writeString(other.resolve("other.csv"), "다른 자료");
+
+        // when & then
+        assertNotFound(Files.createSymbolicLink(volume.resolve("logs"), other));
+    }
+
     private void assertNotFound(Path recordDir) {
         assertThatThrownBy(() -> new Stage0RecordService(recordDir).zip())
                 .isInstanceOfSatisfying(BusinessException.class,
