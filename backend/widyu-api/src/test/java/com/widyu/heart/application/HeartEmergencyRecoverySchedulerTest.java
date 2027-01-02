@@ -19,6 +19,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -72,6 +73,63 @@ class HeartEmergencyRecoverySchedulerTest {
         then(emergencies).should(never()).markIncidentExpired(anyLong(), any());
         then(emergencyNotifications).should().handleHeartRateEmergency(new HeartRateEmergencyEvent(2L, null, RECENT));
         assertThat(meterRegistry.counter("heart.emergency.incident.recovered").count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter("heart.emergency.incident.recovery.failed").count()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("사건 열기 대기 위급이 남아 있으면 가장 오래된 것의 대기 시간을 지표로 낸다")
+    void 사건_열기_대기_위급이_남아_있으면_가장_오래된_것의_대기_시간을_지표로_낸다() {
+        // given
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        given(emergencies.findPendingIncidents(any(), eq(0L), any())).willReturn(List.of());
+        given(emergencies.findOldestPendingCreatedAt()).willReturn(LocalDateTime.now().minusMinutes(5));
+
+        // when
+        scheduler(meterRegistry).recoverPendingIncidents();
+
+        // then
+        assertThat(meterRegistry.get("heart.emergency.incident.pending.age.seconds").gauge().value())
+                .isBetween(299.0, 310.0);
+    }
+
+    @Test
+    @DisplayName("사건 열기 대기 위급이 없으면 대기 시간 지표를 0으로 되돌린다")
+    void 사건_열기_대기_위급이_없으면_대기_시간_지표를_0으로_되돌린다() {
+        // given
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        HeartEmergencyRecoveryScheduler scheduler = scheduler(meterRegistry);
+        given(emergencies.findPendingIncidents(any(), eq(0L), any())).willReturn(List.of());
+        given(emergencies.findOldestPendingCreatedAt()).willReturn(LocalDateTime.now().minusMinutes(5), (LocalDateTime) null);
+        scheduler.recoverPendingIncidents();
+
+        // when
+        scheduler.recoverPendingIncidents();
+
+        // then
+        assertThat(meterRegistry.get("heart.emergency.incident.pending.age.seconds").gauge().value()).isZero();
+    }
+
+    @Test
+    @DisplayName("한 주기가 쪽 한도에서 끊기면 다음 주기는 처음이 아니라 끊긴 곳부터 읽는다")
+    void 한_주기가_쪽_한도에서_끊기면_다음_주기는_처음이_아니라_끊긴_곳부터_읽는다() {
+        // given
+        // 한 쪽 100건, 한 주기 10쪽. 앞쪽 1,000건이 모두 일시 오류로 남는 상황이다.
+        MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        for (long page = 0; page < 10; page++) {
+            given(emergencies.findPendingIncidents(any(), eq(page * 100), any())).willReturn(fullPage(page * 100 + 1));
+        }
+        willThrow(new IllegalStateException("db busy"))
+                .given(emergencyNotifications).handleHeartRateEmergency(any(HeartRateEmergencyEvent.class));
+        given(emergencies.findPendingIncidents(any(), eq(1_000L), any())).willReturn(List.of(pending(1_001L, 99_999L)));
+        HeartEmergencyRecoveryScheduler scheduler = scheduler(meterRegistry);
+        scheduler.recoverPendingIncidents();
+
+        // when
+        scheduler.recoverPendingIncidents();
+
+        // then
+        then(emergencies).should().findPendingIncidents(any(), eq(1_000L), any());
+        then(emergencyNotifications).should().handleHeartRateEmergency(new HeartRateEmergencyEvent(99_999L, null, RECENT));
     }
 
     @Test
@@ -111,6 +169,10 @@ class HeartEmergencyRecoverySchedulerTest {
 
     private HeartEmergencyRecoveryScheduler scheduler(MeterRegistry meterRegistry) {
         return new HeartEmergencyRecoveryScheduler(emergencies, emergencyNotifications, meterRegistry, 30, 30);
+    }
+
+    private static List<PendingIncident> fullPage(long firstId) {
+        return LongStream.range(firstId, firstId + 100).mapToObj(id -> pending(id, id)).toList();
     }
 
     private static PendingIncident pending(Long id, Long memberId) {

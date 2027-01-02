@@ -67,6 +67,10 @@ public interface HeartRateEmergencyRepository extends JpaRepository<HeartRateEme
                                                @Param("afterId") Long afterId,
                                                Pageable pageable);
 
+    /** 가장 오래된 사건 열기 대기 위급의 저장 시각. 없으면 null이다(처리 대기 지연 지표, LLD-0242 6절). */
+    @Query("select min(e.createdAt) from HeartRateEmergency e where e.incidentProcessedAt is null")
+    LocalDateTime findOldestPendingCreatedAt();
+
     interface PendingIncident {
         Long getId();
 

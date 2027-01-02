@@ -4,10 +4,13 @@ import com.widyu.fcm.event.heart.dto.HeartRateEmergencyEvent;
 import com.widyu.global.error.BusinessException;
 import com.widyu.heart.repository.HeartRateEmergencyRepository;
 import com.widyu.heart.repository.HeartRateEmergencyRepository.PendingIncident;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
@@ -35,6 +38,10 @@ public class HeartEmergencyRecoveryScheduler {
     private final MeterRegistry meterRegistry;
     private final long graceSec;
     private final long maxAgeMin;
+    /** 가장 오래된 사건 열기 대기 위급이 저장된 뒤 지난 초. 대기가 없으면 0이다. */
+    private final AtomicLong pendingAgeSec;
+    /** 한 주기가 쪽 한도에서 끊기면 다음 주기는 여기부터 읽는다. 스케줄러는 한 스레드에서만 돈다. */
+    private long resumeAfterId = 0L;
 
     public HeartEmergencyRecoveryScheduler(
             HeartRateEmergencyRepository heartRateEmergencyRepository,
@@ -47,27 +54,43 @@ public class HeartEmergencyRecoveryScheduler {
         this.meterRegistry = meterRegistry;
         this.graceSec = graceSec;
         this.maxAgeMin = maxAgeMin;
+        this.pendingAgeSec = new AtomicLong();
+        Gauge.builder("heart.emergency.incident.pending.age.seconds", pendingAgeSec, AtomicLong::get)
+                .strongReference(true)
+                .register(meterRegistry);
     }
 
     @Scheduled(fixedDelayString = "${sensor.incident.heart-recovery-poll-ms:30000}")
     public void recoverPendingIncidents() {
         // 저장 시각(created_at)은 서버 시각이다. 측정 시각 기준의 만료는 건마다 처리 직전에 판단한다.
         LocalDateTime createdBefore = LocalDateTime.now().minusSeconds(graceSec);
-        long afterId = 0L;
+        long afterId = resumeAfterId;
+        resumeAfterId = 0L;
         for (int page = 0; page < MAX_PAGES; page++) {
             List<PendingIncident> pending = heartRateEmergencyRepository.findPendingIncidents(
                     createdBefore, afterId, PageRequest.of(0, POLL_LIMIT));
-            if (pending.isEmpty()) {
-                return;
-            }
-            afterId = pending.getLast().getId();
             for (PendingIncident emergency : pending) {
                 recover(emergency);
             }
             if (pending.size() < POLL_LIMIT) {
+                recordPendingAge();
                 return;
             }
+            afterId = pending.getLast().getId();
         }
+        // 쪽 한도에 걸렸다. 다음 주기는 여기서 이어 읽어, 계속 실패하는 앞쪽 위급이 뒤쪽 복구를 막지 않게 한다.
+        resumeAfterId = afterId;
+        recordPendingAge();
+    }
+
+    /** 복구가 계속 실패하거나 멈춰도 대기 시간이 늘어 보이게, 성공 건이 아니라 남은 대기 중 가장 오래된 것으로 잰다. */
+    private void recordPendingAge() {
+        LocalDateTime oldestCreatedAt = heartRateEmergencyRepository.findOldestPendingCreatedAt();
+        if (oldestCreatedAt == null) {
+            pendingAgeSec.set(0L);
+            return;
+        }
+        pendingAgeSec.set(Math.max(0L, Duration.between(oldestCreatedAt, LocalDateTime.now()).toSeconds()));
     }
 
     /** 건별 실패는 여기서 끝낸다. 한 건의 DB 오류가 같은 주기의 다른 위급 복구를 막지 않는다. */
@@ -75,8 +98,9 @@ public class HeartEmergencyRecoveryScheduler {
         try {
             recoverOne(emergency);
         } catch (RuntimeException e) {
-            log.warn("심박 위급 사건 복구 실패, 다음 주기에 다시 시도: emergencyId={}, errorType={}",
-                    emergency.getId(), e.getClass().getSimpleName());
+            meterRegistry.counter("heart.emergency.incident.recovery.failed").increment();
+            log.warn("심박 위급 사건 복구 실패, 다음 주기에 다시 시도: emergencyId={}, memberId={}, errorType={}",
+                    emergency.getId(), emergency.getMemberId(), e.getClass().getSimpleName());
         }
     }
 

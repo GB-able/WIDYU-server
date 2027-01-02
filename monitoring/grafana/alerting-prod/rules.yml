@@ -83,7 +83,7 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: 심박이나 넘어짐이 위급으로 판정됐지만 사건을 열지 못했습니다. 보호자 알림이 나가지 않았을 수 있습니다.
-          description: '어르신 회원 {{ .Labels.senior }}, 최근 5분 {{ printf "%.0f" .Values.A.Value }}건. 앞뒤 로그에서 원인을 찾고 필요하면 보호자에게 직접 연락하세요.'
+          description: '어르신 회원 {{ .Labels.senior }}, 최근 5분 {{ printf "%.0f" .Values.A.Value }}건. 심박은 30초마다 복구를 다시 시도하지만, 복구도 실패하거나 30분이 지나 만료되면 알림이 나가지 않습니다. 앞뒤 로그에서 원인을 찾고 필요하면 보호자에게 직접 연락하세요.'
         data:
           - refId: A
             datasourceUid: loki
@@ -91,8 +91,22 @@ groups:
             model:
               refId: A
               queryType: instant
-              expr: 'sum by (senior) (count_over_time({service="widyu-api-prod"} |~ "심박 위급 사건 열기 실패|인시던트 열기 실패" | regexp "memberId=(?P<senior>[0-9]+)" [5m]))'
+              expr: 'sum by (senior) (count_over_time({service="widyu-api-prod"} |~ "심박 위급 사건 열기 실패|인시던트 열기 실패|심박 위급 사건 복구 실패|심박 위급 사건 열기 만료" | regexp "memberId=(?P<senior>[0-9]+)" [5m]))'
           - {refId: C, datasourceUid: __expr__, relativeTimeRange: {from: 0, to: 0}, model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}}
+
+      - uid: widyu-prod-heart-emergency-pending
+        title: 심박 위급 사건 열기 지연
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels: {severity: critical}
+        annotations:
+          summary: 위급으로 저장된 심박의 사건이 2분 넘게 열리지 않았습니다. 보호자 알림이 늦어지고 있습니다.
+          description: '가장 오래 기다린 위급 {{ printf "%.0f" .Values.A.Value }}초. 정상이면 저장 뒤 약 1분 안에 복구됩니다. {service="widyu-api-prod"} |= "심박 위급 사건"에서 복구 실패 원인을 찾고 DB 상태를 보세요.'
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 300, to: 0}, model: {refId: A, instant: true, expr: 'max(heart_emergency_incident_pending_age_seconds{job="widyu-api"})'}}
+          - {refId: C, datasourceUid: __expr__, relativeTimeRange: {from: 0, to: 0}, model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [120]}}]}}
 
       - uid: widyu-prod-degraded-alert-lost
         title: DB 장애 중 위급 알림 유실
