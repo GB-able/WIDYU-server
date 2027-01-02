@@ -199,6 +199,7 @@ erDiagram
         Integer heartRate
         LocalDateTime measuredAt
         String location
+        LocalDateTime incidentProcessedAt "NULL이면 사건 열기 대기 (LLD-0242)"
     }
 
     HeartRateEvent {
@@ -1044,6 +1045,7 @@ erDiagram
 | 2026-09-18 | `sensor_batch` | 신규 테이블 (LLD-0041 v1, 폐기). 시각은 epoch ms BIGINT | `scripts/mysql/create_sensor_batch.sql` |
 | 2026-07-16 | `senior_profile` | `family_id` NOT NULL → NULL 허용 (마지막 방장 탈퇴 시 Family 삭제 후 null 처리) | `ALTER TABLE senior_profile MODIFY COLUMN family_id BIGINT NULL;` |
 | 2026-09-16 | `study_participation` | 신규 테이블. 국내 실증(IRB) 연구 참여·보존 날짜·동의 버전 (LLD-0031, 운영 미배포 — LLD-0052가 대체) | LLD-0031 §8 CREATE TABLE 참조 |
+| 2026-12-29 | `heart_rate_emergency` | `incident_processed_at` 컬럼과 `idx_heart_emergency_pending` 인덱스 추가, 기존 행은 `created_at`으로 채움 (LLD-0242) | `V27__heart_emergency_incident_processed_at.sql` |
 
 ## 코드 동기화 메모
 

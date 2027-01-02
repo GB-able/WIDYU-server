@@ -54,8 +54,11 @@ class ProductionMonitoringTest(unittest.TestCase):
         java = "\n".join(path.read_text() for path in JAVA.rglob("*.java"))
         for text, message in (
                 ("[FCM_FAILED]", 'log.error("[FCM_FAILED] Type={} Emergency={} Related={} Recipient={} Attempts={} Reason={}"'),
-                ("심박 위급 사건 열기 실패", 'log.error("심박 위급 사건 열기 실패, 심박 저장은 유지: memberId={}"'),
+                ("심박 위급 사건 열기 실패", 'log.error("심박 위급 사건 열기 실패, 심박 저장은 유지하고 복구 대기: memberId={}"'),
                 ("인시던트 열기 실패", 'log.warn("인시던트 열기 실패: memberId={},'),
+                ("심박 위급 사건 복구 실패", 'log.warn("심박 위급 사건 복구 실패, 다음 주기에 다시 시도: emergencyId={}, memberId={}'),
+                ("심박 위급 사건 열기 만료", 'log.warn("심박 위급 사건 열기 만료, 알리지 않음: emergencyId={}, memberId={}'),
+                ("heart_emergency_incident_pending_age_seconds", '"heart.emergency.incident.pending.age.seconds"'),
                 ("SCHEDULER", '"[SCHEDULER] Task='), ("WS_EXCEPTION", '"[WS_EXCEPTION] Api='),
                 ("websocket_work_rejected_total", '"websocket.work.rejected"'),
                 ("heart_ai_request_seconds_count", '"heart.ai.request"'),

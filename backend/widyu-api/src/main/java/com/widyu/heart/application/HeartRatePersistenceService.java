@@ -127,17 +127,20 @@ public class HeartRatePersistenceService {
      * (LLD-0053 5.2). 판정 기록을 남기지 않는 단건 경로에서는 null이다.
      *
      * <p>실패는 이전 리스너처럼 호출자에게 전파하지 않는다. 심박은 이미 저장됐고, 던지면 단건은 DB 장애로 오인돼
-     * 저하 경로로 가고 배치는 재전송이 반복된다.
+     * 저하 경로로 가고 배치는 재전송이 반복된다. 실패하면 위급 기록의 처리 시각이 비어 있으므로
+     * {@link HeartEmergencyRecoveryScheduler}가 다시 연다(LLD-0242).
      */
-    public void notifyEmergency(Long memberId, DecisionRecord decision) {
+    public void notifyEmergency(Long memberId, DecisionRecord decision, LocalDateTime measuredAt) {
         String decisionId = null;
         if (decision != null) {
             decisionId = decision.getDecisionId();
         }
         try {
-            emergencyNotificationService.handleHeartRateEmergency(new HeartRateEmergencyEvent(memberId, decisionId));
+            emergencyNotificationService.handleHeartRateEmergency(
+                    new HeartRateEmergencyEvent(memberId, decisionId, measuredAt));
         } catch (RuntimeException e) {
-            log.error("심박 위급 사건 열기 실패, 심박 저장은 유지: memberId={}", memberId, e);
+            meterRegistry.counter("heart.emergency.incident.open.failed").increment();
+            log.error("심박 위급 사건 열기 실패, 심박 저장은 유지하고 복구 대기: memberId={}", memberId, e);
         }
     }
 
@@ -188,7 +191,7 @@ public class HeartRatePersistenceService {
             }
             geocodingService.findAddress(location.getLatitude(), location.getLongitude()).ifPresent(address -> {
                 emergency.assignLocation(address);
-                heartRateEmergencyRepository.save(emergency);
+                heartRateEmergencyRepository.assignLocationIfEmpty(emergency.getId(), address);
             });
         } catch (RuntimeException e) {
             meterRegistry.counter("heart.emergency.address.failed").increment();

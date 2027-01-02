@@ -208,7 +208,7 @@ public class HeartRateBatchService {
         }
         // 저장 트랜잭션이 커넥션을 돌려준 뒤 사건을 연다(LLD-0160).
         if (emergency) {
-            heartRatePersistenceService.notifyEmergency(member.getId(), decision);
+            heartRatePersistenceService.notifyEmergency(member.getId(), decision, measuredAt);
         }
         return true;
     }

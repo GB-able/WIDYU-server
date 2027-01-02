@@ -93,7 +93,7 @@ class HeartRateLatestWriteFailureTest {
         assertThat(response.heartRateStatus()).isEqualTo(HeartRateStatus.EMERGENCY);
         assertThat(heartRateEventRepository.count()).isEqualTo(1);
         assertThat(heartRateEmergencyRepository.count()).isEqualTo(1);
-        then(emergencyNotificationService).should().handleHeartRateEmergency(new HeartRateEmergencyEvent(memberId, null));
+        then(emergencyNotificationService).should().handleHeartRateEmergency(new HeartRateEmergencyEvent(memberId, null, MEASURED_AT));
         assertThat(meterRegistry.counter("heart.latest.write.failed").count()).isEqualTo(1.0);
         then(degradedEmergencyAlertService).should(never()).alertWithoutDatabase(anyLong(), any());
     }

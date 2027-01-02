@@ -203,26 +203,36 @@ class HeartRatePersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("위급 사건을 열면 판정 식별자를 실어 사건 열기를 부른다")
-    void 위급_사건을_열면_판정_식별자를_실어_사건_열기를_부른다() {
+    @DisplayName("위급 사건을 열면 판정 식별자와 측정 시각을 실어 사건 열기를 부른다")
+    void 위급_사건을_열면_판정_식별자와_측정_시각을_실어_사건_열기를_부른다() {
+        // given
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 29, 10, 0);
+
         // when
-        heartRatePersistenceService.notifyEmergency(1L, alert());
+        heartRatePersistenceService.notifyEmergency(1L, alert(), measuredAt);
 
         // then
-        then(emergencyNotificationService).should().handleHeartRateEmergency(new HeartRateEmergencyEvent(1L, "dec-01"));
+        // 측정 시각으로 위급 기록을 찾아 처리 시각을 채운다(LLD-0242).
+        then(emergencyNotificationService).should()
+                .handleHeartRateEmergency(new HeartRateEmergencyEvent(1L, "dec-01", measuredAt));
     }
 
     @Test
-    @DisplayName("위급 사건 열기가 실패하면 예외를 내지 않는다")
-    void 위급_사건_열기가_실패하면_예외를_내지_않는다() {
+    @DisplayName("위급 사건 열기가 실패하면 예외를 내지 않고 실패 지표를 올린다")
+    void 위급_사건_열기가_실패하면_예외를_내지_않고_실패_지표를_올린다() {
         // given
         willThrow(new IllegalStateException("incident down"))
                 .given(emergencyNotificationService).handleHeartRateEmergency(any(HeartRateEmergencyEvent.class));
 
         // when & then
         // 심박은 이미 커밋됐다. 던지면 단건은 DB 장애로 오인돼 저하 경로로 가고, 배치는 재전송이 반복된다.
-        assertThatCode(() -> heartRatePersistenceService.notifyEmergency(1L, null)).doesNotThrowAnyException();
-        then(emergencyNotificationService).should().handleHeartRateEmergency(new HeartRateEmergencyEvent(1L, null));
+        // 위급 기록의 처리 시각이 비어 있으므로 복구 스케줄러가 다시 연다(LLD-0242).
+        LocalDateTime measuredAt = LocalDateTime.of(2026, 12, 29, 10, 0);
+        assertThatCode(() -> heartRatePersistenceService.notifyEmergency(1L, null, measuredAt))
+                .doesNotThrowAnyException();
+        then(emergencyNotificationService).should()
+                .handleHeartRateEmergency(new HeartRateEmergencyEvent(1L, null, measuredAt));
+        assertThat(meterRegistry.counter("heart.emergency.incident.open.failed").count()).isEqualTo(1.0);
     }
 
     private DecisionRecord alert() {
@@ -263,7 +273,9 @@ class HeartRatePersistenceServiceTest {
 
         // then
         assertThat(emergency.getLocation()).isEqualTo("서울 강남구 테헤란로 1");
-        then(heartRateEmergencyRepository).should().save(emergency);
+        // 엔티티 전체를 다시 저장하지 않고 주소 칸만 바꾼다. 사건 처리 시각을 덮지 않는다(LLD-0242).
+        then(heartRateEmergencyRepository).should().assignLocationIfEmpty(emergency.getId(), "서울 강남구 테헤란로 1");
+        then(heartRateEmergencyRepository).should(never()).save(emergency);
     }
 
     @Test

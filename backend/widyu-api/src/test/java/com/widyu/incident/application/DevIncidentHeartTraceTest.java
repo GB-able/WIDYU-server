@@ -87,7 +87,7 @@ class DevIncidentHeartTraceTest {
         // 최신값은 실제 단건 경로처럼 쓰고, 보호자 위급 푸시를 내는 알림 단계는 부르지 않는다.
         then(heartRatePersistenceService).should()
                 .updateLatestResult(eq(senior.getId()), eq(HeartRateStatus.EMERGENCY), eq(140), any());
-        then(heartRatePersistenceService).should(never()).notifyEmergency(anyLong(), any());
+        then(heartRatePersistenceService).should(never()).notifyEmergency(anyLong(), any(), any());
     }
 
     @Test
